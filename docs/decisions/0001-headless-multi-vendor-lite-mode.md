@@ -1,6 +1,6 @@
 # ADR 0001: Vendor-neutral fenrir, starting with a headless "lite" mode
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-24
 
 ## Context
