@@ -1,0 +1,60 @@
+# Copy to <project>/.agents/dev-sop.yaml to override per project.
+tracker: github            # tickets = GitHub Issues with native sub-issues and blocked-by
+base_branch: main
+worktree_root: .worktree   # worktree path = <worktree_root>/<branch>
+prototype_gate: host       # host decides prototype approval; escalates to user only for product decisions
+merge_policy:
+  allowed: [human, host, review]   # any of them may merge once all reviews passed
+  default: review                  # who the host asks first
+max_review_cycles: 3
+
+roles:
+  prd:      { kind: claude, is_host: true }   # claude code (prd) = 主控; runs the loop itself, never dispatched
+  design:   { kind: agy,    prefix: ds, prototype_dir: prototypes, launch_args: [--dangerously-skip-permissions, --add-dir, ~/.agents/skills] }
+  frontend: { kind: claude, prefix: fe, launch_args: [--permission-mode, auto] }
+  backend:  { kind: codex,  prefix: be, launch_args: [--yolo, -c, check_for_update_on_startup=false] }   # sandbox blocks git/gh; update prompt swallows the dispatch
+  review:   { kind: codex,  prefix: rv, launch_args: [--yolo, -c, check_for_update_on_startup=false] }   # sandbox blocks git/gh; update prompt swallows the dispatch
+
+concurrency:               # max live agents per role
+  design: 1
+  frontend: 1
+  backend: 1
+  review: 2
+
+prd_review: self          # self = host reviews; fresh = dispatch a claude session (use if host context gets heavy)
+
+cross_review:
+  frontend: [prd, design, review]
+  backend:  [prd, review]
+
+notify:
+  herdr: true              # herdr notification show
+  alma: false              # alma personal progress (only when host runs under Alma)
+
+# Project profile — detected on first run (references/project-profile.md). Values below are an example for a
+# fictitious Next.js + worker repo ("acme-shop"); leave a field empty to use role defaults.
+package_manager: pnpm
+worktree_setup:           # run in each new ticket worktree (references/transport.md#worktree-setup)
+  - pnpm install --frozen-lockfile
+  - link: [.env, .env.*.local]
+paths:
+  frontend: [src/app, src/components, src/styles]
+  backend:  [src/server, src/db, src/worker, scripts]
+verification:              # only commands that exist in the repo
+  lint_files: pnpm exec biome check <files>
+  type_check: pnpm type-check
+  related_tests: pnpm exec vitest run <test files>
+  build: pnpm build
+  full: [pnpm check, pnpm type-check, pnpm test, pnpm build]
+ui:
+  rules: [docs/design/README.md]
+  tokens: src/styles/globals.css
+  component_library: shadcn/ui (src/components/ui)
+  icons: lucide-react
+  skills: [impeccable]     # skills the frontend/design agents should use
+  # award_tier: off        # leave unset; scripts/ui-rules-gate.sh decides. Set only to override detection
+
+# Project rules the role agents must read before working.
+project_rules:
+  - AGENTS.md
+  - docs/design/README.md          # frontend + design

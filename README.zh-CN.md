@@ -1,0 +1,27 @@
+# fenrir
+
+让不同厂商的编程 Agent（Claude Code、Codex、Gemini/Antigravity）在同一个项目里分工、互相审查的协作流程：各家做自己擅长的部分，任何 Agent 都不审批自己的产出。
+
+> 状态：早期。`skills/dev-sop-herdr` 是可用的第一版；不绑定平台的新版（`skills/fenrir` 与 `fenrir` CLI）正在开发，见 [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md)。
+
+## 目录
+
+```text
+skills/dev-sop-herdr/   第一版：固定角色（prd/design/frontend/backend/review），在 Herdr 面板里运行 Agent，以 GitHub Issues 为工单
+docs/decisions/         架构决策记录
+install.sh              把技能复制到 ~/.agents/skills
+```
+
+## 安装
+
+```bash
+git clone https://github.com/Olsondy/fenrir.git
+cd fenrir
+./install.sh        # 已安装的版本与仓库不同时，先列差异再询问是否覆盖
+```
+
+技能是复制安装的：在本仓库修改、提交后，重新运行 `./install.sh` 生效。
+
+## 许可证
+
+[MIT](LICENSE)

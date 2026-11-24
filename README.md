@@ -1,0 +1,29 @@
+# fenrir
+
+A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/Antigravity) to plan, build and review each other's work on the same project. Each vendor does what it is best at, and no agent approves its own work.
+
+> Status: early. `skills/dev-sop-herdr` is the working first version. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) is being built; see [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md).
+
+[中文说明](README.zh-CN.md)
+
+## Layout
+
+```text
+skills/dev-sop-herdr/   First version: fixed roles (prd/design/frontend/backend/review), runs agents in Herdr panes, GitHub Issues as tickets
+docs/decisions/         Architecture decision records
+install.sh              Copies the skills into ~/.agents/skills
+```
+
+## Install
+
+```bash
+git clone https://github.com/Olsondy/fenrir.git
+cd fenrir
+./install.sh        # asks before overwriting an installed copy that differs
+```
+
+Skills are copied, not linked: edit them in this repo, commit, then run `./install.sh` again.
+
+## License
+
+[MIT](LICENSE)

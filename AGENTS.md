@@ -1,0 +1,27 @@
+# fenrir — agent instructions
+
+fenrir is an open-source workflow for multi-vendor coding agents. It ships skills (instructions agents load) and, from ADR 0001 on, the `fenrir` CLI. Read [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md) before changing the new version.
+
+## Layout and ownership
+
+- `skills/dev-sop-herdr/` — first version, **frozen**. Only bug fixes that its users hit; no new features. Installed as `dev-sop`.
+- `skills/fenrir/` — new version skill (host + role packets).
+- `cli/` — the `fenrir` CLI (TypeScript, Node 22).
+- `docs/decisions/` — ADRs, numbered `NNNN-kebab-title.md`. Decisions that are expensive to reverse get an ADR.
+- `install.sh` — copies skills into `~/.agents/skills`. Every new skill directory must be registered in its `SKILLS` list.
+
+## Rules
+
+- This repo is the source of truth for the skills. Never edit an installed copy under `~/.agents/skills`; edit here, commit, run `./install.sh`.
+- Skill and role files state rules only (do / don't). Incident history, dates and reasons go in `docs/notes/` or the ADR, not in role packets.
+- Core flows must not depend on third-party skills. Optional skills are declared in config, checked by `fenrir doctor`, and fall back to built-in instructions.
+- Nothing in this repo may name a private project, person, path or credential. Examples use fictitious projects.
+- No default that bypasses an agent's permission sandbox; launch args are always explicit in user config.
+- Branches: `feat/`, `fix/`, `docs/`, `chore/`; worktrees under `.worktree/<branch>`. Never switch the main checkout's branch.
+- Commit messages, issues, PRs and code comments in English. No AI attribution trailers in commits or PRs.
+- README stays an introduction (what, layout, install). Feature docs go elsewhere and README links to them.
+
+## Verification
+
+Until the CLI exists: for skill/doc changes, check links and `git diff --check`; run `bash -n` and `shellcheck` (if installed) on changed shell scripts.
+Once `cli/` exists, its first PR defines the commands here (lint, type-check, tests) and adds a CI workflow that runs them on every PR.
