@@ -1,0 +1,184 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import { ConfigError, loadConfig } from "../src/config/index.js";
+
+function validConfig() {
+  return {
+    roles: {
+      worker: { instructions: "roles/worker.md", kind: "codex" },
+      planner: { instructions: "roles/planner.md", kind: "agy" },
+      reviewer: { instructions: "roles/reviewer.md", kind: "claude" },
+    },
+    plan_partner: "planner",
+    review: { role: "reviewer", max_cycles: 2 },
+  };
+}
+
+describe("loadConfig", () => {
+  let projectRoot: string;
+  let configFile: string;
+
+  beforeEach(async () => {
+    projectRoot = await mkdtemp(join(tmpdir(), "fenrir-config-"));
+    await mkdir(join(projectRoot, ".agents"));
+    configFile = join(projectRoot, ".agents/fenrir.yaml");
+  });
+
+  afterEach(async () => {
+    await rm(projectRoot, { recursive: true, force: true });
+  });
+
+  async function writeConfig(config: unknown) {
+    await writeFile(configFile, stringify(config));
+  }
+
+  it("loads a minimal config with safe defaults and no permission flags", async () => {
+    await writeConfig(validConfig());
+    const config = await loadConfig(projectRoot);
+    expect(config.runs.track).toBe(false);
+    expect(config.roles.worker?.launch_args).toEqual([]);
+    expect(config.agents).toEqual({
+      claude: { command: "claude" },
+      codex: { command: "codex" },
+      agy: { command: "agy" },
+    });
+    expect(config.verification).toEqual({});
+    expect(config.skills.optional).toEqual([]);
+  });
+
+  it("preserves explicit launch args, command overrides and optional settings", async () => {
+    const input = validConfig();
+    await writeConfig({
+      ...input,
+      roles: {
+        ...input.roles,
+        worker: {
+          ...input.roles.worker,
+          launch_args: ["--sandbox", "workspace-write"],
+        },
+      },
+      agents: { agy: { command: "gemini-wrapper" } },
+      verification: { lint: "pnpm lint", full: ["pnpm test", "pnpm build"] },
+      runs: { track: true },
+      skills: {
+        optional: [
+          {
+            name: "task-splitter",
+            source: "skills/task-splitter",
+            fallback: "Split tasks using built-in instructions.",
+          },
+        ],
+      },
+    });
+    const config = await loadConfig(projectRoot);
+    expect(config.roles.worker?.launch_args).toEqual([
+      "--sandbox",
+      "workspace-write",
+    ]);
+    expect(config.agents.agy.command).toBe("gemini-wrapper");
+    expect(config.agents.codex.command).toBe("codex");
+    expect(config.runs.track).toBe(true);
+    expect(config.verification.full).toEqual(["pnpm test", "pnpm build"]);
+    expect(config.skills.optional[0]?.name).toBe("task-splitter");
+  });
+
+  it("reports a missing file with its path and creation instructions", async () => {
+    await expect(loadConfig(projectRoot)).rejects.toBeInstanceOf(ConfigError);
+    await expect(loadConfig(projectRoot)).rejects.toThrow(
+      `${configFile}: Config file is missing. Create .agents/fenrir.yaml`,
+    );
+  });
+
+  it.each([
+    [
+      "unknown kind",
+      { roles: { worker: { instructions: "worker.md", kind: "other" } } },
+      "roles.worker.kind",
+    ],
+    [
+      "invalid launch args",
+      {
+        roles: {
+          worker: {
+            instructions: "worker.md",
+            kind: "codex",
+            launch_args: "--sandbox",
+          },
+        },
+      },
+      "roles.worker.launch_args",
+    ],
+    [
+      "missing instructions",
+      { roles: { worker: { kind: "codex" } } },
+      "roles.worker.instructions",
+    ],
+    ["empty roles", { roles: {} }, "roles"],
+    ["unknown plan partner", { plan_partner: "missing" }, "plan_partner"],
+    [
+      "unknown reviewer",
+      { review: { role: "missing", max_cycles: 2 } },
+      "review.role",
+    ],
+    [
+      "too many cycles",
+      { review: { role: "reviewer", max_cycles: 3 } },
+      "review.max_cycles",
+    ],
+    [
+      "zero cycles",
+      { review: { role: "reviewer", max_cycles: 0 } },
+      "review.max_cycles",
+    ],
+    ["string boolean", { runs: { track: "false" } }, "runs.track"],
+    [
+      "blank command",
+      { agents: { agy: { command: " " } } },
+      "agents.agy.command",
+    ],
+    [
+      "invalid verification",
+      { verification: { lint: 42 } },
+      "verification.lint",
+    ],
+    [
+      "missing fallback",
+      { skills: { optional: [{ name: "helper", source: "skills/helper" }] } },
+      "skills.optional.0.fallback",
+    ],
+    ["misspelled setting", { runs: { tracked: true } }, "tracked"],
+    ["inherited role reference", { plan_partner: "toString" }, "plan_partner"],
+  ])(
+    "rejects %s with an actionable field path",
+    async (_name, override, field) => {
+      await writeConfig({ ...validConfig(), ...override });
+      await expect(loadConfig(projectRoot)).rejects.toThrow(field);
+      await expect(loadConfig(projectRoot)).rejects.toThrow(
+        "Fix the fields above",
+      );
+    },
+  );
+
+  it.each(["", "null", "[]"])(
+    "rejects an empty or non-object document (%j)",
+    async (source) => {
+      await writeFile(configFile, source);
+      await expect(loadConfig(projectRoot)).rejects.toThrow("<root>");
+    },
+  );
+
+  it.each(["roles: [", "roles: {}\nroles: {}"])(
+    "reports malformed YAML and duplicate keys (%j)",
+    async (source) => {
+      await writeFile(configFile, source);
+      await expect(loadConfig(projectRoot)).rejects.toThrow("Invalid YAML");
+      await expect(loadConfig(projectRoot)).rejects.toThrow("line");
+      await expect(loadConfig(projectRoot)).rejects.toThrow(
+        "Fix the YAML syntax",
+      );
+    },
+  );
+});

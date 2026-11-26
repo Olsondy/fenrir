@@ -1,0 +1,12 @@
+{
+  "name": "fenrir-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.18.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "lint": "pnpm --dir cli lint",
+    "type-check": "pnpm --dir cli type-check",
+    "test": "pnpm --dir cli test",
+    "build": "pnpm --dir cli build"
+  }
+}

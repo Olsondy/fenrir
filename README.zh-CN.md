@@ -8,6 +8,7 @@
 
 ```text
 skills/dev-sop-herdr/   第一版：固定角色（prd/design/frontend/backend/review），在 Herdr 面板里运行 Agent，以 GitHub Issues 为工单
+cli/                   TypeScript CLI（@olsondy/fenrir），启动方式见 docs/cli.md
 docs/decisions/         架构决策记录
 install.sh              把技能复制到 ~/.agents/skills
 ```
@@ -21,6 +22,8 @@ cd fenrir
 ```
 
 技能是复制安装的：在本仓库修改、提交后，重新运行 `./install.sh` 生效。
+
+CLI 启动与配置：[CLI guide](docs/cli.md)。
 
 ## 许可证
 

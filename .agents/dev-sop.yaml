@@ -31,14 +31,18 @@ notify:
   herdr: true
   alma: false
 
-# Project profile. No lockfile, scripts or CI exist yet: the first CLI ticket fills
-# package_manager, worktree_setup and verification here and in AGENTS.md.
-package_manager:
-worktree_setup: []
+package_manager: pnpm
+worktree_setup:
+  - pnpm install --frozen-lockfile
 paths:
   frontend: []
   backend: [cli, install.sh, .github]
-verification: {}
+verification:
+  lint_files: pnpm lint
+  type_check: pnpm type-check
+  related_tests: pnpm --dir cli exec vitest run <test files>
+  build: pnpm build
+  full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
 
 project_rules:
   - AGENTS.md
