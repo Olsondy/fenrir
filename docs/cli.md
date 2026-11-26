@@ -10,9 +10,57 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`dispatch` and `status` are implemented. `watch` and `doctor` are stubs: they
-print `not implemented` to stderr and exit 1. Help exits 0; usage and
+`dispatch`, `status` and `doctor` are implemented. `watch` is a stub: it
+prints `not implemented` to stderr and exits 1. Help exits 0; usage and
 configuration errors exit 1.
+
+## Doctor
+
+```sh
+fenrir doctor
+fenrir doctor --json
+```
+
+`doctor` checks prerequisites without starting agents, sending inference
+requests, logging in or installing anything. It reads configuration and
+project-relative paths from the main checkout, including when called from a
+linked worktree or a subdirectory.
+
+Each text line has `ok`, `warn` or `fail`, a check name and a message. Warnings
+and failures include repair instructions. JSON returns
+`{"checks":[{"name":"config","status":"ok","message":"..."}],"ok":true}`.
+Exit is 1 if any check fails, otherwise 0; warnings never fail the command.
+Configuration errors are included in the report, and independent Git and
+GitHub checks still run.
+
+Checks include:
+
+- Git repository discovery; write/search permissions on the current checkout,
+  main checkout and `<main checkout>/.worktree`. If `.worktree` does not exist,
+  its nearest existing parent must be writable. No directories are created.
+- Configuration validity and readable role instruction files inside the project.
+- One binary and version check per distinct kind used by a role. Unused default
+  `agents` entries are not probed. Executable overrides work as in dispatch.
+  The command calls the adapter's `version()` and compares it with that
+  adapter's exact `testedVersionRange` pins. A mismatch reports `warn` with
+  `version drift`, even when all configured CLIs have updated.
+- Authentication status using the configured Claude executable's
+  `auth status` or Codex executable's `login status`. These status probes do
+  not submit prompts. A failed status probe is a failure with login/repair
+  instructions. Antigravity reports `warn` with `not checked` because there
+  is no supported non-billing auth probe. An unavailable binary also leaves
+  its auth and version checks `not checked`.
+- `gh auth status`, which must succeed. Authentication probe stdout/stderr
+  is discarded; reports contain only a bounded failure reason and repair steps.
+- Every declared optional skill's project-relative `source`: either a readable
+  file or a directory containing readable `SKILL.md`. Missing, unreadable or
+  invalid sources report `warn` with `using built-in fallback` and the
+  configured fallback instructions.
+
+Status probes run without a shell, with stdin closed, a 10-second timeout and
+a 1 MiB output limit. Adapter version probes also have a 10-second timeout.
+Doctor does not validate launch arguments or prove that a future inference
+request will succeed; authentication results reflect the status probe only.
 
 ## Dispatch and status
 
