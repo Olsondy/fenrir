@@ -1,0 +1,45 @@
+# dev-sop (first version) profile for building fenrir itself. Schema: skills/dev-sop-herdr/config.example.yaml
+tracker: github
+base_branch: main
+worktree_root: .worktree
+prototype_gate: host
+merge_policy:
+  allowed: [human, host, review]
+  default: review
+max_review_cycles: 3
+
+roles:
+  prd:      { kind: claude, is_host: true }
+  # No UI in this repo: design and frontend are declared but never dispatched (concurrency 0).
+  design:   { kind: agy,    prefix: ds }
+  frontend: { kind: claude, prefix: fe }
+  backend:  { kind: codex,  prefix: be, launch_args: [--yolo, -c, check_for_update_on_startup=false] }   # v1 agents commit and post to GitHub themselves
+  review:   { kind: codex,  prefix: rv, launch_args: [--yolo, -c, check_for_update_on_startup=false] }
+
+concurrency:
+  design: 0
+  frontend: 0
+  backend: 1
+  review: 2
+
+prd_review: self
+
+cross_review:
+  backend: [prd, review]
+
+notify:
+  herdr: true
+  alma: false
+
+# Project profile. No lockfile, scripts or CI exist yet: the first CLI ticket fills
+# package_manager, worktree_setup and verification here and in AGENTS.md.
+package_manager:
+worktree_setup: []
+paths:
+  frontend: []
+  backend: [cli, install.sh, .github]
+verification: {}
+
+project_rules:
+  - AGENTS.md
+  - docs/decisions/0001-headless-multi-vendor-lite-mode.md
