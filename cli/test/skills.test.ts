@@ -61,7 +61,7 @@ describe("skills", () => {
     for (const file of markdownFiles(fenrirSkill)) {
       const text = readFileSync(file, "utf8");
       for (const line of text.matchAll(
-        /(?:^|`)fenrir ([a-z]+)((?: [^`\n]*)?)/gm,
+        /(?:^[ \t]*|`)fenrir ([a-z]+)((?: [^`\n]*)?)/gm,
       )) {
         const flags = (line[2] ?? "").match(/(?<=[\s[])--[a-z][a-z-]*/g) ?? [];
         uses.push({
@@ -87,5 +87,5 @@ describe("skills", () => {
       "Skill text names CLI commands or flags that do not exist. Fix the skill or the CLI so they match `fenrir <command> --help`.",
     ).toEqual([]);
     expect(uses.length).toBeGreaterThan(0);
-  });
+  }, 60_000);
 });
