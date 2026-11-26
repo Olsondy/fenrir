@@ -64,7 +64,11 @@ describe("skills", () => {
         /(?:^|`)fenrir ([a-z]+)((?: [^`\n]*)?)/gm,
       )) {
         const flags = (line[2] ?? "").match(/(?<=[\s[])--[a-z][a-z-]*/g) ?? [];
-        uses.push({ file: relative(repo, file), command: line[1] ?? "", flags });
+        uses.push({
+          file: relative(repo, file),
+          command: line[1] ?? "",
+          flags,
+        });
       }
     }
     const known = new Map<string, Set<string>>();
