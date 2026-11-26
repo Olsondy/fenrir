@@ -23,5 +23,14 @@ fenrir is an open-source workflow for multi-vendor coding agents. It ships skill
 
 ## Verification
 
-Until the CLI exists: for skill/doc changes, check links and `git diff --check`; run `bash -n` and `shellcheck` (if installed) on changed shell scripts.
-Once `cli/` exists, its first PR defines the commands here (lint, type-check, tests) and adds a CI workflow that runs them on every PR.
+Run from the repository root with Node 22+ and pnpm 10.18.0:
+
+- Worktree setup: `pnpm install --frozen-lockfile`.
+- Lint: `pnpm lint`.
+- Type-check (source and tests): `pnpm type-check`.
+- Tests: `pnpm test`. Scoped tests: `pnpm --dir cli exec vitest run <test files>` (paths relative to `cli/`).
+- Build: `pnpm build`.
+- Whitespace: `git diff --check`.
+
+CI runs install, lint, type-check, tests and build on Node 22 for every PR and push to main.
+For skill/doc changes, check links and `git diff --check`; run `bash -n` and `shellcheck` (if installed) on changed shell scripts.
