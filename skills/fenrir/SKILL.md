@@ -1,0 +1,165 @@
+---
+name: fenrir
+description: >-
+  Run a requirement through fenrir lite mode as the host: independent plans from
+  two vendors, merged and signed off by the user, host-written code plus task cards for a headless worker, cross-vendor review, CI, merge. Agents run headless through the
+  `fenrir` CLI. Use only when the user asks to run fenrir, fenrir lite, or to act as
+  the fenrir host.
+---
+
+# fenrir lite (host)
+
+You are the **host**: one LLM session that does the judgment work for one requirement. The `fenrir` CLI does the mechanical work: it starts headless agents, records their sessions and tells you when one exits. Never improvise shell loops, pane scraping or polling around it.
+
+Lite mode runs one requirement as one linear thread with no tickets. Shared state is files in the run directory, never shared conversations.
+
+## 0. Preflight (stop on any failure)
+
+```bash
+fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
+```
+
+- The `fenrir` executable must be on PATH: install the `@olsondy/fenrir` package, or build `cli/` in a fenrir checkout and link its `fenrir` bin.
+
+- `fail` lines stop the run; fix them or ask the user. `warn` lines (version drift, auth `not checked`, skill fallback) are reported in the plan and do not stop it.
+- Config is `<project>/.agents/fenrir.yaml`. If it is missing, draft it from [fenrir.example.yaml](fenrir.example.yaml), copy this skill's `roles/` to `<project>/.agents/fenrir/roles/`, show both to the user and commit them only after approval. Launch args are always explicit in that file; never add a flag that bypasses an agent's permission sandbox.
+- Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), verification commands and ADRs. They override defaults here.
+- For each optional skill `doctor` reports as `using built-in fallback`, use the fallback text and say so in the plan.
+
+## 1. Mode
+
+- **lite**: one or two non-blocking changes that one host can hold in context. Run it here.
+- **full** (ticket workflow with parallel role agents) is not available on the new runtime yet. If the requirement needs it, say so in the plan and ask the user whether to split it into lite-sized requirements or run it with the first-version ticket workflow.
+
+The plan states the chosen mode and the reason. The user may override it.
+
+## 2. Run layout
+
+Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every `dispatch`, `watch` and `status` call (`doctor` takes no run). Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
+
+```text
+<main checkout>/.fenrir/runs/<id>/
+  run.json, logs/, messages/     # written by the CLI
+  plan-host.md                   # 3.1
+  plan-partner.md                # 3.1 (copied from the partner's final message)
+  plan.md                        # 3.2 merged plan + adoption record + sign-off
+  cards/<n>-<slug>.md            # 4.2 task cards
+  receipts/<n>-<slug>.md         # 4.3 worker final messages
+  reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
+```
+
+Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event. Never edit an agent's output in place; add your notes below it.
+
+## 3. Plan
+
+### 3.1 Independent plans
+
+1. Write the **partner prompt** first, to a file outside the run dir's plan files: the requirement in the user's words, the relevant code paths, constraints from project rules and ADRs, and the output format in `roles/plan-partner.md`. It must not contain your draft, leanings or preferred option.
+2. Dispatch the partner, then write your own plan while it runs:
+
+   ```bash
+   fenrir dispatch --run <id> --role <plan_partner> --branch <feature-branch> --prompt-file <partner-prompt>
+   ```
+
+3. Write `plan-host.md` without reading the partner's output.
+4. `fenrir watch --run <id>` → copy the partner's final message to `plan-partner.md`.
+
+### 3.2 Merge and sign-off
+
+Write `plan.md`:
+
+- **Plan**: goal, scope, out of scope, mode, interfaces, acceptance criteria, the files and sibling places each change touches, which parts the host writes and which go to the worker as task cards, verification commands.
+- **Adoption record**: points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
+- **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
+
+Show the user the plan summary and open decisions in one message. Sign-off is the only routine human step in lite mode. Record it under `## Sign-off` in `plan.md` (who, when, decisions taken). Do not start work before sign-off.
+
+## 4. Build
+
+### 4.1 Split of work
+
+The feature worktree is `<main checkout>/.worktree/<feature-branch>`; `fenrir dispatch` creates it on first use. All host code edits go there, never in the main checkout.
+
+
+- The host writes the frontend, small changes, fixes from review, and anything that needs back-and-forth on an interface.
+- The worker gets self-contained work with a fixed interface: a backend module, an algorithm, data processing, a script. One task card per worker dispatch.
+
+### 4.2 Task card
+
+Write `cards/<n>-<slug>.md` from [templates/task-card.md](templates/task-card.md). The worker only sees the card and its worktree, so the card carries everything: interface, acceptance criteria, every sibling place that must change in the same step, the verification it may run, and the files it must not touch.
+
+```bash
+fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file .fenrir/runs/<id>/cards/<n>-<slug>.md
+```
+
+While the worker runs, do not edit the files its card owns.
+
+### 4.3 Receipt
+
+On the worker's `watch` event:
+
+1. Copy its final message to `receipts/<n>-<slug>.md`.
+2. Read the worktree diff and check it against the card's acceptance criteria and sibling list.
+3. Run the verification commands yourself. The worker's claims are not evidence.
+4. Small gaps: fix them yourself. A wrong approach: resume the worker with the specific correction:
+
+   ```bash
+   fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file <correction> --resume <agent>
+   ```
+
+5. Install dependencies, commit and push yourself. Workers stay inside their sandbox and only edit files in the worktree.
+
+## 5. Review
+
+Review is by a vendor different from the one that wrote most of the diff (config `review.role`; default Codex). At most `review.max_cycles` cycles.
+
+Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
+
+1. Write the review prompt: plan path summary (goal, acceptance criteria, out of scope), base branch, cycle number, previous findings with their disposition on cycle > 1, and the output format in `roles/reviewer.md`. A fresh reviewer every cycle; never resume a reviewer session.
+2. Dispatch and wait:
+
+   ```bash
+   fenrir dispatch --run <id> --role <review-role> --branch <feature-branch> --prompt-file <review-prompt>
+   fenrir watch --run <id>
+   ```
+
+3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked).
+4. `needs_changes` → fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
+5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options.
+
+### Correction becomes a guard
+
+Every review finding you accept and every user correction is fixed in the same PR together with a guard against the whole class, in this order of preference:
+
+1. A mechanical check (type, lint rule, guard test) whose failure message says how to fix it.
+2. A structural change that makes the wrong form impossible to write.
+3. Only if neither is possible: a written rule in the project's rules, with the reason it could not be a check, stated in the commit message.
+
+Existing violations a new check finds are recorded as debt that may only shrink; new code adds none.
+
+## 6. CI and merge
+
+1. `runs.track: true` → copy the run directory into the feature worktree and commit it there: `mkdir -p <feature worktree>/.fenrir/runs && cp -R .fenrir/runs/<id> <feature worktree>/.fenrir/runs/`, then commit. The main checkout's copy stays canonical; copy again after any later change. `false` (default) → it stays local and git-excluded.
+2. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
+3. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
+4. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
+
+## 7. Waiting
+
+- `fenrir watch --run <id> [--timeout <s>]` blocks until any running agent of the run exits and prints one JSON event: `run`, `agent`, `role`, `kind`, `exit_code`, `status`, `session_id`, `final_message_file`, `log`.
+- Exit codes: `0` agent succeeded, `2` agent failed, `3` timeout, `1` usage or state error. Exit `0` with plain-text output (not JSON) means nothing is running or unreported.
+- Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
+- A failed agent: read its log and final message, then either fix the prompt and dispatch again, resume it, or do the work yourself. Never dispatch the same prompt twice without reading why it failed.
+- `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
+- To watch an agent live, tail its `log`.
+
+## 8. Hard limits
+
+- Never bypass an agent's permission sandbox, and never add launch flags the user did not put in config.
+- Agents never review their own work; the reviewer's vendor differs from the main author's.
+- Ask the user before outward-facing, destructive or irreversible actions the project rules list. Plan sign-off does not cover them.
+- Report outcomes as verified: commands actually run and their results.
+
+## Host rules example
+
+[examples/host-rules.md](examples/host-rules.md) is a sanitized set of host rules (when to ask, finish and verify, change everything together) for users to copy into their own global rules. Personal tone and machine-specific setup stay there, not in this skill.

@@ -14,6 +14,7 @@ CLAUDE_SKILLS="$HOME/.claude/skills"
 # repo dir -> installed name
 SKILLS=(
   "skills/dev-sop-herdr:dev-sop"
+  "skills/fenrir:fenrir"
 )
 
 yes=0

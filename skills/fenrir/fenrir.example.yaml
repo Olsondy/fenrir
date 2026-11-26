@@ -1,0 +1,40 @@
+# Copy to <project>/.agents/fenrir.yaml. Example for a fictitious project ("acme-shop").
+# Copy skills/fenrir/roles/ to <project>/.agents/fenrir/roles/ first; instruction paths are project-relative.
+# Launch args are explicit per role. fenrir adds only the flags an adapter needs for
+# headless mode, structured output and resume; it never adds sandbox or permission flags.
+
+roles:
+  planner:                     # plan partner: a second vendor, read-only
+    instructions: .agents/fenrir/roles/plan-partner.md
+    kind: agy
+    launch_args: []
+  worker:                      # task cards: edits only inside its worktree
+    instructions: .agents/fenrir/roles/worker.md
+    kind: codex
+    launch_args: [--sandbox, workspace-write]
+  reviewer:                    # cross-vendor review: read-only
+    instructions: .agents/fenrir/roles/reviewer.md
+    kind: codex
+    launch_args: [--sandbox, read-only]
+
+plan_partner: planner
+review:
+  role: reviewer
+  max_cycles: 2                # lite allows 1 or 2
+
+verification:                  # commands that exist in the project; the host runs them
+  lint: pnpm lint
+  type_check: pnpm type-check
+  test: pnpm test
+  full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
+
+runs:
+  track: false                 # true commits .fenrir/runs/<id>/ on the feature branch
+
+skills:
+  optional: []                 # e.g. { name: task-splitter, source: skills/task-splitter, fallback: "Use templates/task-card.md." }
+
+agents:                        # executable per kind; defaults to the kind name on PATH
+  claude: { command: claude }
+  codex: { command: codex }
+  agy: { command: agy }
