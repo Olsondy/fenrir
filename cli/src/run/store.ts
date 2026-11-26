@@ -15,6 +15,7 @@ const agentSchema = z.object({
   kind: agentKindSchema,
   session_id: z.string().nullable(),
   pid: z.number().int().positive().nullable(),
+  monitor_pid: z.number().int().positive().nullable().optional(),
   worktree: z.string(),
   log: z.string(),
   status: z.enum(["running", "succeeded", "failed"]),
@@ -22,6 +23,7 @@ const agentSchema = z.object({
   started_at: z.iso.datetime(),
   ended_at: z.iso.datetime().nullable(),
   final_message_file: z.string(),
+  reported_at: z.iso.datetime().nullable().default(null),
 });
 
 export const runSchema = z.object({

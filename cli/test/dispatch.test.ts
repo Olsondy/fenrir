@@ -26,7 +26,7 @@ const fixture = fileURLToPath(
   new URL("./fixtures/fake-agent.cjs", import.meta.url),
 );
 
-describe("dispatch and status with a fake adapter", () => {
+describe("dispatch, status and watch with a fake adapter", () => {
   let root: string;
   let command: string;
   let launchArgs: string[];
@@ -431,4 +431,240 @@ describe("dispatch and status with a fake adapter", () => {
     expect((await cli(["status"])).stderr).toContain("Cannot read run");
     expect((await dispatch()).stderr).toContain("Cannot read run");
   });
+
+  it("watches from a restarted host in a linked worktree and reports within five seconds", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "test"]);
+    expect(result.code).toBe(0);
+    const agent = await waitFor(
+      "test",
+      result.stdout.trim(),
+      (entry) => !!entry.session_id,
+    );
+    // A new CLI process has no in-memory relationship with dispatch or its child.
+    let returned = false;
+    const watching = cli(["watch", "--timeout", "5"], agent.worktree).then(
+      (value) => {
+        returned = true;
+        return value;
+      },
+    );
+    await setTimeout(500);
+    expect(returned).toBe(false);
+    const ended = Date.now();
+    await writeFile(gate, "");
+    const event = await watching;
+    expect(Date.now() - ended).toBeLessThan(5000);
+    expect(event.code).toBe(0);
+    expect(event.stderr).toBe("");
+    expect(event.stdout.trim().split("\n")).toHaveLength(1);
+    expect(JSON.parse(event.stdout)).toEqual({
+      run: "test",
+      agent: agent.name,
+      role: "worker",
+      kind: "codex",
+      exit_code: 0,
+      status: "succeeded",
+      session_id: "fake-session",
+      final_message_file: agent.final_message_file,
+      log: agent.log,
+    });
+    const stored = (await readRun(root, "test")).agents[0];
+    expect(stored?.reported_at).not.toBeNull();
+    expect(stored?.status).toBe("succeeded");
+    expect(await readFile(agent.final_message_file, "utf8")).toBe("completed");
+    const again = await cli(["watch"]);
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain("No agents running or unreported");
+  });
+
+  it("returns an already completed event immediately, without requiring config", async () => {
+    const agent = await completed(
+      "test",
+      await dispatch("feat/task", ["--run", "test"]),
+    );
+    await rm(join(root, ".agents/fenrir.yaml"));
+    const result = await cli(["watch", "--run", "test", "--timeout", "0"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).agent).toBe(agent.name);
+  });
+
+  it("returns when any agent finishes while another agent remains running", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
+    const slow = await dispatch("feat/slow", ["--run", "test"]);
+    expect(slow.code).toBe(0);
+    launchArgs = [];
+    await configure();
+    const fast = await completed(
+      "test",
+      await dispatch("feat/fast", ["--run", "test"]),
+    );
+    const event = await cli(["watch", "--timeout", "0"]);
+    expect(event.code).toBe(0);
+    expect(JSON.parse(event.stdout).agent).toBe(fast.name);
+    expect(
+      (await readRun(root, "test")).agents.find(
+        (agent) => agent.name === slow.stdout.trim(),
+      )?.status,
+    ).toBe("running");
+    await writeFile(gate, "");
+    expect(JSON.parse((await cli(["watch"])).stdout).agent).toBe(
+      slow.stdout.trim(),
+    );
+  });
+
+  it.each([
+    ["--fake-fail", 7],
+    ["--fake-malformed", 0],
+    ["--fake-signal", null],
+  ] as const)(
+    "returns exit 2 and preserves failed agent exit code (%s)",
+    async (flag, code) => {
+      launchArgs = [flag];
+      await configure();
+      await completed("test", await dispatch("feat/task", ["--run", "test"]));
+      const result = await cli(["watch", "--run", "test"]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        status: "failed",
+        exit_code: code,
+      });
+    },
+  );
+
+  it("times out without consuming an event and can watch it later", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "test"]);
+    expect(result.code).toBe(0);
+    const timeout = await cli(["watch", "--timeout", "0.1"]);
+    expect(timeout.code).toBe(3);
+    expect(timeout.stdout).toBe("");
+    expect(timeout.stderr).toContain("Timed out");
+    const running = (await readRun(root, "test")).agents[0];
+    expect(running?.status).toBe("running");
+    expect(running?.reported_at).toBeNull();
+    await writeFile(gate, "");
+    expect((await cli(["watch"])).code).toBe(0);
+  });
+
+  it("claims distinct events across concurrent watchers and resets reporting on resume", async () => {
+    const first = await completed(
+      "test",
+      await dispatch("feat/one", ["--run", "test"]),
+    );
+    const second = await completed(
+      "test",
+      await dispatch("feat/two", ["--run", "test"]),
+    );
+    const results = await Promise.all([cli(["watch"]), cli(["watch"])]);
+    expect(results.map((result) => result.code)).toEqual([0, 0]);
+    expect(
+      new Set(results.map((result) => JSON.parse(result.stdout).agent)),
+    ).toEqual(new Set([first.name, second.name]));
+    const resumed = await completed(
+      "test",
+      await dispatch("feat/one", ["--resume", first.name]),
+    );
+    expect(resumed.reported_at).toBeNull();
+    const event = JSON.parse((await cli(["watch"])).stdout);
+    expect(event.agent).toBe(first.name);
+    expect(event.final_message_file).toBe(resumed.final_message_file);
+    expect((await cli(["watch"])).stdout).toContain(
+      "No agents running or unreported",
+    );
+  });
+
+  it("recovers stale running state when both the fake agent and monitor disappear", async () => {
+    launchArgs = [`--fake-gate=${join(root, "release")}`];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "test"]);
+    const agent = await waitFor(
+      "test",
+      result.stdout.trim(),
+      (entry) => !!entry.session_id,
+    );
+    expect(agent.monitor_pid).toBeGreaterThan(0);
+    process.kill(agent.monitor_pid as number, "SIGKILL");
+    process.kill(agent.pid as number, "SIGKILL");
+    const recovered = await cli(["watch", "--timeout", "4"]);
+    expect(recovered.code).toBe(2);
+    expect(JSON.parse(recovered.stdout)).toMatchObject({
+      agent: agent.name,
+      status: "failed",
+      exit_code: null,
+    });
+    expect(await readFile(agent.final_message_file, "utf8")).toContain(
+      "without recording completion",
+    );
+    expect((await readRun(root, "test")).agents[0]?.ended_at).not.toBeNull();
+  });
+
+  it("reads legacy run state and immediately reports an empty run", async () => {
+    const agent = await completed(
+      "test",
+      await dispatch("feat/task", ["--run", "test"]),
+    );
+    const file = join(root, ".fenrir/runs/test/run.json");
+    const legacy = JSON.parse(await readFile(file, "utf8"));
+    delete legacy.agents[0].reported_at;
+    delete legacy.agents[0].monitor_pid;
+    await writeFile(file, JSON.stringify(legacy));
+    expect(JSON.parse((await cli(["watch"])).stdout).agent).toBe(agent.name);
+    await writeFile(file, JSON.stringify({ id: "test", agents: [] }));
+    const empty = await cli(["watch"]);
+    expect(empty.code).toBe(0);
+    expect(empty.stdout).toContain("No agents running or unreported");
+  });
+
+  it("recovers legacy state with a null pid left behind during startup", async () => {
+    await completed("test", await dispatch("feat/task", ["--run", "test"]));
+    const file = join(root, ".fenrir/runs/test/run.json");
+    const legacy = JSON.parse(await readFile(file, "utf8"));
+    Object.assign(legacy.agents[0], {
+      status: "running",
+      pid: null,
+      exit_code: null,
+      ended_at: null,
+      started_at: new Date(Date.now() - 20_000).toISOString(),
+    });
+    delete legacy.agents[0].reported_at;
+    delete legacy.agents[0].monitor_pid;
+    await writeFile(file, JSON.stringify(legacy));
+    const recovered = await cli(["watch", "--timeout", "4"]);
+    expect(recovered.code).toBe(2);
+    expect(JSON.parse(recovered.stdout)).toMatchObject({
+      status: "failed",
+      exit_code: null,
+    });
+  });
+
+  it("handles no current run, missing explicit runs, invalid ids and corrupt state", async () => {
+    const absent = await cli(["watch"]);
+    expect(absent.code).toBe(0);
+    expect(absent.stdout).toContain("No runs yet");
+    expect((await cli(["watch", "--run", "missing"])).code).toBe(1);
+    expect((await cli(["watch", "--run", "../escape"])).code).toBe(1);
+    await completed("test", await dispatch("feat/task", ["--run", "test"]));
+    await writeFile(join(root, ".fenrir/runs/test/run.json"), "{broken");
+    const corrupt = await cli(["watch"]);
+    expect(corrupt.code).toBe(1);
+    expect(corrupt.stderr).toContain("Cannot read run");
+  });
+
+  it.each(["-1", "NaN", "Infinity", "", "1e309"])(
+    "rejects invalid watch timeout %j",
+    async (timeout) => {
+      const result = await cli(["watch", "--timeout", timeout]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Invalid timeout");
+      expect(result.stdout).toBe("");
+    },
+  );
 });

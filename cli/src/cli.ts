@@ -2,6 +2,7 @@
 import { Command, CommanderError } from "commander";
 import { dispatch } from "./commands/dispatch.js";
 import { status } from "./commands/status.js";
+import { watch } from "./commands/watch.js";
 
 const program = new Command()
   .name("fenrir")
@@ -26,18 +27,25 @@ program
   .option("--json", "Print structured status; elapsed is in seconds")
   .action(async (options) => console.log(await status(options)));
 
-for (const [name, description] of [
-  ["watch", "Wait for an agent to exit and print one event"],
-  ["doctor", "Check configuration, agent CLIs and prerequisites"],
-] as const) {
-  program
-    .command(name)
-    .description(description)
-    .action(() => {
-      console.error(`${name}: not implemented`);
-      process.exitCode = 1;
-    });
-}
+program
+  .command("watch")
+  .description("Wait for an agent to exit and print one event")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .option("--timeout <s>", "Maximum wait in seconds (non-negative)")
+  .action(async (options) => {
+    const result = await watch(options);
+    if (result.code === 0 || result.code === 2) console.log(result.message);
+    else console.error(result.message);
+    process.exitCode = result.code;
+  });
+
+program
+  .command("doctor")
+  .description("Check configuration, agent CLIs and prerequisites")
+  .action(() => {
+    console.error("doctor: not implemented");
+    process.exitCode = 1;
+  });
 
 try {
   await program.parseAsync();
