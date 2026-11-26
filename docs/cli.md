@@ -10,9 +10,8 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`dispatch`, `status` and `doctor` are implemented. `watch` is a stub: it
-prints `not implemented` to stderr and exits 1. Help exits 0; usage and
-configuration errors exit 1.
+`dispatch`, `status`, `watch` and `doctor` are implemented. Help exits 0; usage and
+configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
 
 ## Doctor
 
@@ -121,6 +120,11 @@ as well as exit 0. Signal termination has a null exit code; spawn failures
 retain Node's diagnostic and exit code when available. The final message file
 contains the parsed final response or diagnostic for every vendor.
 
+Agents also record `monitor_pid` (the detached monitor's pid) and `reported_at`
+(the UTC ISO time when watch consumed completion, initially `null`). Older
+records without these fields remain readable. Resume resets both fields for
+the new attempt.
+
 State writers serialize through `.fenrir/state.lock` and replace JSON files
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
 `readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
@@ -139,6 +143,50 @@ log path. JSON status returns `{ "run": "<run-id>", "agents": [...] }`, with
 the persisted agent fields plus `elapsed` in seconds. Completed agents use
 their end time, so elapsed does not keep increasing. Status does not require
 configuration or vendor executables.
+
+## Watch
+
+```sh
+fenrir watch
+fenrir watch --run example --timeout 60
+```
+
+`watch` uses the selected run or `.fenrir/current-run`, including from a linked
+worktree. It returns the first unreported completion immediately, or polls every
+250 ms until an agent finishes. The dispatch caller may have exited before watch
+starts; completion and event consumption come from persisted state. Watch does
+not load configuration or invoke vendor CLIs.
+
+Each completion prints exactly one JSON object on stdout:
+
+```json
+{"run":"example","agent":"agent-example","role":"worker","kind":"codex","exit_code":0,"status":"succeeded","session_id":"session-example","final_message_file":"/project/.fenrir/runs/example/messages/agent-example-attempt.txt","log":"/project/.fenrir/runs/example/logs/agent-example.log"}
+```
+
+Successful agents return exit 0; failed agents return exit 2, preserving their
+actual exit code (or `null` for signal termination) in the event. Watch records
+`reported_at` under the state lock before printing, so concurrent watchers cannot
+consume the same completion. Resume makes the next attempt reportable again.
+If watch is interrupted after recording consumption but before printing, that
+event is consumed; use `status --json` to inspect the persisted completion.
+
+With no current run, or no running agents and no unreported completions, watch
+prints a clear message and exits 0 immediately. An explicitly selected missing
+run or invalid state returns exit 1. `--timeout` accepts finite, non-negative
+seconds, including fractions; `0` checks once without waiting. Timeout prints a
+message to stderr and exits 3 without consuming a completion or stopping agents.
+The same timeout bounds state-lock contention; an expired wait cannot consume a
+completion written after the deadline. With `--timeout 0`, an already available
+completion is returned if the lock is immediately available; a busy lock returns
+exit 3 without waiting.
+
+The detached monitor normally writes final status and the final message file.
+Watch checks persisted pids as well: if both agent and monitor disappear without
+recording completion, it writes a diagnostic, marks the agent failed and reports
+`exit_code: null`, since a watcher cannot recover a non-child's exit code. Older
+records without `monitor_pid` get a one-second grace period after the agent
+disappears so an existing monitor can finish its writes. Records still starting
+with a null pid get ten seconds for dispatch to start their monitor.
 
 ## Configuration
 

@@ -65,7 +65,10 @@ async function execute(task: WorkerTask): Promise<void> {
   });
   try {
     const spawnError = await startup;
-    await updateAgent(root, run, agent.name, { pid: child.pid ?? null });
+    await updateAgent(root, run, agent.name, {
+      pid: child.pid ?? null,
+      monitor_pid: process.pid,
+    });
     if (!spawnError) {
       process.send?.({ ready: true });
       if (process.connected) process.disconnect();

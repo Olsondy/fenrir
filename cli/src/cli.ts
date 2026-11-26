@@ -3,6 +3,7 @@ import { Command, CommanderError } from "commander";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
 import { status } from "./commands/status.js";
+import { watch } from "./commands/watch.js";
 
 const program = new Command()
   .name("fenrir")
@@ -28,6 +29,18 @@ program
   .action(async (options) => console.log(await status(options)));
 
 program
+  .command("watch")
+  .description("Wait for an agent to exit and print one event")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .option("--timeout <s>", "Maximum wait in seconds (non-negative)")
+  .action(async (options) => {
+    const result = await watch(options);
+    if (result.code === 0 || result.code === 2) console.log(result.message);
+    else console.error(result.message);
+    process.exitCode = result.code;
+  });
+
+program
   .command("doctor")
   .description("Check configuration, agent CLIs and prerequisites")
   .option("--json", "Print structured diagnostic checks")
@@ -35,14 +48,6 @@ program
     const report = await doctor();
     console.log(formatDoctor(report, options.json));
     process.exitCode = report.ok ? 0 : 1;
-  });
-
-program
-  .command("watch")
-  .description("Wait for an agent to exit and print one event")
-  .action(() => {
-    console.error("watch: not implemented");
-    process.exitCode = 1;
   });
 
 try {
