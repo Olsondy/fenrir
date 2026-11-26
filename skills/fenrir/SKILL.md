@@ -15,6 +15,8 @@ Lite mode runs one requirement as one linear thread with no tickets. Shared stat
 fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 ```
 
+- The `fenrir` executable must be on PATH: install the `@olsondy/fenrir` package, or build `cli/` in a fenrir checkout and link its `fenrir` bin.
+
 - `fail` lines stop the run; fix them or ask the user. `warn` lines (version drift, auth `not checked`, skill fallback) are reported in the plan and do not stop it.
 - Config is `<project>/.agents/fenrir.yaml`. If it is missing, draft it from [fenrir.example.yaml](fenrir.example.yaml), copy this skill's `roles/` to `<project>/.agents/fenrir/roles/`, show both to the user and commit them only after approval. Launch args are always explicit in that file; never add a flag that bypasses an agent's permission sandbox.
 - Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), verification commands and ADRs. They override defaults here.
@@ -29,7 +31,7 @@ The plan states the chosen mode and the reason. The user may override it.
 
 ## 2. Run layout
 
-Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every command.
+Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every command. Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
 
 ```text
 <main checkout>/.fenrir/runs/<id>/
@@ -80,7 +82,7 @@ Show the user the plan summary and open decisions in one message. Sign-off is th
 Write `cards/<n>-<slug>.md` from [templates/task-card.md](templates/task-card.md). The worker only sees the card and its worktree, so the card carries everything: interface, acceptance criteria, every sibling place that must change in the same step, the verification it may run, and the files it must not touch.
 
 ```bash
-fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file cards/<n>-<slug>.md
+fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file .fenrir/runs/<id>/cards/<n>-<slug>.md
 ```
 
 While the worker runs, do not edit the files its card owns.
