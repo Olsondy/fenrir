@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
 import { dispatch } from "./commands/dispatch.js";
+import { doctor, formatDoctor } from "./commands/doctor.js";
 import { status } from "./commands/status.js";
 import { watch } from "./commands/watch.js";
 
@@ -42,9 +43,11 @@ program
 program
   .command("doctor")
   .description("Check configuration, agent CLIs and prerequisites")
-  .action(() => {
-    console.error("doctor: not implemented");
-    process.exitCode = 1;
+  .option("--json", "Print structured diagnostic checks")
+  .action(async (options: { json?: boolean }) => {
+    const report = await doctor();
+    console.log(formatDoctor(report, options.json));
+    process.exitCode = report.ok ? 0 : 1;
   });
 
 try {
