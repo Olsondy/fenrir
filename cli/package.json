@@ -11,6 +11,10 @@
     "fenrir": "dist/cli.js"
   },
   "exports": {
+    "./adapters": {
+      "types": "./dist/adapters/index.d.ts",
+      "import": "./dist/adapters/index.js"
+    },
     "./config": {
       "types": "./dist/config/index.d.ts",
       "import": "./dist/config/index.js"

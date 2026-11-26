@@ -75,6 +75,68 @@ repair instructions; command handlers should print `error.message` to stderr
 and return exit 1. The loader checks configuration structure and role references;
 filesystem, binary and auth checks belong to `doctor`.
 
+## Agent adapters
+
+The exported `@olsondy/fenrir/adapters` module provides `getAdapter(kind, config?)`,
+the individual `createClaudeAdapter`, `createCodexAdapter` and `createAgyAdapter`
+factories, and the `Adapter`, `AdapterOptions` and `AdapterResult` types.
+`getAdapter` reads the executable from `config.agents[kind].command`; without a
+config it uses the kind's name. A factory also accepts an executable override.
+Executable paths may contain spaces and may point to wrappers.
+
+Every adapter exposes:
+
+- `buildCommand(task, opts?)` and `buildResume(sessionId, prompt, opts?)`: return
+  full argv arrays, including the executable. Spawn the first entry with the
+  remaining entries as args, `shell: false`, and the worktree as `cwd`. Ignore or
+  close stdin after spawning: Codex reads piped stdin even with a prompt arg.
+- `opts.launchArgs`: config's `roles[role].launch_args`, copied verbatim. No
+  sandbox or permission args are added. Codex args precede `exec` so global
+  options such as `--sandbox workspace-write` also work with `exec resume`.
+  Supply launch options in the syntax accepted by the CLI's top-level parser.
+- `opts.outputFile`: required for Codex, which passes it to `-o` on both new and
+  resumed runs. The caller chooses a unique path and creates its parent
+  directory. Other adapters ignore this option.
+- `parseSessionId(stream)`: accepts accumulated stdout and returns the first
+  session id or `null`. For JSONL, incomplete trailing records are ignored;
+  agy's JSON response supplies its id only when the response completes.
+- `parseResult(exitCode, output)`: returns `{ ok, finalMessage }`. Parse the
+  completed stdout; if a command fails without stdout, pass stderr to retain its
+  diagnostic. Success requires exit 0 and a recognized terminal success record;
+  null exit codes, missing terminal records and structured errors fail closed.
+- `version()`: runs the configured executable with `--version` without a shell,
+  returns its version string, and rejects missing binaries, failed probes or
+  unrecognized version output. The probe times out after 10 seconds.
+- `testedVersionRange`: exact version ranges validated by the live smoke.
+  Other versions may work but need a smoke run before expanding this range.
+
+| Kind | Tested range | Headless output | Resume |
+| --- | --- | --- | --- |
+| `claude` | `=2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
+| `codex` | `=0.171.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
+| `agy` | `=1.5.15 \|\| =1.5.18` | `-p <prompt> --output-format json` | `--conversation <id>` |
+
+Codex also receives `-c check_for_update_on_startup=false`. Its recoverable error
+items (for example config warnings) do not indicate a failed turn; terminal
+`error` or `turn.failed` events do. For multiple turns, the last turn and latest
+completed agent message determine the result. Claude uses its final `result`
+record; agy uses `status: SUCCESS` and `response`.
+
+Unit tests use [sanitized CLI recordings](../cli/test/fixtures/adapters/README.md).
+With all three CLIs installed and authenticated, opt into live tests from the
+repository root:
+
+```sh
+FENRIR_LIVE_SMOKE=1 pnpm --dir cli exec vitest run test/adapters.test.ts
+```
+
+Each live test sends a one-line reply prompt, checks successful exit, session id
+and final message, then resumes that same session and checks the id is preserved.
+It also verifies Codex's final message file. Live tests are skipped unless the
+environment variable is set, and always skipped when `CI` is set. They print the
+actual CLI versions and remove their temporary final message files; the vendor
+CLIs retain their own session history for resume.
+
 ## Development checks
 
 From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm test` and

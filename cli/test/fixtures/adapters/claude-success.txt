@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000004","claude_code_version":"2.1.332"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"FENRIR_SMOKE_OK"}]},"session_id":"00000000-0000-4000-8000-000000000004"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"00000000-0000-4000-8000-000000000004","result":"FENRIR_SMOKE_OK","num_turns":1,"terminal_reason":"completed"}
