@@ -10,6 +10,7 @@ A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/
 
 ```text
 skills/dev-sop-herdr/   First version: fixed roles (prd/design/frontend/backend/review), runs agents in Herdr panes, GitHub Issues as tickets
+skills/fenrir/          New version: lite-mode host skill and role packets for the fenrir CLI; see skills/fenrir/SKILL.md
 cli/                   TypeScript CLI (@olsondy/fenrir); see docs/cli.md for setup
 docs/decisions/         Architecture decision records
 install.sh              Copies the skills into ~/.agents/skills
