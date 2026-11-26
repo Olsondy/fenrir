@@ -1,0 +1,1 @@
+{"conversation_id":"00000000-0000-4000-8000-000000000004","status":"SUCCESS","response":"FENRIR_SMOKE_OK\n","duration_seconds":3.45461,"num_turns":1,"usage":{"input_tokens":14470,"output_tokens":91,"thinking_tokens":79,"cache_read_tokens":0,"total_tokens":14561}}
