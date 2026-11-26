@@ -22,21 +22,19 @@ describe("fenrir CLI", () => {
     expect(result.stderr).toBe("");
   });
 
-  it.each(["dispatch", "watch", "status", "doctor"])(
-    "returns the stub error for %s",
-    (command) => {
-      const result = run(command);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toBe(`${command}: not implemented\n`);
-      expect(result.stdout).toBe("");
-    },
-  );
+  it.each(["watch", "doctor"])("returns the stub error for %s", (command) => {
+    const result = run(command);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`${command}: not implemented\n`);
+    expect(result.stdout).toBe("");
+  });
 
   it.each([
     ["unknown"],
     ["--unknown"],
     ["status", "--unknown"],
     ["status", "extra"],
+    ["dispatch"],
     [],
   ])("uses exit 1 for usage errors (%j)", (...args) => {
     const result = run(...args);

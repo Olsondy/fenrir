@@ -1,0 +1,434 @@
+import { execFile } from "node:child_process";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import { type AgentRecord, readRun } from "../src/run/store.js";
+
+const exec = promisify(execFile);
+const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const loader = import.meta.resolve("tsx");
+const fixture = fileURLToPath(
+  new URL("./fixtures/fake-agent.cjs", import.meta.url),
+);
+
+describe("dispatch and status with a fake adapter", () => {
+  let root: string;
+  let command: string;
+  let launchArgs: string[];
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-dispatch-")));
+    command = join(root, "fake adapter.cjs");
+    launchArgs = [];
+    await copyFile(fixture, command);
+    await chmod(command, 0o755);
+    await mkdir(join(root, ".agents"));
+    await writeFile(join(root, "worker.md"), "Follow the worker instructions.");
+    await writeFile(
+      join(root, "task.txt"),
+      "Task with spaces, 'quotes', $(touch injected), and `backticks`.",
+    );
+    await git("init", "-b", "main");
+    await git("config", "user.name", "Test User");
+    await git("config", "user.email", "test@example.com");
+    await git("add", "worker.md");
+    await git("commit", "-m", "test: initialize fixture");
+    await configure();
+  });
+
+  afterEach(async () => {
+    const runs = await readdir(join(root, ".fenrir/runs")).catch(() => []);
+    for (const id of runs) {
+      const run = await readRun(root, id).catch(() => null);
+      for (const agent of run?.agents ?? []) {
+        if (agent.status === "running" && agent.pid) {
+          try {
+            process.kill(agent.pid, "SIGTERM");
+          } catch {}
+          await waitFor(
+            id,
+            agent.name,
+            (entry) => entry.status !== "running",
+          ).catch(() => {});
+        }
+      }
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  function git(...args: string[]) {
+    return exec("git", args, { cwd: root });
+  }
+
+  async function configure(
+    track = false,
+    worker = "codex",
+    reviewer = "claude",
+  ) {
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: {
+          worker: {
+            kind: worker,
+            instructions: "worker.md",
+            launch_args: launchArgs,
+          },
+          reviewer: {
+            kind: reviewer,
+            instructions: "worker.md",
+            launch_args: launchArgs,
+          },
+        },
+        plan_partner: "reviewer",
+        review: { role: "reviewer", max_cycles: 2 },
+        runs: { track },
+        agents: Object.fromEntries(
+          ["codex", "claude", "agy"].map((kind) => [kind, { command }]),
+        ),
+      }),
+    );
+  }
+
+  async function cli(args: string[], cwd = root) {
+    try {
+      const result = await exec(
+        process.execPath,
+        ["--import", loader, entrypoint, ...args],
+        { cwd, timeout: 15_000 },
+      );
+      return { ...result, code: 0 };
+    } catch (error) {
+      const result = error as Error & {
+        stdout: string;
+        stderr: string;
+        code: number;
+      };
+      return {
+        stdout: result.stdout,
+        stderr: result.stderr,
+        code: result.code,
+      };
+    }
+  }
+
+  async function dispatch(
+    branch = "feat/task",
+    extra: string[] = [],
+    cwd = root,
+  ) {
+    return cli(
+      [
+        "dispatch",
+        "--role",
+        "worker",
+        "--branch",
+        branch,
+        "--prompt-file",
+        join(root, "task.txt"),
+        ...extra,
+      ],
+      cwd,
+    );
+  }
+
+  async function waitFor(
+    id: string,
+    name: string,
+    predicate: (agent: AgentRecord) => boolean,
+  ) {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const run = await readRun(root, id);
+      const agent = run.agents.find((entry) => entry.name === name);
+      if (agent && predicate(agent)) return agent;
+      if (Date.now() >= deadline)
+        throw new Error(
+          `Timed out waiting for ${name}: ${JSON.stringify(agent)}`,
+        );
+      await setTimeout(20);
+    }
+  }
+
+  async function completed(
+    id: string,
+    result: Awaited<ReturnType<typeof dispatch>>,
+  ) {
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    return waitFor(
+      id,
+      result.stdout.trim(),
+      (agent) => agent.status !== "running",
+    );
+  }
+
+  it("detaches, streams logs and session ids, persists completion after the caller exits", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`, "--sandbox", "workspace-write"];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "test"]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/^agent-[a-f0-9-]+\n$/);
+    const running = await waitFor(
+      "test",
+      result.stdout.trim(),
+      (agent) => !!agent.session_id,
+    );
+    expect(running.status).toBe("running");
+    expect(running.pid).toBeGreaterThan(0);
+    const log = await readFile(running.log, "utf8");
+    expect(log).toContain("thread.started");
+    expect(log).toContain("fake stderr");
+    const snapshot = await cli(["status", "--json"]);
+    const state = JSON.parse(snapshot.stdout);
+    expect(state.run).toBe("test");
+    expect(state.agents[0]).toMatchObject({
+      role: "worker",
+      kind: "codex",
+      status: "running",
+      exit_code: null,
+      log: running.log,
+    });
+    expect(state.agents[0].elapsed).toBeGreaterThanOrEqual(0);
+    await writeFile(gate, "");
+    const agent = await completed("test", result);
+    expect(agent).toMatchObject({
+      status: "succeeded",
+      exit_code: 0,
+      session_id: "fake-session",
+    });
+    expect(agent.ended_at).not.toBeNull();
+    expect(await readFile(agent.final_message_file, "utf8")).toBe("completed");
+    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
+    const receipt = JSON.parse(
+      await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+    );
+    expect(receipt.cwd).toBe(join(root, ".worktree/feat/task"));
+    expect(receipt.args).toContain("--sandbox");
+    expect(receipt.args).not.toContain("--yolo");
+    expect(receipt.args.at(-1)).toBe(
+      `Follow the worker instructions.\n\n${await readFile(join(root, "task.txt"), "utf8")}`,
+    );
+    expect((await cli(["status", "--run", "test"])).stdout).toContain(
+      "succeeded",
+    );
+  });
+
+  it("reuses the worktree and agent identity when resuming a session", async () => {
+    const first = await completed(
+      "test",
+      await dispatch("feat/task", ["--run", "test"]),
+    );
+    const second = await completed(
+      "test",
+      await dispatch("feat/task", ["--resume", first.name], first.worktree),
+    );
+    expect(second.name).toBe(first.name);
+    expect(second.session_id).toBe(first.session_id);
+    expect(second.worktree).toBe(first.worktree);
+    expect(second.final_message_file).not.toBe(first.final_message_file);
+    expect(await readFile(second.final_message_file, "utf8")).toBe("resumed");
+    expect((await readRun(root, "test")).agents).toHaveLength(1);
+    const receipt = JSON.parse(
+      await readFile(join(second.worktree, "receipt.json"), "utf8"),
+    );
+    expect(receipt.args).toContain("resume");
+    expect(receipt.args).toContain(first.session_id);
+    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
+  });
+
+  it.each([
+    [0, "codex", "claude"],
+    [1, "claude", "codex"],
+    [2, "agy", "codex"],
+  ] as const)(
+    "selects commands from role kinds in config (%s)",
+    async (index, worker, reviewer) => {
+      await configure(false, worker, reviewer);
+      for (const role of ["worker", "reviewer"]) {
+        const branch = `feat/${role}-${index}`;
+        const result = await cli([
+          "dispatch",
+          "--role",
+          role,
+          "--branch",
+          branch,
+          "--prompt-file",
+          "task.txt",
+          "--run",
+          "swap",
+        ]);
+        const agent = await completed("swap", result);
+        expect(agent.kind).toBe(role === "worker" ? worker : reviewer);
+        const receipt = JSON.parse(
+          await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+        );
+        expect(receipt.kind).toBe(agent.kind);
+      }
+    },
+  );
+
+  it("serializes concurrent dispatches and completions without losing agents", async () => {
+    const results = await Promise.all([
+      dispatch("feat/one", ["--run", "test"]),
+      dispatch("feat/two", ["--run", "test"]),
+    ]);
+    await Promise.all(results.map((result) => completed("test", result)));
+    const run = await readRun(root, "test");
+    expect(run.agents).toHaveLength(2);
+    expect(run.agents.every((agent) => agent.status === "succeeded")).toBe(
+      true,
+    );
+    const exclude = await readFile(join(root, ".git/info/exclude"), "utf8");
+    expect(
+      exclude.split("\n").filter((line) => line === ".fenrir/"),
+    ).toHaveLength(1);
+  });
+
+  it("creates a default run and reuses it on later dispatches", async () => {
+    const first = await dispatch();
+    const id = (
+      await readFile(join(root, ".fenrir/current-run"), "utf8")
+    ).trim();
+    await completed(id, first);
+    await completed(id, await dispatch("feat/second"));
+    expect((await readRun(root, id)).agents).toHaveLength(2);
+  });
+
+  it("leaves Git exclusions unchanged with runs.track true", async () => {
+    await configure(true);
+    const before = await readFile(join(root, ".git/info/exclude"), "utf8");
+    await completed(
+      "tracked",
+      await dispatch("feat/task", ["--run", "tracked"]),
+    );
+    expect(await readFile(join(root, ".git/info/exclude"), "utf8")).toBe(
+      before,
+    );
+    const ignored = await git(
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      ".fenrir/runs/tracked/run.json",
+    );
+    expect(ignored.stdout).toContain(".fenrir/runs/tracked/run.json");
+  });
+
+  it.each([
+    ["--fake-fail", 7],
+    ["--fake-malformed", 0],
+    ["--fake-signal", null],
+  ] as const)(
+    "records failures and actual exit codes (%s)",
+    async (flag, code) => {
+      launchArgs = [flag];
+      await configure();
+      const agent = await completed(
+        "test",
+        await dispatch("feat/task", ["--run", "test"]),
+      );
+      expect(agent.status).toBe("failed");
+      expect(agent.exit_code).toBe(code);
+    },
+  );
+
+  it("records startup failure and reports a missing binary without hanging", async () => {
+    command = join(root, "missing");
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "test"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("ENOENT");
+    const run = await readRun(root, "test");
+    expect(run.agents[0]?.status).toBe("failed");
+    expect(await readFile(run.agents[0]?.log ?? "", "utf8")).toContain(
+      "ENOENT",
+    );
+  });
+
+  it("rejects overlapping agents in a worktree, including across runs", async () => {
+    launchArgs = [`--fake-gate=${join(root, "release")}`];
+    await configure();
+    const first = await dispatch("feat/task", ["--run", "test"]);
+    expect(first.code).toBe(0);
+    expect(
+      (
+        await dispatch("feat/task", [
+          "--run",
+          "test",
+          "--resume",
+          first.stdout.trim(),
+        ])
+      ).stderr,
+    ).toContain("still running");
+    expect((await dispatch("feat/task", ["--run", "other"])).stderr).toContain(
+      "already running",
+    );
+  });
+
+  it("rejects resume without a session id or with a different role, kind or branch", async () => {
+    launchArgs = ["--fake-no-session"];
+    await configure();
+    const first = await completed(
+      "test",
+      await dispatch("feat/task", ["--run", "test"]),
+    );
+    expect(
+      (await dispatch("feat/task", ["--resume", first.name])).stderr,
+    ).toContain("no session id");
+    launchArgs = [];
+    await configure();
+    const second = await completed("test", await dispatch());
+    expect(
+      (await dispatch("feat/other", ["--resume", second.name])).stderr,
+    ).toContain("original worktree");
+    await configure(false, "claude");
+    expect(
+      (await dispatch("feat/task", ["--resume", second.name])).stderr,
+    ).toContain("original role and agent kind");
+  });
+
+  it.each([
+    [["--run", "../escape"], "Invalid run or agent id"],
+    [["--resume", "unknown"], "Unknown agent"],
+    [["--role", "missing"], "Unknown role"],
+    [["--branch", "../escape"], "project-relative path"],
+    [["--prompt-file", "missing.txt"], "ENOENT"],
+  ])(
+    "returns exit 1 for invalid dispatch input (%j)",
+    async (extra, message) => {
+      const result = await dispatch("feat/task", extra);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stdout).toBe("");
+    },
+  );
+
+  it("reports absent runs and refuses corrupt state", async () => {
+    expect((await cli(["status"])).stdout).toContain("No runs yet");
+    expect(JSON.parse((await cli(["status", "--json"])).stdout)).toEqual({
+      run: null,
+      agents: [],
+    });
+    expect((await cli(["status", "--run", "missing"])).code).toBe(1);
+    await completed("test", await dispatch("feat/task", ["--run", "test"]));
+    await writeFile(join(root, ".fenrir/runs/test/run.json"), "{broken");
+    expect((await cli(["status"])).stderr).toContain("Cannot read run");
+    expect((await dispatch()).stderr).toContain("Cannot read run");
+  });
+});
