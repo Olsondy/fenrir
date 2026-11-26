@@ -17,7 +17,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
-import { type AgentRecord, readRun } from "../src/run/store.js";
+import { watch } from "../src/commands/watch.js";
+import {
+  type AgentRecord,
+  readRun,
+  withRunLock,
+  writeRun,
+} from "../src/run/store.js";
 
 const exec = promisify(execFile);
 const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -553,6 +559,60 @@ describe("dispatch, status and watch with a fake adapter", () => {
     await writeFile(gate, "");
     expect((await cli(["watch"])).code).toBe(0);
   });
+
+  it.each(["still running", "late completion", "zero timeout"] as const)(
+    "honors the watch deadline under lock contention (%s)",
+    async (scenario) => {
+      await completed("test", await dispatch("feat/task", ["--run", "test"]));
+      const finished = await readRun(root, "test");
+      if (scenario !== "zero timeout") {
+        const running = structuredClone(finished);
+        Object.assign(running.agents[0] as AgentRecord, {
+          status: "running",
+          ended_at: null,
+          exit_code: null,
+          pid: process.pid,
+          monitor_pid: process.pid,
+        });
+        await withRunLock(root, () => writeRun(root, running));
+      }
+      const lock = join(root, ".fenrir/state.lock");
+      await mkdir(lock);
+      let released = false;
+      const holder = (async () => {
+        try {
+          await setTimeout(800);
+          if (scenario === "late completion") await writeRun(root, finished);
+        } finally {
+          await rm(lock, { recursive: true, force: true });
+          released = true;
+        }
+      })();
+      const started = Date.now();
+      try {
+        const result = await watch(
+          { run: "test", timeout: scenario === "zero timeout" ? "0" : "0.1" },
+          root,
+        );
+        expect(result.code).toBe(3);
+        expect(result.message).toContain("Timed out");
+        expect(Date.now() - started).toBeLessThan(600);
+        expect(released).toBe(false);
+      } finally {
+        await holder;
+        if (scenario === "still running") {
+          // Restore the real fake-agent completion even if a regression fails assertions.
+          await withRunLock(root, () => writeRun(root, finished));
+        }
+      }
+      expect((await readRun(root, "test")).agents[0]?.reported_at).toBeNull();
+      if (scenario !== "still running") {
+        const later = await cli(["watch", "--timeout", "0"]);
+        expect(later.code).toBe(0);
+        expect(JSON.parse(later.stdout).agent).toBe(finished.agents[0]?.name);
+      }
+    },
+  );
 
   it("claims distinct events across concurrent watchers and resets reporting on resume", async () => {
     const first = await completed(

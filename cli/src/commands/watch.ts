@@ -4,6 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import {
   currentRun,
   projectPaths,
+  RunLockTimeoutError,
   readRun,
   withRunLock,
   writeRun,
@@ -54,11 +55,24 @@ export async function watch(
   // Older run records have no monitor pid. Give their monitor time to commit
   // completion after the vendor process disappears before recovering the record.
   const missingSince = new Map<string, number>();
+  const timedOut = (): WatchResult => ({
+    message: `Timed out waiting for an agent in run "${id}".`,
+    code: 3,
+  });
+  const checkDeadline = () => {
+    // Zero permits one state check if the lock is immediately available.
+    if (seconds !== 0 && performance.now() >= deadline) {
+      throw new RunLockTimeoutError();
+    }
+  };
   for (;;) {
+    if (seconds !== 0 && performance.now() >= deadline) return timedOut();
     const result = await withRunLock(
       root,
       async (): Promise<WatchResult | null> => {
+        checkDeadline();
         const run = await readRun(root, id);
+        checkDeadline();
         for (const agent of run.agents) {
           if (agent.status !== "running") continue;
           if (agent.pid !== null && processExists(agent.pid)) {
@@ -92,6 +106,7 @@ export async function watch(
           (entry) => entry.status !== "running" && entry.reported_at === null,
         );
         if (agent) {
+          checkDeadline();
           agent.reported_at = new Date().toISOString();
           await writeRun(root, run);
           return {
@@ -117,14 +132,15 @@ export async function watch(
         }
         return null;
       },
-    );
+      { deadline },
+    ).catch((error: unknown) => {
+      if (error instanceof RunLockTimeoutError) return timedOut();
+      throw error;
+    });
     if (result) return result;
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
-      return {
-        message: `Timed out waiting for an agent in run "${id}".`,
-        code: 3,
-      };
+      return timedOut();
     }
     await setTimeout(Math.min(250, remaining));
   }

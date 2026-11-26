@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -83,27 +84,52 @@ export async function atomicWrite(
   }
 }
 
-/** Serialize dispatches and state updates across independent CLI processes. */
+export class RunLockTimeoutError extends Error {
+  constructor() {
+    super("Run state lock wait exceeded the caller's deadline.");
+    this.name = "RunLockTimeoutError";
+  }
+}
+
+/** Serialize writers; an optional monotonic deadline limits waiting, with one immediate attempt. */
 export async function withRunLock<T>(
   root: string,
   operation: () => Promise<T>,
+  options: { deadline?: number } = {},
 ): Promise<T> {
   const directory = join(root, ".fenrir");
   await mkdir(directory, { recursive: true });
   const lock = join(directory, "state.lock");
-  const deadline = Date.now() + 10_000;
+  const deadline = performance.now() + 10_000;
+  const checkDeadline = () => {
+    if (
+      options.deadline !== undefined &&
+      performance.now() >= options.deadline
+    ) {
+      throw new RunLockTimeoutError();
+    }
+    if (performance.now() >= deadline) {
+      throw new Error(
+        `Run state is locked at ${lock}. Retry, or remove the lock if its writer has stopped.`,
+      );
+    }
+  };
+  let firstAttempt = true;
   for (;;) {
+    if (!firstAttempt) checkDeadline();
+    firstAttempt = false;
     try {
       await mkdir(lock);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() >= deadline) {
-        throw new Error(
-          `Run state is locked at ${lock}. Retry, or remove the lock if its writer has stopped.`,
-        );
-      }
-      await setTimeout(20);
+      checkDeadline();
+      await setTimeout(
+        Math.min(
+          20,
+          Math.min(deadline, options.deadline ?? Infinity) - performance.now(),
+        ),
+      );
     }
   }
   try {

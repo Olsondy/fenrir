@@ -128,6 +128,10 @@ prints a clear message and exits 0 immediately. An explicitly selected missing
 run or invalid state returns exit 1. `--timeout` accepts finite, non-negative
 seconds, including fractions; `0` checks once without waiting. Timeout prints a
 message to stderr and exits 3 without consuming a completion or stopping agents.
+The same timeout bounds state-lock contention; an expired wait cannot consume a
+completion written after the deadline. With `--timeout 0`, an already available
+completion is returned if the lock is immediately available; a busy lock returns
+exit 3 without waiting.
 
 The detached monitor normally writes final status and the final message file.
 Watch checks persisted pids as well: if both agent and monitor disappear without
