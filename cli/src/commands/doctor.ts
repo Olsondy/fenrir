@@ -1,0 +1,260 @@
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access, lstat, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { getAdapter } from "../adapters/index.js";
+import { type FenrirConfig, loadConfig } from "../config/index.js";
+import { projectFile, projectPaths } from "../run/store.js";
+
+const execute = promisify(execFile);
+
+export interface DoctorCheck {
+  name: string;
+  status: "ok" | "warn" | "fail";
+  message: string;
+}
+
+export interface DoctorReport {
+  checks: DoctorCheck[];
+  ok: boolean;
+}
+
+async function probe(command: string, args: string[], cwd: string) {
+  const execution = execute(command, args, {
+    cwd,
+    timeout: 10_000,
+    maxBuffer: 1024 * 1024,
+    encoding: "utf8",
+    shell: false,
+    env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+  });
+  execution.child.stdin?.end();
+  return execution;
+}
+
+function failure(error: unknown): string {
+  const detail = error as NodeJS.ErrnoException & {
+    killed?: boolean;
+    signal?: string;
+  };
+  if (detail.killed) return "probe timed out or exceeded its output limit";
+  if (detail.signal) return `terminated by ${detail.signal}`;
+  return `error ${detail.code ?? "unknown"}`;
+}
+
+async function readableFile(path: string): Promise<void> {
+  if (!(await stat(path)).isFile()) throw new Error("Expected a file.");
+  await access(path, constants.R_OK);
+}
+
+async function writableDirectory(path: string): Promise<void> {
+  if (!(await stat(path)).isDirectory())
+    throw new Error("Expected a directory.");
+  await access(path, constants.W_OK | constants.X_OK);
+}
+
+async function writableWorktreeRoot(root: string): Promise<void> {
+  const path = join(root, ".worktree");
+  try {
+    await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await writableDirectory(root);
+    return;
+  }
+  await writableDirectory(path);
+}
+
+/** Read-only diagnostics; no prompt, login, installation or inference runs. */
+export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
+  const checks: DoctorCheck[] = [];
+  function add(name: string, status: DoctorCheck["status"], message: string) {
+    checks.push({ name, status, message: message.replace(/\s+/g, " ").trim() });
+  }
+
+  let root = resolve(cwd);
+  try {
+    const paths = await projectPaths(cwd);
+    root = paths.root;
+    add("git", "ok", "Git repository and main checkout found.");
+    try {
+      const { stdout } = await probe(
+        "git",
+        ["rev-parse", "--show-toplevel"],
+        cwd,
+      );
+      await writableDirectory(stdout.trim());
+      await writableDirectory(root);
+      await writableWorktreeRoot(root);
+      add(
+        "worktree",
+        "ok",
+        "Current checkout, main checkout and worktree root are writable.",
+      );
+    } catch {
+      add(
+        "worktree",
+        "fail",
+        "Checkout or .worktree root is not writable. Restore directory write/search permissions and ensure .worktree is a directory.",
+      );
+    }
+  } catch {
+    add(
+      "git",
+      "fail",
+      "Cannot locate a Git checkout. Install git and run inside a non-bare Git worktree.",
+    );
+    add(
+      "worktree",
+      "warn",
+      "not checked: Git checkout unavailable. Fix the git check and rerun doctor.",
+    );
+  }
+
+  let config: FenrirConfig | undefined;
+  try {
+    config = await loadConfig(root);
+    add("config", "ok", ".agents/fenrir.yaml is valid.");
+  } catch (error) {
+    add(
+      "config",
+      "fail",
+      error instanceof Error
+        ? error.message
+        : "Cannot load config. Fix .agents/fenrir.yaml using docs/cli.md.",
+    );
+  }
+
+  if (config) {
+    for (const [name, role] of Object.entries(config.roles)) {
+      try {
+        await readableFile(projectFile(root, role.instructions));
+        add(`role.${name}`, "ok", "Role instructions are readable.");
+      } catch {
+        add(
+          `role.${name}`,
+          "fail",
+          `Create a readable instructions file inside the project and fix roles.${name}.instructions.`,
+        );
+      }
+    }
+
+    for (const kind of new Set(
+      Object.values(config.roles).map((role) => role.kind),
+    )) {
+      const configured = config.agents[kind].command;
+      const command =
+        configured.includes("/") && !isAbsolute(configured)
+          ? resolve(root, configured)
+          : configured;
+      const adapter = getAdapter(kind, {
+        agents: { ...config.agents, [kind]: { command } },
+      });
+      try {
+        const version = await adapter.version();
+        add(`${kind}.binary`, "ok", `${configured} runs (${version}).`);
+        // Merged adapters publish exact pins, including unions of exact pins.
+        const tested = adapter.testedVersionRange
+          .split("||")
+          .some((pin) => pin.trim().replace(/^=/, "") === version);
+        add(
+          `${kind}.version`,
+          tested ? "ok" : "warn",
+          tested
+            ? `${version} is in tested range ${adapter.testedVersionRange}.`
+            : `version drift: ${version} is outside tested range ${adapter.testedVersionRange}. Use a tested version or validate the adapter before updating its tested range.`,
+        );
+      } catch (error) {
+        add(
+          `${kind}.binary`,
+          "fail",
+          `Cannot run ${configured} --version (${failure(error)}). Install the CLI or fix agents.${kind}.command and executable permissions.`,
+        );
+        add(
+          `${kind}.version`,
+          "warn",
+          "not checked: version unavailable. Fix the binary check and rerun doctor.",
+        );
+        add(
+          `${kind}.auth`,
+          "warn",
+          "not checked: binary unavailable. Fix the binary check and rerun doctor.",
+        );
+        continue;
+      }
+
+      if (kind === "agy") {
+        add(
+          "agy.auth",
+          "warn",
+          "not checked: no supported non-billing auth probe. Verify authentication manually using the CLI's documented sign-in flow.",
+        );
+      } else {
+        const args =
+          kind === "claude" ? ["auth", "status"] : ["login", "status"];
+        try {
+          await probe(command, args, root);
+          add(
+            `${kind}.auth`,
+            "ok",
+            "Authentication status probe succeeded (no inference request).",
+          );
+        } catch (error) {
+          add(
+            `${kind}.auth`,
+            "fail",
+            `Authentication status probe failed (${failure(error)}). Run ${configured} ${kind === "claude" ? "auth login" : "login"}, or verify that the configured CLI supports ${args.join(" ")}.`,
+          );
+        }
+      }
+    }
+
+    for (const skill of config.skills.optional) {
+      try {
+        const source = projectFile(root, skill.source);
+        await readableFile(
+          (await stat(source)).isDirectory()
+            ? join(source, "SKILL.md")
+            : source,
+        );
+        add(
+          `skill.${skill.name}`,
+          "ok",
+          `Found readable skill at ${skill.source}.`,
+        );
+      } catch {
+        add(
+          `skill.${skill.name}`,
+          "warn",
+          `using built-in fallback: ${skill.fallback} Install a readable skill file or directory containing SKILL.md at ${skill.source}, or fix skills.optional source.`,
+        );
+      }
+    }
+  }
+
+  try {
+    await probe("gh", ["auth", "status"], root);
+    add("gh.auth", "ok", "gh auth status succeeded.");
+  } catch (error) {
+    add(
+      "gh.auth",
+      "fail",
+      `gh auth status failed (${failure(error)}). Install GitHub CLI and run gh auth login, or repair GH_TOKEN/GITHUB_TOKEN.`,
+    );
+  }
+
+  return { checks, ok: !checks.some((check) => check.status === "fail") };
+}
+
+export function formatDoctor(report: DoctorReport, json = false): string {
+  return json
+    ? JSON.stringify(report)
+    : report.checks
+        .map((check) =>
+          `${check.status} ${check.name}: ${check.message}`
+            .replace(/\s+/g, " ")
+            .trim(),
+        )
+        .join("\n");
+}

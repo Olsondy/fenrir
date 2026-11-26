@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
 import { dispatch } from "./commands/dispatch.js";
+import { doctor, formatDoctor } from "./commands/doctor.js";
 import { status } from "./commands/status.js";
 
 const program = new Command()
@@ -26,18 +27,23 @@ program
   .option("--json", "Print structured status; elapsed is in seconds")
   .action(async (options) => console.log(await status(options)));
 
-for (const [name, description] of [
-  ["watch", "Wait for an agent to exit and print one event"],
-  ["doctor", "Check configuration, agent CLIs and prerequisites"],
-] as const) {
-  program
-    .command(name)
-    .description(description)
-    .action(() => {
-      console.error(`${name}: not implemented`);
-      process.exitCode = 1;
-    });
-}
+program
+  .command("doctor")
+  .description("Check configuration, agent CLIs and prerequisites")
+  .option("--json", "Print structured diagnostic checks")
+  .action(async (options: { json?: boolean }) => {
+    const report = await doctor();
+    console.log(formatDoctor(report, options.json));
+    process.exitCode = report.ok ? 0 : 1;
+  });
+
+program
+  .command("watch")
+  .description("Wait for an agent to exit and print one event")
+  .action(() => {
+    console.error("watch: not implemented");
+    process.exitCode = 1;
+  });
 
 try {
   await program.parseAsync();
