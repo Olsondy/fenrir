@@ -2,7 +2,6 @@ node_modules/
 dist/
 coverage/
 .worktree/
-.fenrir/runs/
 .env
 .env.*
 !.env.example

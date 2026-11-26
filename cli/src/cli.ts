@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
+import { dispatch } from "./commands/dispatch.js";
+import { status } from "./commands/status.js";
 
 const program = new Command()
   .name("fenrir")
@@ -7,10 +9,25 @@ const program = new Command()
   .showHelpAfterError()
   .exitOverride();
 
+program
+  .command("dispatch")
+  .description("Start or resume an agent in a ticket worktree")
+  .requiredOption("--role <role>", "Configured role")
+  .requiredOption("--branch <branch>", "Worktree branch")
+  .requiredOption("--prompt-file <file>", "Task prompt file")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .option("--resume <agent>", "Resume a finished agent in this run")
+  .action(async (options) => console.log(await dispatch(options)));
+
+program
+  .command("status")
+  .description("Show the current run state")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .option("--json", "Print structured status; elapsed is in seconds")
+  .action(async (options) => console.log(await status(options)));
+
 for (const [name, description] of [
-  ["dispatch", "Start or resume an agent in a ticket worktree"],
   ["watch", "Wait for an agent to exit and print one event"],
-  ["status", "Show the current run state"],
   ["doctor", "Check configuration, agent CLIs and prerequisites"],
 ] as const) {
   program

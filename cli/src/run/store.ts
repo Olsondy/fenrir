@@ -1,0 +1,170 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { agentKindSchema } from "../config/index.js";
+
+export const git = promisify(execFile);
+
+const agentSchema = z.object({
+  name: z.string(),
+  role: z.string(),
+  kind: agentKindSchema,
+  session_id: z.string().nullable(),
+  pid: z.number().int().positive().nullable(),
+  worktree: z.string(),
+  log: z.string(),
+  status: z.enum(["running", "succeeded", "failed"]),
+  exit_code: z.number().int().nullable(),
+  started_at: z.iso.datetime(),
+  ended_at: z.iso.datetime().nullable(),
+  final_message_file: z.string(),
+});
+
+export const runSchema = z.object({
+  id: z.string(),
+  agents: z.array(agentSchema),
+});
+
+export type AgentRecord = z.infer<typeof agentSchema>;
+export type RunRecord = z.infer<typeof runSchema>;
+
+export function validateId(id: string): string {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) {
+    throw new Error(
+      `Invalid run or agent id "${id}". Use 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.`,
+    );
+  }
+  return id;
+}
+
+export async function projectPaths(cwd = process.cwd()) {
+  const { stdout: common } = await git(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd },
+  );
+  const { stdout: worktrees } = await git(
+    "git",
+    ["worktree", "list", "--porcelain", "-z"],
+    { cwd },
+  );
+  const first = worktrees.split("\0")[0];
+  if (!first?.startsWith("worktree ")) {
+    throw new Error(
+      "Cannot locate the main checkout. Run inside a Git worktree.",
+    );
+  }
+  return {
+    root: first.slice("worktree ".length),
+    commonDir: common.trim(),
+  };
+}
+
+export function runDirectory(root: string, id: string): string {
+  return join(root, ".fenrir", "runs", validateId(id));
+}
+
+export async function atomicWrite(
+  file: string,
+  content: string,
+): Promise<void> {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, content, { mode: 0o600 });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** Serialize dispatches and state updates across independent CLI processes. */
+export async function withRunLock<T>(
+  root: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const directory = join(root, ".fenrir");
+  await mkdir(directory, { recursive: true });
+  const lock = join(directory, "state.lock");
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Run state is locked at ${lock}. Retry, or remove the lock if its writer has stopped.`,
+        );
+      }
+      await setTimeout(20);
+    }
+  }
+  try {
+    return await operation();
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
+}
+
+export async function currentRun(root: string): Promise<string | null> {
+  try {
+    return validateId(
+      (await readFile(join(root, ".fenrir", "current-run"), "utf8")).trim(),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export async function readRun(root: string, id: string): Promise<RunRecord> {
+  const file = join(runDirectory(root, id), "run.json");
+  try {
+    const run = runSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    if (run.id !== id) throw new Error("Run id does not match its directory.");
+    return run;
+  } catch (error) {
+    throw new Error(
+      `Cannot read run "${id}" at ${file}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Call while holding withRunLock; readers always see a complete JSON file. */
+export async function writeRun(root: string, run: RunRecord): Promise<void> {
+  const directory = runDirectory(root, run.id);
+  await mkdir(directory, { recursive: true });
+  await atomicWrite(
+    join(directory, "run.json"),
+    `${JSON.stringify(runSchema.parse(run), null, 2)}\n`,
+  );
+}
+
+export async function updateAgent(
+  root: string,
+  runId: string,
+  name: string,
+  changes: Partial<AgentRecord>,
+): Promise<void> {
+  await withRunLock(root, async () => {
+    const run = await readRun(root, runId);
+    const agent = run.agents.find((entry) => entry.name === name);
+    if (!agent) throw new Error(`Unknown agent "${name}" in run "${runId}".`);
+    Object.assign(agent, changes);
+    await writeRun(root, run);
+  });
+}
+
+export function projectFile(root: string, path: string): string {
+  const file = resolve(root, path);
+  if (!file.startsWith(`${resolve(root)}/`)) {
+    throw new Error(`Expected a project-relative path: ${path}`);
+  }
+  return file;
+}

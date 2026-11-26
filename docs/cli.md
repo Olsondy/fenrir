@@ -9,9 +9,88 @@ node cli/dist/cli.js --help
 ```
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
-The package is `@olsondy/fenrir` and installs the `fenrir` executable. Currently
-`dispatch`, `watch`, `status` and `doctor` are stubs: they print `not implemented`
-to stderr and exit 1. Help exits 0; invalid arguments exit 1.
+The package is `@olsondy/fenrir` and installs the `fenrir` executable.
+`dispatch` and `status` are implemented. `watch` and `doctor` are stubs: they
+print `not implemented` to stderr and exit 1. Help exits 0; usage and
+configuration errors exit 1.
+
+## Dispatch and status
+
+```sh
+fenrir dispatch --role worker --branch feat/example --prompt-file task.txt --run example
+fenrir status --run example
+fenrir status --run example --json
+fenrir dispatch --role worker --branch feat/example --prompt-file rework.txt --run example --resume <agent>
+```
+
+`dispatch` prints one generated agent name and exits after a detached monitor
+has launched the configured command. The monitor survives the dispatch caller,
+streams stdout and stderr to the agent log, records the session id when it
+becomes available, and persists completion after the command closes. Stdin is
+closed and commands run without a shell. Role instructions are read from the
+main checkout and prepended to the task prompt; `--prompt-file` is relative to
+the caller's directory. Relative executable paths resolve from the main checkout.
+Only the role's configured `launch_args` are passed to the adapter.
+
+Git identifies the main checkout even when invoked from a linked worktree.
+Dispatch creates or reuses `<main checkout>/.worktree/<branch>` without
+switching the main checkout's branch. A reused worktree must have the requested
+branch checked out. Two running agents cannot share a worktree, including across
+runs. Dependencies in new worktrees remain the host's responsibility.
+
+`--run <id>` selects or creates a named run on dispatch. Without it, dispatch
+reuses `.fenrir/current-run`, creating a generated run id on the first call.
+Every dispatch updates this pointer. Status uses the same pointer; a missing
+run is an error when explicitly selected. With no current run, status exits 0
+and prints a message (JSON: `{"run":null,"agents":[]}`). Run and agent ids use
+1–128 letters, digits, underscores or hyphens, starting with a letter or digit.
+
+`--resume <agent>` requires a finished agent with a session id in the selected
+run and the same role, kind and worktree branch. It calls the adapter's resume
+builder, keeps the agent name and session id, appends to the existing log, and
+replaces that agent's status and timestamps with the new attempt. Each attempt
+gets a separate final message file. A changed role kind affects new agents;
+it cannot resume a different vendor's session.
+
+Run state is always stored under the main checkout:
+
+```text
+.fenrir/
+  current-run
+  runs/<run-id>/
+    run.json
+    logs/<agent>.log
+    messages/<agent>-<attempt>.txt
+```
+
+`run.json` contains `{ "id": "<run-id>", "agents": [...] }`. Each agent has
+`name`, `role`, `kind`, `session_id`, `pid`, `worktree`, `log`, `status`,
+`exit_code`, `started_at`, `ended_at` and `final_message_file`. Paths are absolute;
+timestamps are UTC ISO strings. `session_id`, `pid`, `exit_code` and `ended_at`
+start as `null`. `pid` is the vendor process pid. Status is `running`,
+`succeeded` or `failed`; success requires the adapter's terminal success record
+as well as exit 0. Signal termination has a null exit code; spawn failures
+retain Node's diagnostic and exit code when available. The final message file
+contains the parsed final response or diagnostic for every vendor.
+
+State writers serialize through `.fenrir/state.lock` and replace JSON files
+atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
+`readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
+Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
+If a writer is forcibly killed while holding the lock, later writes fail
+after 10 seconds with instructions to remove the abandoned lock.
+
+`runs.track: false` adds `.fenrir/` once to the common Git directory's
+`info/exclude`, including when dispatch runs from a linked worktree.
+`runs.track: true` leaves exclusions unchanged, allowing run artifacts to be
+committed explicitly. Existing exclusions are not removed when changing config.
+The normal repository ignore rules still apply, including any log exclusions.
+
+Text status lists each agent's role, kind, status, elapsed time, exit code and
+log path. JSON status returns `{ "run": "<run-id>", "agents": [...] }`, with
+the persisted agent fields plus `elapsed` in seconds. Completed agents use
+their end time, so elapsed does not keep increasing. Status does not require
+configuration or vendor executables.
 
 ## Configuration
 
