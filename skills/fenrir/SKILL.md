@@ -1,6 +1,10 @@
 ---
 name: fenrir
-description: Run a requirement through fenrir lite mode as the host: independent plans from two vendors, merged and signed off by the user, host-written code plus task cards for a headless worker, cross-vendor review, CI, merge. Agents run headless through the `fenrir` CLI. Use only when the user asks to run fenrir, fenrir lite, or to act as the fenrir host.
+description: >-
+  Run a requirement through fenrir lite mode as the host: independent plans from
+  two vendors, merged and signed off by the user, host-written code plus task cards for a headless worker, cross-vendor review, CI, merge. Agents run headless through the
+  `fenrir` CLI. Use only when the user asks to run fenrir, fenrir lite, or to act as
+  the fenrir host.
 ---
 
 # fenrir lite (host)
@@ -31,7 +35,7 @@ The plan states the chosen mode and the reason. The user may override it.
 
 ## 2. Run layout
 
-Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every command. Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
+Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every `dispatch`, `watch` and `status` call (`doctor` takes no run). Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
 
 ```text
 <main checkout>/.fenrir/runs/<id>/
@@ -74,6 +78,9 @@ Show the user the plan summary and open decisions in one message. Sign-off is th
 
 ### 4.1 Split of work
 
+The feature worktree is `<main checkout>/.worktree/<feature-branch>`; `fenrir dispatch` creates it on first use. All host code edits go there, never in the main checkout.
+
+
 - The host writes the frontend, small changes, fixes from review, and anything that needs back-and-forth on an interface.
 - The worker gets self-contained work with a fixed interface: a backend module, an algorithm, data processing, a script. One task card per worker dispatch.
 
@@ -106,6 +113,8 @@ On the worker's `watch` event:
 
 Review is by a vendor different from the one that wrote most of the diff (config `review.role`; default Codex). At most `review.max_cycles` cycles.
 
+Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
+
 1. Write the review prompt: plan path summary (goal, acceptance criteria, out of scope), base branch, cycle number, previous findings with their disposition on cycle > 1, and the output format in `roles/reviewer.md`. A fresh reviewer every cycle; never resume a reviewer session.
 2. Dispatch and wait:
 
@@ -115,7 +124,7 @@ Review is by a vendor different from the one that wrote most of the diff (config
    ```
 
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked).
-4. `needs_changes` → fix (yourself, or resume the worker for its own card's area), re-verify, next cycle.
+4. `needs_changes` → fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options.
 
 ### Correction becomes a guard
@@ -130,10 +139,10 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 
 ## 6. CI and merge
 
-1. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
-2. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
-3. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
-4. `runs.track: true` → commit the run directory on the feature branch before the PR. `false` (default) → it stays local and git-excluded.
+1. `runs.track: true` → copy the run directory into the feature worktree and commit it there: `mkdir -p <feature worktree>/.fenrir/runs && cp -R .fenrir/runs/<id> <feature worktree>/.fenrir/runs/`, then commit. The main checkout's copy stays canonical; copy again after any later change. `false` (default) → it stays local and git-excluded.
+2. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
+3. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
+4. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
 
 ## 7. Waiting
 
