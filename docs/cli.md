@@ -112,7 +112,6 @@ Run state is always stored under the main checkout:
   runs/<run-id>/
     run.json
     events.jsonl
-    .gitignore
     logs/<agent>.log
     messages/<agent>-<attempt>.txt
 ```
@@ -140,11 +139,16 @@ Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
 If a writer is forcibly killed while holding the lock, later writes fail
 after 10 seconds with instructions to remove the abandoned lock.
 
-`runs.track: false` adds `.fenrir/` once to the common Git directory's
-`info/exclude`, including when dispatch runs from a linked worktree.
-`runs.track: true` leaves exclusions unchanged, allowing run artifacts to be
-committed explicitly. Existing exclusions are not removed when changing config.
-The normal repository ignore rules still apply, including any log exclusions.
+`.fenrir/` is fenrir's working state, like an editor's or agent's own
+directory in a project. fenrir writes no Git ignore rules: whether `.fenrir/` is
+committed is the project's choice (for example `/.fenrir/` in `.gitignore`). It
+holds absolute local paths, agent output, commands and message text, so check
+that before committing it. fenrir always reads the main checkout's `.fenrir/`;
+copies committed on branches or present in linked worktrees are never read.
+Committing it does not change how runs work, but files such as `run.json` and
+`events.jsonl` keep changing while runs are active. Deleting `.fenrir/` deletes
+the run state: `status` and `watch` no longer know earlier runs, and agents
+running at that moment cannot record their completion.
 
 Text status lists each agent's role, kind, status, elapsed time, exit code and
 log path. JSON status returns `{ "run": "<run-id>", "agents": [...] }`, with
@@ -247,9 +251,7 @@ An attempt that never spawned has no `agent.started`. The monitor and dispatch
 write an attempt's last events before `run.json` shows it finished, so the
 `agent.reported` that watch writes always follows `agent.exited`.
 
-The log holds local paths, commands and message text. The first write creates
-`.gitignore` with `events.jsonl` beside it, so the log stays out of Git in every
-`runs.track` mode, also when the run directory is copied into a worktree.
+The log holds local paths, commands and message text.
 
 **Tasks.** `fenrir task add <task> --title <text> --owner <who> [--after <task>]...`
 registers a task. Task ids follow the run id rules; the owner is `host`, `user`
@@ -303,8 +305,6 @@ review:
 verification:
   type_check: pnpm type-check
   full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
-runs:
-  track: false
 skills:
   optional:
     - name: task-splitter
@@ -323,7 +323,8 @@ agents:
   be an integer from 1 to 2, as specified for lite mode in ADR 0001.
 - `verification` maps command names to non-empty shell command strings or
   non-empty arrays of command strings. It defaults to `{}`.
-- `runs.track` defaults to `false`, including when `runs` is omitted.
+- `runs` was removed: fenrir does not decide what Git tracks. A config that
+  still has a `runs` section fails with instructions to delete it.
 - `skills.optional` defaults to `[]`. Every entry requires non-empty `name`,
   `source` and `fallback` strings. Skill discovery belongs to `doctor`.
 - `agents` accepts `claude`, `codex` and `agy`, each with a non-empty `command`.

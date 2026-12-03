@@ -28,9 +28,6 @@ verification:                  # commands that exist in the project; the host ru
   test: pnpm test
   full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
 
-runs:
-  track: false                 # true commits .fenrir/runs/<id>/ on the feature branch
-
 skills:
   optional: []                 # e.g. { name: task-splitter, source: skills/task-splitter, fallback: "Use templates/task-card.md." }
 

@@ -167,11 +167,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     }
   }
 
-  async function configure(
-    track = false,
-    worker = "codex",
-    reviewer = "claude",
-  ) {
+  async function configure(worker = "codex", reviewer = "claude") {
     await writeFile(
       join(root, ".agents/fenrir.yaml"),
       stringify({
@@ -189,7 +185,6 @@ describe("dispatch, status and watch with a fake adapter", () => {
         },
         plan_partner: "reviewer",
         review: { role: "reviewer", max_cycles: 2 },
-        runs: { track },
         agents: Object.fromEntries(
           ["codex", "claude", "agy"].map((kind) => [kind, { command }]),
         ),
@@ -353,7 +348,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
   ] as const)(
     "selects commands from role kinds in config (%s)",
     async (index, worker, reviewer) => {
-      await configure(false, worker, reviewer);
+      await configure(worker, reviewer);
       for (const role of ["worker", "reviewer"]) {
         const branch = `feat/${role}-${index}`;
         const result = await cli([
@@ -388,10 +383,6 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(run.agents.every((agent) => agent.status === "succeeded")).toBe(
       true,
     );
-    const exclude = await readFile(join(root, ".git/info/exclude"), "utf8");
-    expect(
-      exclude.split("\n").filter((line) => line === ".fenrir/"),
-    ).toHaveLength(1);
   });
 
   it("creates a default run and reuses it on later dispatches", async () => {
@@ -404,25 +395,21 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect((await readRun(root, id)).agents).toHaveLength(2);
   });
 
-  it("leaves Git exclusions unchanged with runs.track true", async () => {
-    await configure(true);
+  it("leaves what Git tracks to the project", async () => {
     const before = await readFile(join(root, ".git/info/exclude"), "utf8");
-    await completed(
-      "tracked",
-      await dispatch("feat/task", ["--run", "tracked"]),
-    );
+    await completed("local", await dispatch("feat/task", ["--run", "local"]));
     expect(await readFile(join(root, ".git/info/exclude"), "utf8")).toBe(
       before,
     );
-    const ignored = await git(
+    const visible = await git(
       "ls-files",
       "--others",
       "--exclude-standard",
-      ".fenrir/runs/tracked",
+      ".fenrir",
     );
-    expect(ignored.stdout).toContain(".fenrir/runs/tracked/run.json");
-    expect(ignored.stdout).toContain(".fenrir/runs/tracked/.gitignore");
-    expect(ignored.stdout).not.toContain("events.jsonl");
+    expect(visible.stdout).toContain(".fenrir/runs/local/run.json");
+    expect(visible.stdout).toContain(".fenrir/runs/local/events.jsonl");
+    expect(visible.stdout).not.toContain(".gitignore");
   });
 
   it("records lifecycle, activity and the task of every attempt in the event log", async () => {
@@ -517,7 +504,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it.each(["codex", "claude", "agy"])(
     "records %s activity through the monitor",
     async (kind) => {
-      await configure(false, kind);
+      await configure(kind);
       const agent = await completed(
         "kinds",
         await dispatch("feat/task", ["--run", "kinds"]),
@@ -675,7 +662,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(
       (await dispatch("feat/other", ["--resume", second.name])).stderr,
     ).toContain("original worktree");
-    await configure(false, "claude");
+    await configure("claude");
     expect(
       (await dispatch("feat/task", ["--resume", second.name])).stderr,
     ).toContain("original role and agent kind");

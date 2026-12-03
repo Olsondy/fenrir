@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { retryTransient, runDirectory } from "../run/store.js";
 import { eventSchema, type NewEvent, type RunEvent } from "./schema.js";
@@ -41,21 +41,6 @@ export function formatEvent(
 }
 
 /**
- * The run's event log is local: it holds paths, commands and message text.
- * A `.gitignore` beside it keeps it out of Git in every track mode, including
- * when the run directory is copied into a worktree.
- */
-async function prepareRunDirectory(root: string, run: string): Promise<void> {
-  const directory = runDirectory(root, run);
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, ".gitignore"), "events.jsonl\n", {
-    flag: "wx",
-  }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "EEXIST") throw error;
-  });
-}
-
-/**
  * Append one event as one write in append mode. Concurrent writers (monitors,
  * host commands) need no lock: each line lands whole at the end of the file.
  */
@@ -65,7 +50,7 @@ export async function appendEvent(
   event: NewEvent,
 ): Promise<void> {
   const line = formatEvent(run, event);
-  await prepareRunDirectory(root, run);
+  await mkdir(runDirectory(root, run), { recursive: true });
   await retryTransient(() =>
     appendFile(eventsFile(root, run), line, { mode: 0o600 }),
   );

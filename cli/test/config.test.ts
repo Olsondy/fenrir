@@ -38,7 +38,6 @@ describe("loadConfig", () => {
   it("loads a minimal config with safe defaults and no permission flags", async () => {
     await writeConfig(validConfig());
     const config = await loadConfig(projectRoot);
-    expect(config.runs.track).toBe(false);
     expect(config.roles.worker?.launch_args).toEqual([]);
     expect(config.agents).toEqual({
       claude: { command: "claude" },
@@ -62,7 +61,6 @@ describe("loadConfig", () => {
       },
       agents: { agy: { command: "gemini-wrapper" } },
       verification: { lint: "pnpm lint", full: ["pnpm test", "pnpm build"] },
-      runs: { track: true },
       skills: {
         optional: [
           {
@@ -80,7 +78,6 @@ describe("loadConfig", () => {
     ]);
     expect(config.agents.agy.command).toBe("gemini-wrapper");
     expect(config.agents.codex.command).toBe("codex");
-    expect(config.runs.track).toBe(true);
     expect(config.verification.full).toEqual(["pnpm test", "pnpm build"]);
     expect(config.skills.optional[0]?.name).toBe("task-splitter");
   });
@@ -133,7 +130,11 @@ describe("loadConfig", () => {
       { review: { role: "reviewer", max_cycles: 0 } },
       "review.max_cycles",
     ],
-    ["string boolean", { runs: { track: "false" } }, "runs.track"],
+    [
+      "removed runs section",
+      { runs: { track: false } },
+      "runs section was removed",
+    ],
     [
       "blank command",
       { agents: { agy: { command: " " } } },
@@ -149,7 +150,11 @@ describe("loadConfig", () => {
       { skills: { optional: [{ name: "helper", source: "skills/helper" }] } },
       "skills.optional.0.fallback",
     ],
-    ["misspelled setting", { runs: { tracked: true } }, "tracked"],
+    [
+      "misspelled setting",
+      { review: { role: "reviewer", max_cycles: 1, cycles: 2 } },
+      "cycles",
+    ],
     ["inherited role reference", { plan_partner: "toString" }, "plan_partner"],
   ])(
     "rejects %s with an actionable field path",

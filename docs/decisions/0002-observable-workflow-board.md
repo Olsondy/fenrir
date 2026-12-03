@@ -1,6 +1,6 @@
 # ADR 0002: Observable workflow board
 
-- Status: accepted
+- Status: accepted; event log tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md)
 - Date: 2026-12-03
 
 ## Context
