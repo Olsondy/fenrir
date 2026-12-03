@@ -108,8 +108,10 @@ export async function atomicWrite(
   try {
     await writeFile(temporary, content, { mode: 0o600 });
     await retryTransient(() => rename(temporary, file));
-  } finally {
+  } catch (error) {
+    // Only a failed write leaves the temporary file behind.
     await rm(temporary, { force: true });
+    throw error;
   }
 }
 
