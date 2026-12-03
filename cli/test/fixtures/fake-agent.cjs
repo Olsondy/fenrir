@@ -25,7 +25,7 @@ if (!args.includes("--fake-no-session")) {
 const gate = option("--fake-gate");
 const started = Date.now();
 const interval = setInterval(() => {
-  if (gate && !fs.existsSync(gate) && Date.now() - started < 8000) return;
+  if (gate && !fs.existsSync(gate) && Date.now() - started < 60_000) return;
   clearInterval(interval);
   if (args.includes("--fake-signal")) {
     process.kill(process.pid, "SIGTERM");

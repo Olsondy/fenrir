@@ -1,0 +1,20 @@
+- 2026-12-03T10:40:11Z run start: preflight
+- 2026-12-03T10:40:34Z partner prompt written; dispatching planner (agy)
+- 2026-12-03T10:42:30Z planner (agy) exited; host plan still in progress (partner output unread)
+- 2026-12-03T10:43:16Z plan-host.md written; reading partner plan
+- 2026-12-03T10:43:41Z planner returned empty response (agy headless denied a shell command; fenrir reported success). Resuming planner with correction
+- 2026-12-03T10:49:31Z resumed planner exited; partner plan copied
+- 2026-12-03T10:50:53Z plan.md merged; waiting for user sign-off
+- 2026-12-03T11:02:01Z user signed off (decisions: include adapter fix; defer lock split; review-vendor rule is a recommendation)
+- 2026-12-03T11:03:40Z host fixes committed (f5b07b2); card 1 written; dispatching worker (codex)
+- 2026-12-03T11:05:45Z host: adapter fix (3ebfb09), review-vendor wording (cd54466) committed; issue #17 opened for lock split; waiting on worker
+- 2026-12-03T11:10:25Z worker (codex) exited; receipt copied
+- 2026-12-03T11:58:53Z load test start (16 self-stopping burners, suite bounded at 210 s)
+- 2026-12-03T12:02:53Z load test end: suite timed out; 131 passed, 1 timed out (30 s), 9 not run; no leftover processes. Not met; user chose to continue and track it
+- 2026-12-03T12:06:23Z worker changes committed (0c60250); follow-up issue opened for saturated-CPU budget
+- 2026-12-03T12:06:42Z review prompt and diff prepared; dispatching reviewer (agy), cycle 1
+- 2026-12-03T12:11:43Z reviewer (agy) cycle 1 exited; review copied
+- 2026-12-03T12:15:22Z cycle 1 findings fixed (1ad0ca1); preparing cycle 2
+- 2026-12-03T12:15:32Z dispatching fresh reviewer (agy), cycle 2
+- 2026-12-03T12:18:55Z reviewer (agy) cycle 2 exited; review copied
+- 2026-12-03T12:20:10Z acceptance note written; committing run record and config

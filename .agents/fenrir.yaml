@@ -1,0 +1,33 @@
+# fenrir lite profile for building fenrir itself. Schema: docs/cli.md#configuration
+# Launch args are explicit; no flag bypasses an agent's sandbox.
+roles:
+  planner:                     # plan partner: a second vendor, read-only
+    instructions: .agents/fenrir/roles/plan-partner.md
+    kind: agy
+    launch_args: []
+  worker:                      # task cards: edits only inside its worktree
+    instructions: .agents/fenrir/roles/worker.md
+    kind: codex
+    launch_args: [--sandbox, workspace-write]
+  reviewer:                    # read-only; a vendor other than the worker (codex), as recommended
+    instructions: .agents/fenrir/roles/reviewer.md
+    kind: agy
+    launch_args: []
+
+plan_partner: planner
+review:
+  role: reviewer
+  max_cycles: 2
+
+verification:
+  lint: pnpm lint
+  type_check: pnpm type-check
+  test: pnpm test
+  build: pnpm build
+  full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
+
+runs:
+  track: true                  # commit .fenrir/runs/<id>/ on the feature branch as acceptance evidence
+
+skills:
+  optional: []

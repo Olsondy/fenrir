@@ -22,6 +22,7 @@ async function execute(task: WorkerTask): Promise<void> {
   let stderr = "";
   let sessionId = agent.session_id;
   let pending = Promise.resolve();
+  let started = false;
   const [file = "", ...args] = await resolveCommand(command);
   const child = spawn(file, args, {
     cwd: agent.worktree,
@@ -56,6 +57,8 @@ async function execute(task: WorkerTask): Promise<void> {
     const discovered = sessionId ?? adapter.parseSessionId(stdout);
     if (discovered && discovered !== sessionId) {
       sessionId = discovered;
+      // Before startup is recorded, the first state write carries the id.
+      if (!started) return;
       pending = pending.then(() =>
         updateAgent(root, run, agent.name, { session_id: discovered }),
       );
@@ -68,10 +71,15 @@ async function execute(task: WorkerTask): Promise<void> {
   });
   try {
     const spawnError = await startup;
-    await updateAgent(root, run, agent.name, {
+    started = true;
+    // One write publishes the pid, the monitor pid and any session id seen so
+    // far, so readers never see a session id without the monitor that owns it.
+    pending = updateAgent(root, run, agent.name, {
       pid: child.pid ?? null,
       monitor_pid: process.pid,
+      session_id: sessionId,
     });
+    await pending;
     if (!spawnError) {
       process.send?.({ ready: true });
       if (process.connected) process.disconnect();

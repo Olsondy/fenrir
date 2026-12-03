@@ -1,9 +1,10 @@
 import {
+  deniedTools,
+  emptyResponseMessage,
   events,
   nonEmpty,
   readVersion,
   requireSessionId,
-  text,
 } from "./shared.js";
 import type { Adapter, AdapterOptions } from "./types.js";
 
@@ -53,13 +54,21 @@ export function createClaudeAdapter(command = "claude"): Adapter {
             .filter((error): error is string => typeof error === "string")
             .join("\n")
         : "";
+      const response = nonEmpty(result?.result);
       return {
         ok:
           exitCode === 0 &&
           result?.subtype === "success" &&
           result.is_error === false &&
-          typeof result.result === "string",
-        finalMessage: text(result?.result) ?? errors,
+          !!response,
+        finalMessage:
+          response ??
+          (errors ||
+            (!result && exitCode !== 0 ? output.trim() : "") ||
+            emptyResponseMessage(
+              "claude",
+              deniedTools(result?.permission_denials, "tool_name"),
+            )),
       };
     },
     version: () => readVersion(command),

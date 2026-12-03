@@ -1,4 +1,5 @@
 import {
+  emptyResponseMessage,
   errorText,
   events,
   nonEmpty,
@@ -76,12 +77,13 @@ export function createCodexAdapter(command = "codex"): Adapter {
           failureMessage = errorText(event.error) || errorText(event.message);
         }
       }
+      const message = nonEmpty(finalMessage);
       return {
-        ok: exitCode === 0 && completed && !failed && finalMessage.length > 0,
+        ok: exitCode === 0 && completed && !failed && !!message,
         finalMessage:
-          finalMessage ||
+          message ||
           failureMessage ||
-          (exitCode !== 0 ? output.trim() : ""),
+          (exitCode !== 0 ? output.trim() : emptyResponseMessage("codex")),
       };
     },
     version: () => readVersion(command),

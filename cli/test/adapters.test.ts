@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getAdapter } from "../src/adapters/index.js";
 import { configSchema } from "../src/config/index.js";
 import { scriptName } from "./helpers/platform.js";
+import { liveCallTimeoutMs, liveTestTimeoutMs } from "./helpers/timing.js";
 
 const execute = promisify(execFile);
 const kinds = ["claude", "codex", "agy"] as const;
@@ -111,6 +112,65 @@ describe.each(kinds)("%s adapter", (kind) => {
       ).toThrow("session id");
     }
   });
+});
+
+// Shapes a vendor CLI prints for a successful turn whose final text is empty.
+const emptyTurns = {
+  claude: {
+    plain: '{"type":"result","subtype":"success","is_error":false,"result":""}',
+    denied:
+      '{"type":"result","subtype":"success","is_error":false,"result":"","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{}}]}',
+  },
+  codex: {
+    plain:
+      '{"type":"item.completed","item":{"type":"agent_message","text":""}}\n{"type":"turn.completed"}',
+    denied: null,
+  },
+  agy: {
+    plain: '{"status":"SUCCESS","response":""}',
+    denied:
+      '{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}',
+  },
+} satisfies Record<
+  (typeof kinds)[number],
+  { plain: string; denied: string | null }
+>;
+
+describe.each(kinds)("%s adapter with an empty final message", (kind) => {
+  const adapter = getAdapter(kind);
+
+  it("never reports success and explains why", () => {
+    const result = adapter.parseResult(0, emptyTurns[kind].plain);
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
+  it("treats a whitespace-only final message as empty", () => {
+    // Every vendor's empty shape, with the empty text replaced by whitespace.
+    const output = emptyTurns[kind].plain.replace(
+      /("(?:result|response|text)":)""/,
+      '$1"  \\n"',
+    );
+    expect(output).not.toBe(emptyTurns[kind].plain);
+    const result = adapter.parseResult(0, output);
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
+  it("writes a diagnostic when a successful exit printed nothing", () => {
+    const result = adapter.parseResult(0, "");
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
+  it.skipIf(emptyTurns[kind].denied === null)(
+    "names the tools headless mode denied",
+    () => {
+      const result = adapter.parseResult(0, emptyTurns[kind].denied ?? "");
+      expect(result.ok).toBe(false);
+      expect(result.finalMessage).toContain("denied: Bash");
+    },
+  );
 });
 
 describe("command contracts", () => {
@@ -318,7 +378,7 @@ describe.skipIf(
         const [command, ...args] = argv;
         if (!command) throw new Error("Missing executable");
         const execution = execute(command, args, {
-          timeout: 120_000,
+          timeout: liveCallTimeoutMs,
           maxBuffer: 4 * 1024 * 1024,
           encoding: "utf8",
           shell: false,
@@ -345,6 +405,6 @@ describe.skipIf(
         );
       }
     },
-    260_000,
+    liveTestTimeoutMs,
   );
 });

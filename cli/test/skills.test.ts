@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { within } from "./helpers/timing.js";
 
 // Guards for the skills shipped in this repository: every SKILL.md must have
 // parseable frontmatter, and every `fenrir <command> --flag` a skill names must
@@ -29,7 +30,8 @@ function helpFlags(command: string): Set<string> {
   const result = spawnSync(
     process.execPath,
     ["--import", "tsx", entrypoint, command, "--help"],
-    { encoding: "utf8", timeout: 10_000 },
+    // Four help calls share one test: each stays under a quarter of the budget.
+    { encoding: "utf8", timeout: within(0.2) },
   );
   expect(result.status, `fenrir ${command} --help failed`).toBe(0);
   return new Set(result.stdout.match(/--[a-z][a-z-]*/g) ?? []);
@@ -87,5 +89,5 @@ describe("skills", () => {
       "Skill text names CLI commands or flags that do not exist. Fix the skill or the CLI so they match `fenrir <command> --help`.",
     ).toEqual([]);
     expect(uses.length).toBeGreaterThan(0);
-  }, 60_000);
+  });
 });

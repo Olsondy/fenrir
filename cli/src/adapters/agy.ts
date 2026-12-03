@@ -1,4 +1,6 @@
 import {
+  deniedTools,
+  emptyResponseMessage,
   errorText,
   events,
   nonEmpty,
@@ -42,12 +44,18 @@ export function createAgyAdapter(command = "agy"): Adapter {
     },
     parseResult(exitCode, output) {
       const result = events(output).at(-1);
+      const response = nonEmpty(result?.response);
+      const error = errorText(result?.error);
       return {
-        ok:
-          exitCode === 0 &&
-          result?.status === "SUCCESS" &&
-          typeof result.response === "string",
-        finalMessage: nonEmpty(result?.response) ?? errorText(result?.error),
+        ok: exitCode === 0 && result?.status === "SUCCESS" && !!response,
+        finalMessage:
+          response ??
+          (error ||
+            (!result && exitCode !== 0 ? output.trim() : "") ||
+            emptyResponseMessage(
+              "agy",
+              deniedTools(result?.denied_actions, "display_name"),
+            )),
       };
     },
     version: () => readVersion(command),

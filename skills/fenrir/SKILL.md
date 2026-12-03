@@ -111,7 +111,7 @@ On the worker's `watch` event:
 
 ## 5. Review
 
-Review is by a vendor different from the one that wrote most of the diff (config `review.role`; default Codex). At most `review.max_cycles` cycles.
+Review is by config `review.role`, at most `review.max_cycles` cycles. Prefer a reviewer whose vendor differs from the one that wrote most of the diff: a second vendor catches what the author's vendor misses. A user may run only two vendors, or one; then same-vendor review is allowed. Say so in the review prompt's context and record it in `reviews/cycle-<c>.md` and the PR.
 
 Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
 
@@ -156,7 +156,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 ## 8. Hard limits
 
 - Never bypass an agent's permission sandbox, and never add launch flags the user did not put in config.
-- Agents never review their own work; the reviewer's vendor differs from the main author's.
+- An agent session never reviews its own work: every review is a fresh session. Cross-vendor review is the default, not a requirement (§5).
 - Ask the user before outward-facing, destructive or irreversible actions the project rules list. Plan sign-off does not cover them.
 - Report outcomes as verified: commands actually run and their results.
 

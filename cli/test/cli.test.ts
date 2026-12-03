@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { within } from "./helpers/timing.js";
 
 const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 function run(...args: string[]) {
   return spawnSync(process.execPath, ["--import", "tsx", entrypoint, ...args], {
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: within(0.8),
   });
 }
 
