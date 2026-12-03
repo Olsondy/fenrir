@@ -86,6 +86,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
           (exitCode !== 0 ? output.trim() : emptyResponseMessage("codex")),
       };
     },
+    createActivityParser: () => ({ parse: () => [] }),
     version: () => readVersion(command),
   };
 }

@@ -71,6 +71,7 @@ export function createClaudeAdapter(command = "claude"): Adapter {
             )),
       };
     },
+    createActivityParser: () => ({ parse: () => [] }),
     version: () => readVersion(command),
   };
 }

@@ -7,7 +7,14 @@ import type { Adapter } from "./types.js";
 export { createAgyAdapter } from "./agy.js";
 export { createClaudeAdapter } from "./claude.js";
 export { createCodexAdapter } from "./codex.js";
-export type { Adapter, AdapterOptions, AdapterResult } from "./types.js";
+export type {
+  Activity,
+  ActivityKind,
+  ActivityParser,
+  Adapter,
+  AdapterOptions,
+  AdapterResult,
+} from "./types.js";
 
 export function getAdapter(
   kind: AgentKind,

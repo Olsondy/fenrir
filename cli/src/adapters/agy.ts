@@ -58,6 +58,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
             )),
       };
     },
+    createActivityParser: () => ({ parse: () => [] }),
     version: () => readVersion(command),
   };
 }

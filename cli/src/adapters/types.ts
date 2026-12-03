@@ -11,6 +11,25 @@ export interface AdapterResult {
   finalMessage: string;
 }
 
+export type ActivityKind = "command" | "file_change" | "tool" | "message";
+
+/** One normalized agent action or message; never reasoning text. */
+export interface Activity {
+  kind: ActivityKind;
+  /** One line describing the action; the event writer truncates it. */
+  summary: string;
+  /** Optional longer text (message body, command output); truncated by the writer. */
+  detail?: string;
+  /** Vendor id linking the start and end of one action. */
+  item?: string;
+  state?: "started" | "completed" | "failed";
+}
+
+export interface ActivityParser {
+  /** One complete stdout line without its newline; unrecognized lines return []. */
+  parse(line: string): Activity[];
+}
+
 export interface Adapter {
   readonly kind: AgentKind;
   readonly command: string;
@@ -25,5 +44,7 @@ export interface Adapter {
   /** Accepts accumulated stdout, including an incomplete last JSONL record. */
   parseSessionId(stream: string): string | null;
   parseResult(exitCode: number | null, output: string): AdapterResult;
+  /** A fresh parser per agent attempt; parsers may buffer across lines. */
+  createActivityParser(): ActivityParser;
   version(): Promise<string>;
 }
