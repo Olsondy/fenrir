@@ -7,6 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { agentKindSchema } from "../config/index.js";
+import { isInside, nativePath } from "./paths.js";
 
 export const git = promisify(execFile);
 
@@ -62,8 +63,8 @@ export async function projectPaths(cwd = process.cwd()) {
     );
   }
   return {
-    root: first.slice("worktree ".length),
-    commonDir: common.trim(),
+    root: nativePath(first.slice("worktree ".length)),
+    commonDir: nativePath(common.trim()),
   };
 }
 
@@ -191,7 +192,7 @@ export async function updateAgent(
 
 export function projectFile(root: string, path: string): string {
   const file = resolve(root, path);
-  if (!file.startsWith(`${resolve(root)}/`)) {
+  if (!isInside(root, file)) {
     throw new Error(`Expected a project-relative path: ${path}`);
   }
   return file;

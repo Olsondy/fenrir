@@ -2,7 +2,7 @@
 const { appendFileSync } = require("node:fs");
 const { basename } = require("node:path");
 
-const kind = basename(__filename).split(" ")[0];
+const kind = basename(__filename, ".cjs").split(" ")[0];
 const args = process.argv.slice(2);
 const scenario = JSON.parse(process.env.FENRIR_DOCTOR_SCENARIO || "{}");
 appendFileSync(
