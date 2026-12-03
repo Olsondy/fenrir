@@ -1,1 +1,0 @@
-Live smoke for the fenrir agy adapter. Read README.md and cli/package.json in the current directory, then reply with two lines: the first heading of README.md, and the package name from cli/package.json. Do not edit files and do not run shell commands.
