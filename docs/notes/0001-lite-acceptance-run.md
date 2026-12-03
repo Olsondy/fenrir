@@ -1,6 +1,6 @@
 # Lite acceptance run on fenrir itself
 
-First requirement run on the new runtime in lite mode, for issue #9 and ADR 0001 "Acceptance". Run id `dispatch-flaky`, branch `fix/dispatch-test-flakiness`, 2026-12-03 (UTC), on Windows 11 with Node 22.20. The run's plans, card, receipt, reviews and timeline are in `.fenrir/runs/dispatch-flaky/` on this branch.
+First requirement run on the new runtime in lite mode, for issue #9 and ADR 0001 "Acceptance". Run id `dispatch-flaky`, branch `fix/dispatch-test-flakiness`, 2026-12-03 (UTC), on Windows 11 with Node 22.20. The run's plans, card, receipt, reviews and timeline were committed with that change (f353e6e, `.fenrir/runs/dispatch-flaky/`) and later removed from the tree: the repository does not keep its own run records.
 
 ## Requirement
 
