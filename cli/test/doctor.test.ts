@@ -167,8 +167,8 @@ describe("doctor with non-billing fake executables", () => {
     ).toEqual(["calls.jsonl"]);
   });
 
-  it.each(["1.5.15", "1.5.18"])(
-    "accepts both exact agy pins (%s)",
+  it.each(["1.5.15", "1.5.18", "1.5.23"])(
+    "accepts every exact agy pin (%s)",
     async (version) => {
       const result = await cli(true, { versions: { agy: version } });
       expect(check(report(result), "agy.version").status).toBe("ok");

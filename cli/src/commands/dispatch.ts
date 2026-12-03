@@ -10,6 +10,8 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
+import { appendEvent, readEvents } from "../events/log.js";
+import { reduceTasks } from "../events/tasks.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import {
   type AgentRecord,
@@ -19,7 +21,7 @@ import {
   projectFile,
   projectPaths,
   type RunRecord,
-  readRun,
+  readRunOrEmpty,
   runDirectory,
   updateAgent,
   validateId,
@@ -34,6 +36,7 @@ export interface DispatchOptions {
   promptFile: string;
   run?: string;
   resume?: string;
+  task?: string;
 }
 
 async function ensureWorktree(root: string, branch: string): Promise<string> {
@@ -156,12 +159,35 @@ async function startWorker(task: WorkerTask): Promise<void> {
   }
 }
 
+async function recordFailedStart(
+  root: string,
+  run: string,
+  attempt: { agent: string; attempt: number },
+): Promise<void> {
+  const recorded = (await readEvents(root, run)).some(
+    (event) =>
+      event.type === "agent.exited" &&
+      event.agent === attempt.agent &&
+      event.attempt === attempt.attempt,
+  );
+  if (recorded) return;
+  await appendEvent(root, run, {
+    source: "cli",
+    type: "agent.exited",
+    ...attempt,
+    status: "failed",
+    exit_code: null,
+    recovered: false,
+  });
+}
+
 export async function dispatch(
   options: DispatchOptions,
   cwd = process.cwd(),
 ): Promise<string> {
   if (options.run) validateId(options.run);
   if (options.resume) validateId(options.resume);
+  if (options.task) validateId(options.task, "task");
   const { root, commonDir } = await projectPaths(cwd);
   const config = await loadConfig(root);
   const role = Object.hasOwn(config.roles, options.role)
@@ -184,14 +210,7 @@ export async function dispatch(
   const task = await withRunLock(root, async (): Promise<WorkerTask> => {
     const id = options.run ?? (await currentRun(root)) ?? `run-${randomUUID()}`;
     const directory = runDirectory(root, id);
-    const run: RunRecord = await readRun(root, id).catch((error: unknown) => {
-      if (
-        (error as Error & { cause?: NodeJS.ErrnoException }).cause?.code !==
-        "ENOENT"
-      )
-        throw error;
-      return { id, agents: [] };
-    });
+    const run: RunRecord = await readRunOrEmpty(root, id);
     const previous = options.resume
       ? run.agents.find((agent) => agent.name === options.resume)
       : undefined;
@@ -206,7 +225,21 @@ export async function dispatch(
         );
       if (previous.role !== options.role || previous.kind !== role.kind)
         throw new Error("Resume requires the original role and agent kind.");
+      if (options.task && previous.task && options.task !== previous.task)
+        throw new Error(
+          `Agent "${previous.name}" works on task "${previous.task}"; a resume stays on its task.`,
+        );
     }
+    const taskId = options.task ?? previous?.task ?? null;
+    if (
+      taskId !== null &&
+      !reduceTasks(await readEvents(root, id)).some(
+        (entry) => entry.id === taskId,
+      )
+    )
+      throw new Error(
+        `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
+      );
     const worktree = projectFile(join(root, ".worktree"), options.branch);
     if (previous && previous.worktree !== worktree)
       throw new Error("Resume requires the original worktree branch.");
@@ -217,7 +250,8 @@ export async function dispatch(
       throw error;
     });
     for (const entry of runs.filter((entry) => entry.isDirectory())) {
-      const other = entry.name === id ? run : await readRun(root, entry.name);
+      const other =
+        entry.name === id ? run : await readRunOrEmpty(root, entry.name);
       if (
         other.agents.some(
           (agent) => agent.status === "running" && agent.worktree === worktree,
@@ -246,6 +280,8 @@ export async function dispatch(
       started_at: new Date().toISOString(),
       ended_at: null,
       reported_at: null,
+      attempt: previous ? (previous.attempt ?? 1) + 1 : 1,
+      task: taskId,
       final_message_file: join(
         directory,
         "messages",
@@ -266,13 +302,42 @@ export async function dispatch(
     await atomicWrite(join(root, ".fenrir", "current-run"), `${id}\n`);
     return { root, run: id, agent, command: argv };
   });
+  const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
+  let dispatched = false;
   try {
+    // Before the monitor starts, so the log shows dispatch before activity.
+    await appendEvent(root, task.run, {
+      source: "cli",
+      type: "agent.dispatched",
+      ...attempt,
+      role: task.agent.role,
+      kind: task.agent.kind,
+      branch: options.branch,
+      task: task.agent.task ?? null,
+      resumed: Boolean(options.resume),
+    });
+    dispatched = true;
     await startWorker(task);
   } catch (error) {
+    // Events before the published state, as in the monitor. A monitor that
+    // received the task records its own exit before it reports the error;
+    // record one only for a recorded dispatch whose monitor never got that far.
+    const eventError = dispatched
+      ? await recordFailedStart(root, task.run, attempt).then(
+          () => undefined,
+          (failure: unknown) => failure,
+        )
+      : undefined;
     await updateAgent(root, task.run, task.agent.name, {
       status: "failed",
       ended_at: new Date().toISOString(),
     });
+    if (eventError !== undefined) {
+      throw new AggregateError(
+        [error, eventError],
+        `${error instanceof Error ? error.message : String(error)} (the event log could not record the failed start)`,
+      );
+    }
     throw error;
   }
   return task.agent.name;

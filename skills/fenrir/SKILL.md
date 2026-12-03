@@ -35,11 +35,12 @@ The plan states the chosen mode and the reason. The user may override it.
 
 ## 2. Run layout
 
-Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every `dispatch`, `watch` and `status` call (`doctor` takes no run). Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
+Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/<slug>`, `fix/<slug>`, …). Pass `--run <id>` to every `dispatch`, `watch`, `status`, `task` and `mark` call (`doctor` takes no run). Run the commands from the main checkout; `--prompt-file` paths are relative to the current directory, so use paths like `.fenrir/runs/<id>/cards/<n>-<slug>.md`.
 
 ```text
 <main checkout>/.fenrir/runs/<id>/
   run.json, logs/, messages/     # written by the CLI
+  events.jsonl, .gitignore       # event log (CLI, agents, task/mark); never tracked
   plan-host.md                   # 3.1
   plan-partner.md                # 3.1 (copied from the partner's final message)
   plan.md                        # 3.2 merged plan + adoption record + sign-off
@@ -50,6 +51,23 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event. Never edit an agent's output in place; add your notes below it.
 
+### 2.1 Tasks and phases
+
+The event log shows the user where the work is and what is still open. The CLI records agent lifecycle and activity; you record tasks and phases.
+
+- Mark each phase when you enter it: `fenrir mark --run <id> <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
+- Register a task before work on it starts: `fenrir task add --run <id> <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
+  - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), sign-off (user).
+  - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role), CI, merge.
+  - Later: each correction, review cycle and CI fix when it appears.
+- Every dispatch passes `--task <task>`. A resume stays on its task.
+- Update status with `fenrir task set --run <id> <task> <status>`:
+  - your own or the user's task: `running` when it starts, `done` when it is finished;
+  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note`;
+  - while you wait for the user: `waiting-user`;
+  - `failed` or `dropped` with `--note` giving the reason.
+- Pass `--ref <file>` to point at the evidence: plan, card, receipt, review.
+
 ## 3. Plan
 
 ### 3.1 Independent plans
@@ -58,7 +76,7 @@ Write the host-authored files yourself. Copy an agent's output from the `final_m
 2. Dispatch the partner, then write your own plan while it runs:
 
    ```bash
-   fenrir dispatch --run <id> --role <plan_partner> --branch <feature-branch> --prompt-file <partner-prompt>
+   fenrir dispatch --run <id> --role <plan_partner> --branch <feature-branch> --prompt-file <partner-prompt> --task <partner-task>
    ```
 
 3. Write `plan-host.md` without reading the partner's output.
@@ -89,7 +107,7 @@ The feature worktree is `<main checkout>/.worktree/<feature-branch>`; `fenrir di
 Write `cards/<n>-<slug>.md` from [templates/task-card.md](templates/task-card.md). The worker only sees the card and its worktree, so the card carries everything: interface, acceptance criteria, every sibling place that must change in the same step, the verification it may run, and the files it must not touch.
 
 ```bash
-fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file .fenrir/runs/<id>/cards/<n>-<slug>.md
+fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file .fenrir/runs/<id>/cards/<n>-<slug>.md --task <card-task>
 ```
 
 While the worker runs, do not edit the files its card owns.
@@ -119,7 +137,7 @@ Before every review dispatch, commit every intended change (host edits, worker c
 2. Dispatch and wait:
 
    ```bash
-   fenrir dispatch --run <id> --role <review-role> --branch <feature-branch> --prompt-file <review-prompt>
+   fenrir dispatch --run <id> --role <review-role> --branch <feature-branch> --prompt-file <review-prompt> --task <review-task>
    fenrir watch --run <id>
    ```
 
@@ -139,7 +157,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 
 ## 6. CI and merge
 
-1. `runs.track: true` → copy the run directory into the feature worktree and commit it there: `mkdir -p <feature worktree>/.fenrir/runs && cp -R .fenrir/runs/<id> <feature worktree>/.fenrir/runs/`, then commit. The main checkout's copy stays canonical; copy again after any later change. `false` (default) → it stays local and git-excluded.
+1. `runs.track: true` → copy the run directory into the feature worktree and commit it there: `mkdir -p <feature worktree>/.fenrir/runs && cp -R .fenrir/runs/<id> <feature worktree>/.fenrir/runs/`, then commit. The main checkout's copy stays canonical; copy again after any later change. The run directory's `.gitignore` keeps `events.jsonl` out of the commit; never force-add it. `false` (default) → it stays local and git-excluded.
 2. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
 3. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
 4. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.

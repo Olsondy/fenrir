@@ -13,11 +13,18 @@ function run(...args: string[]) {
 }
 
 describe("fenrir CLI", () => {
-  it("lists all four commands and exits successfully for --help", () => {
+  it("lists every command and exits successfully for --help", () => {
     const result = run("--help");
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
-    for (const command of ["dispatch", "watch", "status", "doctor"]) {
+    for (const command of [
+      "dispatch",
+      "watch",
+      "status",
+      "doctor",
+      "task",
+      "mark",
+    ]) {
       expect(result.stdout).toContain(command);
     }
     expect(result.stderr).toBe("");
@@ -29,6 +36,10 @@ describe("fenrir CLI", () => {
     ["status", "--unknown"],
     ["status", "extra"],
     ["dispatch"],
+    ["task"],
+    ["task", "add"],
+    ["task", "set", "only-one"],
+    ["mark"],
     [],
   ])("uses exit 1 for usage errors (%j)", (...args) => {
     const result = run(...args);

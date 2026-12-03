@@ -1,0 +1,435 @@
+import { execFile } from "node:child_process";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import { status } from "../src/commands/status.js";
+import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import {
+  appendEvent,
+  detailLimit,
+  eventsFile,
+  formatEvent,
+  readEvents,
+  summaryLimit,
+} from "../src/events/log.js";
+import type { RunEvent } from "../src/events/schema.js";
+import { reduceTasks } from "../src/events/tasks.js";
+import { within } from "./helpers/timing.js";
+
+const exec = promisify(execFile);
+const loader = import.meta.resolve("tsx");
+const appender = fileURLToPath(
+  new URL("./fixtures/append-events.ts", import.meta.url),
+);
+
+let root: string;
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-events-")));
+  await exec("git", ["init", "-b", "main"], { cwd: root });
+  await mkdir(join(root, ".agents"));
+  await writeFile(join(root, "worker.md"), "Worker.");
+  await writeFile(
+    join(root, ".agents/fenrir.yaml"),
+    stringify({
+      roles: { worker: { kind: "codex", instructions: "worker.md" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    }),
+  );
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true, maxRetries: 20 });
+});
+
+function at(second: number): string {
+  return new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+}
+
+describe("event log", () => {
+  it("bounds activity text to one summary line and a capped detail", () => {
+    const line = formatEvent("r", {
+      source: "agent",
+      type: "agent.activity",
+      agent: "a",
+      attempt: 1,
+      kind: "message",
+      summary: `first\r\n  second${"y".repeat(summaryLimit)}`,
+      detail: "z".repeat(detailLimit * 2),
+    });
+    expect(line.endsWith("\n")).toBe(true);
+    expect(line.slice(0, -1)).not.toContain("\n");
+    const event = JSON.parse(line);
+    expect(event.summary.startsWith("first second")).toBe(true);
+    expect(event.summary).toHaveLength(summaryLimit);
+    expect(event.detail).toHaveLength(detailLimit);
+    expect(event).toMatchObject({ run: "r", source: "agent" });
+  });
+
+  it("drops blank detail and rejects events outside the schema", () => {
+    const event = JSON.parse(
+      formatEvent("r", {
+        source: "agent",
+        type: "agent.activity",
+        agent: "a",
+        attempt: 1,
+        kind: "tool",
+        summary: "read",
+        detail: "  ",
+      }),
+    );
+    expect(event).not.toHaveProperty("detail");
+    expect(() =>
+      formatEvent("r", {
+        source: "host",
+        type: "phase.marked",
+        phase: "deploy" as "plan",
+      }),
+    ).toThrow();
+  });
+
+  it("skips torn and foreign lines, and reads a missing log as empty", async () => {
+    expect(await readEvents(root, "fresh")).toEqual([]);
+    await mark("plan", { run: "fresh" }, root);
+    await appendFile(eventsFile(root, "fresh"), '{"not":"an event"}\n{"at":');
+    const events = await readEvents(root, "fresh");
+    expect(events.map((event) => event.type)).toEqual(["phase.marked"]);
+  });
+
+  it("keeps the log out of Git next to the log itself", async () => {
+    await mark("plan", { run: "tracked" }, root);
+    expect(
+      await readFile(join(root, ".fenrir/runs/tracked/.gitignore"), "utf8"),
+    ).toBe("events.jsonl\n");
+    const { stdout } = await exec(
+      "git",
+      ["ls-files", "--others", "--exclude-standard", ".fenrir"],
+      { cwd: root },
+    );
+    expect(stdout).toContain(".fenrir/runs/tracked/.gitignore");
+    expect(stdout).not.toContain("events.jsonl");
+  });
+
+  it("keeps every line whole with concurrent writer processes", async () => {
+    const writers = 20;
+    const count = 25;
+    await Promise.all(
+      Array.from({ length: writers }, (_, writer) =>
+        exec(
+          process.execPath,
+          [
+            "--import",
+            loader,
+            appender,
+            root,
+            "busy",
+            String(writer),
+            String(count),
+          ],
+          { timeout: within(0.8) },
+        ),
+      ),
+    );
+    const lines = (await readFile(eventsFile(root, "busy"), "utf8"))
+      .split("\n")
+      .filter(Boolean);
+    expect(lines).toHaveLength(writers * count);
+    const events = await readEvents(root, "busy");
+    expect(events).toHaveLength(writers * count);
+    const seen = new Set(
+      events.flatMap((event) =>
+        event.type === "agent.activity" &&
+        event.detail?.startsWith(`${event.summary}:`)
+          ? [event.summary]
+          : [],
+      ),
+    );
+    expect(seen.size).toBe(writers * count);
+  });
+});
+
+describe("task reducer", () => {
+  const base = { run: "r", source: "host" } as const;
+  const added = (task: string, second: number, after: string[] = []) =>
+    ({
+      ...base,
+      at: at(second),
+      type: "task.added",
+      task,
+      title: task,
+      owner: "host",
+      after,
+    }) satisfies RunEvent;
+  const set = (task: string, second: number, status: "done" | "rework") =>
+    ({
+      ...base,
+      at: at(second),
+      type: "task.status",
+      task,
+      status,
+    }) satisfies RunEvent;
+  const cli = { run: "r", source: "cli", agent: "agent-1" } as const;
+
+  it("moves a task from planned to done through an agent attempt", () => {
+    const events: RunEvent[] = [added("plan", 1), added("card", 2, ["plan"])];
+    const statuses = (list: RunEvent[]) =>
+      Object.fromEntries(
+        reduceTasks(list).map((task) => [task.id, task.status]),
+      );
+    expect(statuses(events)).toEqual({ plan: "ready", card: "planned" });
+    events.push(set("plan", 3, "done"));
+    expect(statuses(events)).toEqual({ plan: "done", card: "ready" });
+    events.push({
+      ...cli,
+      at: at(4),
+      type: "agent.dispatched",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/x",
+      task: "card",
+      resumed: false,
+    });
+    expect(statuses(events).card).toBe("running");
+    events.push({
+      ...cli,
+      at: at(5),
+      type: "agent.exited",
+      attempt: 1,
+      status: "failed",
+      exit_code: 1,
+      recovered: false,
+    });
+    expect(statuses(events).card).toBe("checking");
+    events.push(set("card", 6, "rework"), {
+      ...cli,
+      at: at(7),
+      type: "agent.dispatched",
+      attempt: 2,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/x",
+      task: "card",
+      resumed: true,
+    });
+    events.push(set("card", 8, "done"));
+    const card = reduceTasks(events).find((task) => task.id === "card");
+    expect(card).toMatchObject({
+      status: "done",
+      attempts: [
+        { agent: "agent-1", attempt: 1, status: "failed" },
+        { agent: "agent-1", attempt: 2, status: "running" },
+      ],
+      updated_at: at(8),
+    });
+  });
+
+  it("keeps the host's decision when the agent's exit is recorded later", () => {
+    const tasks = reduceTasks([
+      added("card", 1),
+      {
+        ...cli,
+        at: at(2),
+        type: "agent.dispatched",
+        attempt: 1,
+        role: "worker",
+        kind: "codex",
+        branch: "feat/x",
+        task: "card",
+        resumed: false,
+      },
+      set("card", 3, "done"),
+      {
+        ...cli,
+        at: at(4),
+        type: "agent.exited",
+        attempt: 1,
+        status: "succeeded",
+        exit_code: 0,
+        recovered: false,
+      },
+    ]);
+    expect(tasks[0]).toMatchObject({
+      status: "done",
+      attempts: [{ attempt: 1, status: "succeeded" }],
+    });
+  });
+
+  it("ignores events for unknown tasks and duplicate registrations", () => {
+    const tasks = reduceTasks([
+      added("a", 1),
+      { ...added("a", 2), title: "other" },
+      set("ghost", 3, "done"),
+    ]);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.title).toBe("a");
+  });
+});
+
+describe("task and mark commands", () => {
+  it("records tasks, statuses and phases before the first dispatch", async () => {
+    await mark("plan", { run: "r1", note: "starting" }, root);
+    await taskAdd(
+      "plan",
+      { run: "r1", title: "Merge plans", owner: "host" },
+      root,
+    );
+    await taskAdd(
+      "card-1",
+      { run: "r1", title: "Parsers", owner: "worker", after: ["plan"] },
+      root,
+    );
+    await writeFile(join(root, "notes.md"), "evidence");
+    await taskSet(
+      "plan",
+      "done",
+      { run: "r1", ref: "../notes.md" },
+      join(root, ".agents"),
+    );
+    const events = await readEvents(root, "r1");
+    expect(events.map((event) => event.type)).toEqual([
+      "phase.marked",
+      "task.added",
+      "task.added",
+      "task.status",
+    ]);
+    expect(events[3]).toMatchObject({ ref: "notes.md", status: "done" });
+    const shown = JSON.parse(await status({ run: "r1", json: true }, root));
+    expect(shown.agents).toEqual([]);
+    expect(
+      shown.tasks.map((task: { id: string; status: string }) => [
+        task.id,
+        task.status,
+      ]),
+    ).toEqual([
+      ["plan", "done"],
+      ["card-1", "ready"],
+    ]);
+    expect(await status({ run: "r1" }, root)).toContain(
+      "card-1\tworker\tready\tplan\t0\tParsers",
+    );
+  });
+
+  it.each([
+    [
+      "a duplicate task",
+      () => taskAdd("t", { run: "r", title: "t", owner: "host" }, root),
+      "already exists",
+    ],
+    [
+      "an unknown dependency",
+      () =>
+        taskAdd(
+          "u",
+          { run: "r", title: "u", owner: "host", after: ["nope"] },
+          root,
+        ),
+      "Unknown --after",
+    ],
+    [
+      "a self dependency",
+      () =>
+        taskAdd(
+          "u",
+          { run: "r", title: "u", owner: "host", after: ["u"] },
+          root,
+        ),
+      "itself",
+    ],
+    [
+      "an unknown owner",
+      () => taskAdd("u", { run: "r", title: "u", owner: "robot" }, root),
+      "Unknown owner",
+    ],
+    [
+      "an invalid task id",
+      () => taskAdd("../x", { run: "r", title: "u", owner: "host" }, root),
+      "Invalid task id",
+    ],
+    [
+      "a blank title",
+      () => taskAdd("u", { run: "r", title: " ", owner: "host" }, root),
+      "--title",
+    ],
+    [
+      "an unknown task",
+      () => taskSet("nope", "done", { run: "r" }, root),
+      "fenrir task add",
+    ],
+    [
+      "an invalid status",
+      () => taskSet("t", "finished", { run: "r" }, root),
+      "Invalid status",
+    ],
+    [
+      "failed without a note",
+      () => taskSet("t", "failed", { run: "r" }, root),
+      "--note",
+    ],
+    [
+      "dropped without a note",
+      () => taskSet("t", "dropped", { run: "r", note: " " }, root),
+      "--note",
+    ],
+    [
+      "a ref outside the project",
+      () => taskSet("t", "done", { run: "r", ref: "../elsewhere.md" }, root),
+      "inside the project",
+    ],
+    [
+      "a ref to the project root",
+      () => taskSet("t", "done", { run: "r", ref: "." }, root),
+      "inside the project",
+    ],
+    [
+      "an invalid phase",
+      () => mark("deploy", { run: "r" }, root),
+      "Invalid phase",
+    ],
+  ])("rejects %s", async (_name, call, message) => {
+    await taskAdd("t", { run: "r", title: "t", owner: "host" }, root);
+    await expect(call()).rejects.toThrow(message);
+    expect(await readEvents(root, "r")).toHaveLength(1);
+  });
+
+  it("uses the current run and fails clearly without one", async () => {
+    await expect(mark("plan", {}, root)).rejects.toThrow("--run");
+    await mkdir(join(root, ".fenrir"), { recursive: true });
+    await writeFile(join(root, ".fenrir/current-run"), "current\n");
+    await mark("build", {}, root);
+    expect((await readEvents(root, "current"))[0]).toMatchObject({
+      run: "current",
+      phase: "build",
+    });
+  });
+
+  it("leaves status unchanged for runs without tasks", async () => {
+    await appendEvent(root, "quiet", {
+      source: "host",
+      type: "phase.marked",
+      phase: "plan",
+    });
+    expect(
+      JSON.parse(await status({ run: "quiet", json: true }, root)),
+    ).toEqual({
+      run: "quiet",
+      agents: [],
+    });
+    await expect(status({ run: "missing" }, root)).rejects.toThrow(
+      'Cannot read run "missing"',
+    );
+  });
+});

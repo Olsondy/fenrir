@@ -10,7 +10,7 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`dispatch`, `status`, `watch` and `doctor` are implemented. Help exits 0; usage and
+`dispatch`, `status`, `watch`, `doctor`, `task` and `mark` are implemented. Help exits 0; usage and
 configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
 
 ## Doctor
@@ -68,6 +68,7 @@ fenrir dispatch --role worker --branch feat/example --prompt-file task.txt --run
 fenrir status --run example
 fenrir status --run example --json
 fenrir dispatch --role worker --branch feat/example --prompt-file rework.txt --run example --resume <agent>
+fenrir dispatch --role worker --branch feat/example --prompt-file card.md --run example --task card-1
 ```
 
 `dispatch` prints one generated agent name and exits after a detached monitor
@@ -99,6 +100,10 @@ replaces that agent's status and timestamps with the new attempt. Each attempt
 gets a separate final message file. A changed role kind affects new agents;
 it cannot resume a different vendor's session.
 
+`--task <id>` links the attempt to a task registered with `fenrir task add` in
+the same run; an unknown task is exit 1. A resume stays on the previous
+attempt's task: omitting `--task` keeps it, naming a different one is exit 1.
+
 Run state is always stored under the main checkout:
 
 ```text
@@ -106,6 +111,8 @@ Run state is always stored under the main checkout:
   current-run
   runs/<run-id>/
     run.json
+    events.jsonl
+    .gitignore
     logs/<agent>.log
     messages/<agent>-<attempt>.txt
 ```
@@ -123,7 +130,8 @@ contains the parsed final response or diagnostic for every vendor.
 Agents also record `monitor_pid` (the detached monitor's pid) and `reported_at`
 (the UTC ISO time when watch consumed completion, initially `null`). Older
 records without these fields remain readable. Resume resets both fields for
-the new attempt.
+the new attempt. `attempt` counts attempts (1, then +1 per resume; records
+without it count as 1) and `task` is the `--task` id or `null`.
 
 State writers serialize through `.fenrir/state.lock` and replace JSON files
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
@@ -142,7 +150,9 @@ Text status lists each agent's role, kind, status, elapsed time, exit code and
 log path. JSON status returns `{ "run": "<run-id>", "agents": [...] }`, with
 the persisted agent fields plus `elapsed` in seconds. Completed agents use
 their end time, so elapsed does not keep increasing. Status does not require
-configuration or vendor executables.
+configuration or vendor executables. When the run has tasks, text status adds a
+task table and JSON adds `tasks` (see [Events, tasks and phases](#events-tasks-and-phases));
+a run with host records but no agents yet shows an empty agent list.
 
 ## Watch
 
@@ -187,6 +197,87 @@ recording completion, it writes a diagnostic, marks the agent failed and reports
 records without `monitor_pid` get a one-second grace period after the agent
 disappears so an existing monitor can finish its writes. Records still starting
 with a null pid get ten seconds for dispatch to start their monitor.
+
+Watch appends `agent.reported` (and `agent.exited` with `recovered: true` for a
+recovered record) to the run's event log. If that write fails, watch still
+reports the completion and prints a warning on stderr.
+
+## Events, tasks and phases
+
+```sh
+fenrir mark --run example plan
+fenrir task add --run example card-1 --title "Activity parsers" --owner worker --after plan
+fenrir task set --run example card-1 done --ref .fenrir/runs/example/receipts/1-parsers.md
+fenrir task set --run example review-1 dropped --note "Superseded by cycle 2"
+```
+
+Each run has an append-only event log, `.fenrir/runs/<id>/events.jsonl`: one
+JSON object per line with `at` (UTC ISO), `run`, `source` and `type`. Task
+state, agent state and the workflow phase are computed from it.
+
+| Source | Type | Fields | Written by |
+| --- | --- | --- | --- |
+| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed` | dispatch, before the monitor starts |
+| `cli` | `agent.started` | `agent`, `attempt`, `pid` | monitor |
+| `cli` | `agent.session` | `agent`, `attempt`, `session_id` | monitor, once per attempt |
+| `agent` | `agent.activity` | `agent`, `attempt`, `kind`, `summary`, `detail?`, `item?`, `state?` | monitor, while the agent runs |
+| `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered` | monitor; dispatch on a failed start; watch on recovery |
+| `cli` | `agent.reported` | `agent`, `attempt` | watch |
+| `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
+| `host` | `task.status` | `task`, `status`, `note?`, `ref?` | `fenrir task set` |
+| `host` | `phase.marked` | `phase`, `note?` | `fenrir mark` |
+
+Activity is the adapter's normalized view of the vendor stream (see
+[Agent adapters](#agent-adapters)): `kind` is `command`, `file_change`, `tool`
+or `message`; `summary` is one line of at most 240 characters; `detail` holds at
+most 4096 characters; `item` links the start and end of one action and `state`
+is `started`, `completed` or `failed`. Reasoning text is never recorded; the raw
+stream stays in the agent log.
+
+Every event is one write in append mode, so concurrent monitors and commands
+need no lock and each line lands whole. Readers skip lines that do not parse
+(for example a line still being written). Monitor and watch never fail an agent
+or a completion because the event log could not be written: the monitor notes
+the failure once in the agent log, watch prints a warning. `run.json` remains
+the record of agent state.
+
+For each attempt the log holds `agent.dispatched`, then at most one
+`agent.started` and `agent.session`, activity, and exactly one `agent.exited`.
+An attempt that never spawned has no `agent.started`. The monitor and dispatch
+write an attempt's last events before `run.json` shows it finished, so the
+`agent.reported` that watch writes always follows `agent.exited`.
+
+The log holds local paths, commands and message text. The first write creates
+`.gitignore` with `events.jsonl` beside it, so the log stays out of Git in every
+`runs.track` mode, also when the run directory is copied into a worktree.
+
+**Tasks.** `fenrir task add <task> --title <text> --owner <who> [--after <task>]...`
+registers a task. Task ids follow the run id rules; the owner is `host`, `user`
+or a role in `.agents/fenrir.yaml`; each `--after` task must already exist; a
+duplicate id or self-dependency is exit 1. `fenrir task set <task> <status>`
+records a status: `planned`, `ready`, `running`, `checking`, `rework`,
+`waiting-user`, `done`, `failed` or `dropped`. `failed` and `dropped` require
+`--note`. `--ref <path>` is resolved from the caller's directory, must be inside
+the project and is stored project-relative with forward slashes.
+
+A task's status is the last of:
+
+- `planned` or `ready` from `task.added` and any later `task set planned|ready`:
+  `ready` once every `--after` task is `done`, otherwise `planned`;
+- `running` when a dispatch links an attempt to it;
+- `checking` when that attempt exits while the task is `running`, successful
+  or not: only the host accepts the work (`done`) or sends it back (`rework`),
+  and an exit recorded after the host's decision does not change it;
+- the status set by `fenrir task set`.
+
+**Phases.** `fenrir mark <phase>` records the workflow phase: `plan`,
+`signoff`, `build`, `review`, `ci` or `merge`.
+
+`task` and `mark` take `--run <id>` or use `.fenrir/current-run`, and need no
+earlier dispatch: on a new run they create the run directory and event log but
+no `run.json`, and do not change `current-run`. `task add` and `task set`
+validate against the log under the state lock; `mark` only appends. `task add` reads `.agents/fenrir.yaml` for role names; `task set` and
+`mark` need no configuration.
 
 ## Configuration
 
@@ -254,7 +345,8 @@ filesystem, binary and auth checks belong to `doctor`.
 
 The exported `@olsondy/fenrir/adapters` module provides `getAdapter(kind, config?)`,
 the individual `createClaudeAdapter`, `createCodexAdapter` and `createAgyAdapter`
-factories, and the `Adapter`, `AdapterOptions` and `AdapterResult` types.
+factories, and the `Adapter`, `AdapterOptions`, `AdapterResult`, `Activity`,
+`ActivityKind` and `ActivityParser` types.
 `getAdapter` reads the executable from `config.agents[kind].command`; without a
 config it uses the kind's name. A factory also accepts an executable override.
 Executable paths may contain spaces and may point to wrappers.
@@ -273,8 +365,7 @@ Every adapter exposes:
   resumed runs. The caller chooses a unique path and creates its parent
   directory. Other adapters ignore this option.
 - `parseSessionId(stream)`: accepts accumulated stdout and returns the first
-  session id or `null`. For JSONL, incomplete trailing records are ignored;
-  agy's JSON response supplies its id only when the response completes.
+  session id or `null`. For JSONL, incomplete trailing records are ignored.
 - `parseResult(exitCode, output)`: returns `{ ok, finalMessage }`. Parse the
   completed stdout; if a command fails without stdout, pass stderr to retain its
   diagnostic. Success requires exit 0 and a recognized terminal success record;
@@ -282,20 +373,26 @@ Every adapter exposes:
 - `version()`: runs the configured executable with `--version` without a shell,
   returns its version string, and rejects missing binaries, failed probes or
   unrecognized version output. The probe times out after 10 seconds.
+- `createActivityParser()`: returns a parser for one agent attempt. `parse(line)`
+  takes one complete stdout line and returns normalized activities
+  (`kind`, `summary`, optional `detail`, `item`, `state`); unrecognized lines
+  return `[]`. Parsers never return reasoning text. The agy parser buffers
+  message text that arrives in pieces across lines.
 - `testedVersionRange`: exact version ranges validated by the live smoke.
   Other versions may work but need a smoke run before expanding this range.
 
 | Kind | Tested range | Headless output | Resume |
 | --- | --- | --- | --- |
-| `claude` | `=2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
-| `codex` | `=0.171.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
-| `agy` | `=1.5.15 \|\| =1.5.18` | `-p <prompt> --output-format json` | `--conversation <id>` |
+| `claude` | `=2.1.327 \|\| =2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
+| `codex` | `=0.171.0 \|\| =0.173.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
+| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `-p <prompt> --output-format stream-json` | `--conversation <id>` |
 
 Codex also receives `-c check_for_update_on_startup=false`. Its recoverable error
 items (for example config warnings) do not indicate a failed turn; terminal
 `error` or `turn.failed` events do. For multiple turns, the last turn and latest
 completed agent message determine the result. Claude uses its final `result`
-record; agy uses `status: SUCCESS` and `response`.
+record; agy uses the last `result` event's `status: SUCCESS` and `response`
+(the single record of the older `--output-format json` is still accepted).
 
 Success also requires a non-empty final message for every vendor: the host
 acts on that message (plan, receipt, review), so an empty one is a failure.
@@ -312,8 +409,8 @@ repository root:
 FENRIR_LIVE_SMOKE=1 pnpm --dir cli exec vitest run test/adapters.test.ts
 ```
 
-Each live test sends a one-line reply prompt, checks successful exit, session id
-and final message, then resumes that same session and checks the id is preserved.
+Each live test sends a one-line reply prompt, checks successful exit, session id,
+at least one parsed activity and final message, then resumes that same session and checks the id is preserved.
 It also verifies Codex's final message file. Live tests are skipped unless the
 environment variable is set, and always skipped when `CI` is set. They print the
 actual CLI versions and remove their temporary final message files; the vendor

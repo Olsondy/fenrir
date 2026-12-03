@@ -2,7 +2,10 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
 import { finished } from "node:stream/promises";
+import type { ActivityParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
+import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
+import { appendEvent } from "../events/log.js";
 import { resolveCommand } from "./command.js";
 import type { AgentRecord } from "./store.js";
 import { updateAgent } from "./store.js";
@@ -14,9 +17,70 @@ export interface WorkerTask {
   command: string[];
 }
 
-async function execute(task: WorkerTask): Promise<void> {
+/** The attempt's event recorder, writing to the run's event log. */
+function recorder(task: WorkerTask): AttemptRecorder {
+  return attemptRecorder(
+    { agent: task.agent.name, attempt: task.agent.attempt ?? 1 },
+    (event) => appendEvent(task.root, task.run, event),
+  );
+}
+
+/**
+ * Waits for event writes. The event log is for observation: a failed write
+ * is noted once in the agent log and never fails the agent; run.json stays
+ * the record of its state.
+ */
+async function drain(task: WorkerTask, events: AttemptRecorder) {
+  const failure = await events.drain();
+  if (!failure) return;
+  await appendFile(
+    task.agent.log,
+    `fenrir: event log write failed; some events for this attempt may be missing: ${failure}\n`,
+  ).catch(() => {
+    // The agent log is the only place to report this; never block completion.
+  });
+}
+
+/** Feeds complete stdout lines to the adapter's activity parser. */
+function activityReader(parser: ActivityParser, events: AttemptRecorder) {
+  let partial = "";
+  let broken = false;
+  const parse = (line: string) => {
+    if (broken || !line.trim()) return;
+    try {
+      for (const activity of parser.parse(line.replace(/\r$/, ""))) {
+        events.activity({
+          source: "agent",
+          type: "agent.activity",
+          ...events.id,
+          ...activity,
+        });
+      }
+    } catch {
+      // A parser bug must not stop the agent; its raw output stays in the log.
+      broken = true;
+    }
+  };
+  return {
+    write(chunk: string) {
+      const lines = `${partial}${chunk}`.split("\n");
+      partial = lines.pop() ?? "";
+      for (const line of lines) parse(line);
+    },
+    end() {
+      parse(partial);
+      partial = "";
+    },
+  };
+}
+
+async function execute(
+  task: WorkerTask,
+  events: AttemptRecorder,
+): Promise<void> {
   const { root, run, agent, command } = task;
   const adapter = getAdapter(agent.kind);
+  const activity = activityReader(adapter.createActivityParser(), events);
   const log = createWriteStream(agent.log, { flags: "a", mode: 0o600 });
   let stdout = "";
   let stderr = "";
@@ -55,16 +119,17 @@ async function execute(task: WorkerTask): Promise<void> {
   child.stdout.on("data", (chunk: string) => {
     stdout += chunk;
     const discovered = sessionId ?? adapter.parseSessionId(stdout);
-    if (discovered && discovered !== sessionId) {
-      sessionId = discovered;
-      // Before startup is recorded, the first state write carries the id.
-      if (!started) return;
+    if (discovered) events.session(discovered);
+    // Before startup is recorded, the first state write carries the id.
+    if (discovered && discovered !== sessionId && started) {
       pending = pending.then(() =>
         updateAgent(root, run, agent.name, { session_id: discovered }),
       );
       // Keep a rejected state write observed until completion handles it.
       void pending.catch(() => child.kill());
     }
+    if (discovered) sessionId = discovered;
+    activity.write(chunk);
   });
   child.stderr.on("data", (chunk: string) => {
     stderr += chunk;
@@ -80,12 +145,15 @@ async function execute(task: WorkerTask): Promise<void> {
       session_id: sessionId,
     });
     await pending;
+    if (sessionId) events.session(sessionId);
     if (!spawnError) {
+      events.started(child.pid ?? null);
       process.send?.({ ready: true });
       if (process.connected) process.disconnect();
     }
     const exitCode = await completion;
     await pending;
+    activity.end();
     log.end();
     await finished(log);
     if (logError) throw logError;
@@ -93,9 +161,14 @@ async function execute(task: WorkerTask): Promise<void> {
     await writeFile(agent.final_message_file, result.finalMessage, {
       mode: 0o600,
     });
+    const status = result.ok ? "succeeded" : "failed";
+    // The event log is complete before run.json publishes the end, so a
+    // watcher that sees the end records agent.reported after agent.exited.
+    events.exited(status, exitCode);
+    await drain(task, events);
     await updateAgent(root, run, agent.name, {
       session_id: sessionId,
-      status: result.ok ? "succeeded" : "failed",
+      status,
       exit_code: exitCode,
       ended_at: new Date().toISOString(),
     });
@@ -107,9 +180,13 @@ async function execute(task: WorkerTask): Promise<void> {
 }
 
 process.once("message", (task: WorkerTask) => {
-  void execute(task).catch(async (error: unknown) => {
+  const events = recorder(task);
+  void execute(task, events).catch(async (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     await appendFile(task.agent.log, `${message}\n`).catch(() => {});
+    // Same order as a normal exit: events first, then the published state.
+    events.exited("failed", null);
+    await drain(task, events);
     await updateAgent(task.root, task.run, task.agent.name, {
       status: "failed",
       ended_at: new Date().toISOString(),
