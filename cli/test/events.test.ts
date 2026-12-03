@@ -237,6 +237,37 @@ describe("task reducer", () => {
     });
   });
 
+  it("keeps the host's decision when the agent's exit is recorded later", () => {
+    const tasks = reduceTasks([
+      added("card", 1),
+      {
+        ...cli,
+        at: at(2),
+        type: "agent.dispatched",
+        attempt: 1,
+        role: "worker",
+        kind: "codex",
+        branch: "feat/x",
+        task: "card",
+        resumed: false,
+      },
+      set("card", 3, "done"),
+      {
+        ...cli,
+        at: at(4),
+        type: "agent.exited",
+        attempt: 1,
+        status: "succeeded",
+        exit_code: 0,
+        recovered: false,
+      },
+    ]);
+    expect(tasks[0]).toMatchObject({
+      status: "done",
+      attempts: [{ attempt: 1, status: "succeeded" }],
+    });
+  });
+
   it("ignores events for unknown tasks and duplicate registrations", () => {
     const tasks = reduceTasks([
       added("a", 1),

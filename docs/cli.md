@@ -241,6 +241,12 @@ or a completion because the event log could not be written: the monitor notes
 the failure once in the agent log, watch prints a warning. `run.json` remains
 the record of agent state.
 
+For each attempt the log holds `agent.dispatched`, then at most one
+`agent.started` and `agent.session`, activity, and exactly one `agent.exited`.
+An attempt that never spawned has no `agent.started`. The monitor and dispatch
+write an attempt's last events before `run.json` shows it finished, so the
+`agent.reported` that watch writes always follows `agent.exited`.
+
 The log holds local paths, commands and message text. The first write creates
 `.gitignore` with `events.jsonl` beside it, so the log stays out of Git in every
 `runs.track` mode, also when the run directory is copied into a worktree.
@@ -259,8 +265,9 @@ A task's status is the last of:
 - `planned` or `ready` from `task.added` and any later `task set planned|ready`:
   `ready` once every `--after` task is `done`, otherwise `planned`;
 - `running` when a dispatch links an attempt to it;
-- `checking` when that attempt exits, successful or not: only the host accepts
-  the work (`done`) or sends it back (`rework`);
+- `checking` when that attempt exits while the task is `running`, successful
+  or not: only the host accepts the work (`done`) or sends it back (`rework`),
+  and an exit recorded after the host's decision does not change it;
 - the status set by `fenrir task set`.
 
 **Phases.** `fenrir mark <phase>` records the workflow phase: `plan`,

@@ -303,6 +303,7 @@ export async function dispatch(
     return { root, run: id, agent, command: argv };
   });
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
+  let dispatched = false;
   try {
     // Before the monitor starts, so the log shows dispatch before activity.
     await appendEvent(root, task.run, {
@@ -315,22 +316,28 @@ export async function dispatch(
       task: task.agent.task ?? null,
       resumed: Boolean(options.resume),
     });
+    dispatched = true;
     await startWorker(task);
   } catch (error) {
+    // Events before the published state, as in the monitor. A monitor that
+    // received the task records its own exit before it reports the error;
+    // record one only for a recorded dispatch whose monitor never got that far.
+    const eventError = dispatched
+      ? await recordFailedStart(root, task.run, attempt).then(
+          () => undefined,
+          (failure: unknown) => failure,
+        )
+      : undefined;
     await updateAgent(root, task.run, task.agent.name, {
       status: "failed",
       ended_at: new Date().toISOString(),
     });
-    // A monitor that received the task records its own exit before it
-    // reports the error; record one only for a monitor that never got that far.
-    await recordFailedStart(root, task.run, attempt).catch(
-      (eventError: unknown) => {
-        throw new AggregateError(
-          [error, eventError],
-          `${error instanceof Error ? error.message : String(error)} (the event log could not record the failed start)`,
-        );
-      },
-    );
+    if (eventError !== undefined) {
+      throw new AggregateError(
+        [error, eventError],
+        `${error instanceof Error ? error.message : String(error)} (the event log could not record the failed start)`,
+      );
+    }
     throw error;
   }
   return task.agent.name;

@@ -582,6 +582,37 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(JSON.parse(shown.stdout)).toEqual({ run: "planning", agents: [] });
   });
 
+  it("orders agent.reported after agent.exited when watch runs during the agent", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "live"]);
+    const name = result.stdout.trim();
+    await waitFor("live", name, (agent) => !!agent.session_id);
+    const watching = cli([
+      "watch",
+      "--run",
+      "live",
+      "--timeout",
+      withinSeconds(0.5),
+    ]);
+    await writeFile(gate, "");
+    const watched = await watching;
+    expect(watched.code).toBe(0);
+    const types = await expectLifecycle(root, "live", name);
+    expect(types.slice(-2)).toEqual(["agent.exited", "agent.reported"]);
+  });
+
+  it("reports a failed dispatch record without inventing an exit", async () => {
+    await mkdir(join(root, ".fenrir/runs/unlogged/events.jsonl"), {
+      recursive: true,
+    });
+    const result = await dispatch("feat/task", ["--run", "unlogged"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).not.toContain("could not record the failed start");
+    expect((await readRun(root, "unlogged")).agents[0]?.status).toBe("failed");
+  });
+
   it("keeps the agent and the watch result when the event log cannot be written", async () => {
     const gate = join(root, "release");
     launchArgs = [`--fake-gate=${gate}`];

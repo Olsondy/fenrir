@@ -81,7 +81,8 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
         if (!id) break;
         update(id, event.at, (task) => ({
           ...task,
-          status: "checking",
+          // A late exit never overrides the host's decision on the task.
+          status: task.status === "running" ? "checking" : task.status,
           attempts: task.attempts.map((entry) =>
             entry.agent === event.agent && entry.attempt === event.attempt
               ? { ...entry, status: event.status }

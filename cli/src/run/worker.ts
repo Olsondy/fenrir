@@ -32,13 +32,13 @@ function recorder(task: WorkerTask): AttemptRecorder {
  */
 async function drain(task: WorkerTask, events: AttemptRecorder) {
   const failure = await events.drain();
-  if (failure) {
-    await appendFile(
-      task.agent.log,
-      `fenrir: event log write failed; some events for this attempt may be missing: ${failure}
-`,
-    );
-  }
+  if (!failure) return;
+  await appendFile(
+    task.agent.log,
+    `fenrir: event log write failed; some events for this attempt may be missing: ${failure}\n`,
+  ).catch(() => {
+    // The agent log is the only place to report this; never block completion.
+  });
 }
 
 /** Feeds complete stdout lines to the adapter's activity parser. */
@@ -162,14 +162,16 @@ async function execute(
       mode: 0o600,
     });
     const status = result.ok ? "succeeded" : "failed";
+    // The event log is complete before run.json publishes the end, so a
+    // watcher that sees the end records agent.reported after agent.exited.
+    events.exited(status, exitCode);
+    await drain(task, events);
     await updateAgent(root, run, agent.name, {
       session_id: sessionId,
       status,
       exit_code: exitCode,
       ended_at: new Date().toISOString(),
     });
-    events.exited(status, exitCode);
-    await drain(task, events);
     if (spawnError) throw spawnError;
   } finally {
     child.kill();
@@ -182,12 +184,13 @@ process.once("message", (task: WorkerTask) => {
   void execute(task, events).catch(async (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     await appendFile(task.agent.log, `${message}\n`).catch(() => {});
+    // Same order as a normal exit: events first, then the published state.
+    events.exited("failed", null);
+    await drain(task, events);
     await updateAgent(task.root, task.run, task.agent.name, {
       status: "failed",
       ended_at: new Date().toISOString(),
     }).catch(() => {});
-    events.exited("failed", null);
-    await drain(task, events).catch(() => {});
     if (process.connected) {
       process.send?.({ error: message });
       process.disconnect?.();
