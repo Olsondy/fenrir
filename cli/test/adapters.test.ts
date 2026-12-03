@@ -145,6 +145,24 @@ describe.each(kinds)("%s adapter with an empty final message", (kind) => {
     expect(result.finalMessage).toContain("empty response");
   });
 
+  it("treats a whitespace-only final message as empty", () => {
+    // Every vendor's empty shape, with the empty text replaced by whitespace.
+    const output = emptyTurns[kind].plain.replace(
+      /("(?:result|response|text)":)""/,
+      '$1"  \\n"',
+    );
+    expect(output).not.toBe(emptyTurns[kind].plain);
+    const result = adapter.parseResult(0, output);
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
+  it("writes a diagnostic when a successful exit printed nothing", () => {
+    const result = adapter.parseResult(0, "");
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
   it.skipIf(emptyTurns[kind].denied === null)(
     "names the tools headless mode denied",
     () => {

@@ -5,7 +5,6 @@ import {
   nonEmpty,
   readVersion,
   requireSessionId,
-  text,
 } from "./shared.js";
 import type { Adapter, AdapterOptions } from "./types.js";
 
@@ -65,12 +64,11 @@ export function createClaudeAdapter(command = "claude"): Adapter {
         finalMessage:
           response ??
           (errors ||
-            (result
-              ? emptyResponseMessage(
-                  "claude",
-                  deniedTools(result.permission_denials, "tool_name"),
-                )
-              : "")),
+            (!result && exitCode !== 0 ? output.trim() : "") ||
+            emptyResponseMessage(
+              "claude",
+              deniedTools(result?.permission_denials, "tool_name"),
+            )),
       };
     },
     version: () => readVersion(command),

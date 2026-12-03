@@ -51,12 +51,11 @@ export function createAgyAdapter(command = "agy"): Adapter {
         finalMessage:
           response ??
           (error ||
-            (result
-              ? emptyResponseMessage(
-                  "agy",
-                  deniedTools(result.denied_actions, "display_name"),
-                )
-              : "")),
+            (!result && exitCode !== 0 ? output.trim() : "") ||
+            emptyResponseMessage(
+              "agy",
+              deniedTools(result?.denied_actions, "display_name"),
+            )),
       };
     },
     version: () => readVersion(command),

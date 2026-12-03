@@ -10,9 +10,10 @@ export function within(fraction: number): number {
   return testTimeoutMs * fraction;
 }
 
-/** Same, in whole seconds as a string, for `fenrir watch --timeout`. */
+/** Same, in whole seconds (at least 1) as a string, for `fenrir watch --timeout`. */
 export function withinSeconds(fraction: number): string {
-  return String(Math.floor(within(fraction) / 1000));
+  // Never "0": `watch --timeout 0` means "check once", not "wait briefly".
+  return String(Math.max(1, Math.floor(within(fraction) / 1000)));
 }
 
 /**
