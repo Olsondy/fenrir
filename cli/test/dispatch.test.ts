@@ -77,7 +77,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
         }
       }
     }
-    await rm(root, { recursive: true, force: true });
+    // Windows cannot remove a directory while an exiting monitor still has
+    // its cwd there; retry instead of racing the monitor's exit.
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 20,
+      retryDelay: 100,
+    });
   });
 
   function git(...args: string[]) {

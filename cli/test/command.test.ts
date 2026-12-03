@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveCommand } from "../src/run/command.js";
 import { isInside } from "../src/run/paths.js";
+import { retryTransient } from "../src/run/store.js";
 import { windows } from "./helpers/platform.js";
 
 describe("isInside", () => {
@@ -81,5 +82,32 @@ describe("resolveCommand", () => {
         "x",
       ]);
     });
+  });
+});
+
+describe("retryTransient", () => {
+  function failing(code: string, times: number) {
+    let calls = 0;
+    const operation = async () => {
+      calls += 1;
+      if (calls <= times) throw Object.assign(new Error(code), { code });
+      return "done";
+    };
+    return { operation, calls: () => calls };
+  }
+
+  it("retries Windows sharing violations until the operation succeeds", async () => {
+    const { operation, calls } = failing("EPERM", 3);
+    expect(await retryTransient(operation, "win32")).toBe("done");
+    expect(calls()).toBe(4);
+  });
+
+  it("does not retry on POSIX or for other errors", async () => {
+    await expect(
+      retryTransient(failing("EPERM", 1).operation, "linux"),
+    ).rejects.toThrow("EPERM");
+    await expect(
+      retryTransient(failing("ENOENT", 1).operation, "win32"),
+    ).rejects.toThrow("ENOENT");
   });
 });

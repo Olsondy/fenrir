@@ -72,6 +72,34 @@ export function runDirectory(root: string, id: string): string {
   return join(root, ".fenrir", "runs", validateId(id));
 }
 
+const transientWindowsCodes = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/**
+ * Windows refuses to replace or open a file while another process holds or
+ * is replacing it (a concurrent `watch` reading run.json, an antivirus scan).
+ * Those failures clear within milliseconds, so retry them for a bounded time.
+ */
+export async function retryTransient<T>(
+  operation: () => Promise<T>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<T> {
+  const deadline = performance.now() + 5_000;
+  for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
+    try {
+      return await operation();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (
+        platform !== "win32" ||
+        !transientWindowsCodes.has(code) ||
+        performance.now() >= deadline
+      )
+        throw error;
+      await setTimeout(delay);
+    }
+  }
+}
+
 export async function atomicWrite(
   file: string,
   content: string,
@@ -79,7 +107,7 @@ export async function atomicWrite(
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, content, { mode: 0o600 });
-    await rename(temporary, file);
+    await retryTransient(() => rename(temporary, file));
   } finally {
     await rm(temporary, { force: true });
   }
@@ -143,7 +171,11 @@ export async function withRunLock<T>(
 export async function currentRun(root: string): Promise<string | null> {
   try {
     return validateId(
-      (await readFile(join(root, ".fenrir", "current-run"), "utf8")).trim(),
+      (
+        await retryTransient(() =>
+          readFile(join(root, ".fenrir", "current-run"), "utf8"),
+        )
+      ).trim(),
     );
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -154,7 +186,9 @@ export async function currentRun(root: string): Promise<string | null> {
 export async function readRun(root: string, id: string): Promise<RunRecord> {
   const file = join(runDirectory(root, id), "run.json");
   try {
-    const run = runSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    const run = runSchema.parse(
+      JSON.parse(await retryTransient(() => readFile(file, "utf8"))),
+    );
     if (run.id !== id) throw new Error("Run id does not match its directory.");
     return run;
   } catch (error) {

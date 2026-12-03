@@ -324,6 +324,9 @@ fenrir runs on Windows with the same commands and state layout. Differences:
   with the current Node. Any other batch file is an error; point
   `agents.<kind>.command` at the CLI's `.exe` or `.js` entry instead.
 - Agent and monitor processes start without a console window.
+- Windows refuses to replace a file another process is reading. State reads
+  and atomic replaces retry `EPERM`, `EACCES` and `EBUSY` for up to 5 seconds,
+  so a polling `watch` or `status` cannot fail a monitor's state write.
 - Windows has no signals. An agent that is killed exits with a numeric code
   (usually `1`) instead of `exit_code: null`.
 - The prompt (role instructions plus task card) is a command-line argument, and
