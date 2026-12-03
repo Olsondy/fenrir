@@ -43,6 +43,28 @@ export function errorText(value: unknown): string {
   return text(error?.message) ?? "";
 }
 
+/** Names from a vendor's list of tools denied in headless mode. */
+export function deniedTools(value: unknown, key: string): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const name = nonEmpty(record(entry)?.[key]);
+    return name ? [name] : [];
+  });
+}
+
+/**
+ * Final message for a turn that ended without text. An empty reply is never
+ * success: the host would otherwise act on an empty plan, receipt or review.
+ */
+export function emptyResponseMessage(
+  vendor: string,
+  denied: string[] = [],
+): string {
+  return denied.length > 0
+    ? `${vendor} returned an empty response; headless mode denied: ${[...new Set(denied)].join(", ")}. Allow these tools in the agent's own settings, or change the prompt so it does not need them.`
+    : `${vendor} returned an empty response.`;
+}
+
 export async function readVersion(command: string): Promise<string> {
   const [file = command, ...args] = await resolveCommand([
     command,

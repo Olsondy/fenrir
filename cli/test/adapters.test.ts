@@ -113,6 +113,47 @@ describe.each(kinds)("%s adapter", (kind) => {
   });
 });
 
+// Shapes a vendor CLI prints for a successful turn whose final text is empty.
+const emptyTurns = {
+  claude: {
+    plain: '{"type":"result","subtype":"success","is_error":false,"result":""}',
+    denied:
+      '{"type":"result","subtype":"success","is_error":false,"result":"","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{}}]}',
+  },
+  codex: {
+    plain:
+      '{"type":"item.completed","item":{"type":"agent_message","text":""}}\n{"type":"turn.completed"}',
+    denied: null,
+  },
+  agy: {
+    plain: '{"status":"SUCCESS","response":""}',
+    denied:
+      '{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}',
+  },
+} satisfies Record<
+  (typeof kinds)[number],
+  { plain: string; denied: string | null }
+>;
+
+describe.each(kinds)("%s adapter with an empty final message", (kind) => {
+  const adapter = getAdapter(kind);
+
+  it("never reports success and explains why", () => {
+    const result = adapter.parseResult(0, emptyTurns[kind].plain);
+    expect(result.ok).toBe(false);
+    expect(result.finalMessage).toContain("empty response");
+  });
+
+  it.skipIf(emptyTurns[kind].denied === null)(
+    "names the tools headless mode denied",
+    () => {
+      const result = adapter.parseResult(0, emptyTurns[kind].denied ?? "");
+      expect(result.ok).toBe(false);
+      expect(result.finalMessage).toContain("denied: Bash");
+    },
+  );
+});
+
 describe("command contracts", () => {
   it("builds Claude headless and resume flags", () => {
     const adapter = getAdapter("claude");

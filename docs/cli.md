@@ -297,6 +297,13 @@ items (for example config warnings) do not indicate a failed turn; terminal
 completed agent message determine the result. Claude uses its final `result`
 record; agy uses `status: SUCCESS` and `response`.
 
+Success also requires a non-empty final message for every vendor: the host
+acts on that message (plan, receipt, review), so an empty one is a failure.
+Its final message file then says the response was empty and names any tools
+the vendor denied in headless mode (Claude `permission_denials`, agy
+`denied_actions`). Headless agents cannot ask for permission; allow the tools in
+the agent's own settings, or write prompts that do not need them.
+
 Unit tests use [sanitized CLI recordings](../cli/test/fixtures/adapters/README.md).
 With all three CLIs installed and authenticated, opt into live tests from the
 repository root:
