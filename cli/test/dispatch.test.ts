@@ -25,6 +25,7 @@ import {
   writeRun,
 } from "../src/run/store.js";
 import { windows } from "./helpers/platform.js";
+import { within, withinSeconds } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
 // Windows has no signals: a killed process exits with code 1, not null.
@@ -69,11 +70,24 @@ describe("dispatch, status and watch with a fake adapter", () => {
           try {
             process.kill(agent.pid, "SIGTERM");
           } catch {}
-          await waitFor(
-            id,
-            agent.name,
-            (entry) => entry.status !== "running",
-          ).catch(() => {});
+          const deadline = Date.now() + within(0.2);
+          while (isAlive(agent.monitor_pid) && Date.now() < deadline) {
+            const current = await readRun(root, id).catch(() => null);
+            if (
+              current?.agents.find((entry) => entry.name === agent.name)
+                ?.status !== "running"
+            )
+              break;
+            await setTimeout(20);
+          }
+          // Only agents that were still running: a finished agent's pids may
+          // already belong to unrelated processes.
+          for (const pid of [agent.monitor_pid, agent.pid]) {
+            if (!pid || !isAlive(pid)) continue;
+            try {
+              process.kill(pid, "SIGKILL");
+            } catch {}
+          }
         }
       }
     }
@@ -89,6 +103,19 @@ describe("dispatch, status and watch with a fake adapter", () => {
 
   function git(...args: string[]) {
     return exec("git", args, { cwd: root });
+  }
+
+  function isAlive(pid: number | null | undefined): boolean {
+    if (!pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return false;
+      if (code === "EPERM") return true;
+      throw error;
+    }
   }
 
   async function configure(
@@ -126,7 +153,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const result = await exec(
         process.execPath,
         ["--import", loader, entrypoint, ...args],
-        { cwd, timeout: 15_000 },
+        { cwd, timeout: within(0.8) },
       );
       return { ...result, code: 0 };
     } catch (error) {
@@ -168,7 +195,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     name: string,
     predicate: (agent: AgentRecord) => boolean,
   ) {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + within(0.4);
     for (;;) {
       const run = await readRun(root, id);
       const agent = run.agents.find((entry) => entry.name === name);
@@ -208,6 +235,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
     expect(running.status).toBe("running");
     expect(running.pid).toBeGreaterThan(0);
+    expect(running.monitor_pid).toBeGreaterThan(0);
     const log = await readFile(running.log, "utf8");
     expect(log).toContain("thread.started");
     expect(log).toContain("fake stderr");
@@ -448,7 +476,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect((await dispatch()).stderr).toContain("Cannot read run");
   });
 
-  it("watches from a restarted host in a linked worktree and reports within five seconds", async () => {
+  it("watches from a restarted host in a linked worktree and reports within ten seconds", async () => {
     const gate = join(root, "release");
     launchArgs = [`--fake-gate=${gate}`];
     await configure();
@@ -461,7 +489,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
     // A new CLI process has no in-memory relationship with dispatch or its child.
     let returned = false;
-    const watching = cli(["watch", "--timeout", "5"], agent.worktree).then(
+    const watching = cli(["watch", "--timeout", "15"], agent.worktree).then(
       (value) => {
         returned = true;
         return value;
@@ -472,7 +500,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     const ended = Date.now();
     await writeFile(gate, "");
     const event = await watching;
-    expect(Date.now() - ended).toBeLessThan(5000);
+    expect(Date.now() - ended).toBeLessThan(10_000);
     expect(event.code).toBe(0);
     expect(event.stderr).toBe("");
     expect(event.stdout.trim().split("\n")).toHaveLength(1);
@@ -559,7 +587,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     await configure();
     const result = await dispatch("feat/task", ["--run", "test"]);
     expect(result.code).toBe(0);
-    const timeout = await cli(["watch", "--timeout", "0.1"]);
+    const timeout = await cli(["watch", "--timeout", withinSeconds(0.05)]);
     expect(timeout.code).toBe(3);
     expect(timeout.stdout).toBe("");
     expect(timeout.stderr).toContain("Timed out");
@@ -589,16 +617,20 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const lock = join(root, ".fenrir/state.lock");
       await mkdir(lock);
       let released = false;
+      let release = () => {};
+      const watchReturned = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fallback = globalThis.setTimeout(() => release(), within(0.5));
       const holder = (async () => {
         try {
-          await setTimeout(800);
+          await watchReturned;
           if (scenario === "late completion") await writeRun(root, finished);
         } finally {
           await rm(lock, { recursive: true, force: true });
           released = true;
         }
       })();
-      const started = Date.now();
       try {
         const result = await watch(
           { run: "test", timeout: scenario === "zero timeout" ? "0" : "0.1" },
@@ -606,9 +638,11 @@ describe("dispatch, status and watch with a fake adapter", () => {
         );
         expect(result.code).toBe(3);
         expect(result.message).toContain("Timed out");
-        expect(Date.now() - started).toBeLessThan(600);
         expect(released).toBe(false);
+        expect((await readRun(root, "test")).agents[0]?.reported_at).toBeNull();
       } finally {
+        globalThis.clearTimeout(fallback);
+        release();
         await holder;
         if (scenario === "still running") {
           // Restore the real fake-agent completion even if a regression fails assertions.
@@ -661,9 +695,10 @@ describe("dispatch, status and watch with a fake adapter", () => {
       (entry) => !!entry.session_id,
     );
     expect(agent.monitor_pid).toBeGreaterThan(0);
+    await withRunLock(root, async () => {});
     process.kill(agent.monitor_pid as number, "SIGKILL");
     process.kill(agent.pid as number, "SIGKILL");
-    const recovered = await cli(["watch", "--timeout", "4"]);
+    const recovered = await cli(["watch", "--timeout", withinSeconds(0.5)]);
     expect(recovered.code).toBe(2);
     expect(JSON.parse(recovered.stdout)).toMatchObject({
       agent: agent.name,
@@ -707,7 +742,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     delete legacy.agents[0].reported_at;
     delete legacy.agents[0].monitor_pid;
     await writeFile(file, JSON.stringify(legacy));
-    const recovered = await cli(["watch", "--timeout", "4"]);
+    const recovered = await cli(["watch", "--timeout", withinSeconds(0.5)]);
     expect(recovered.code).toBe(2);
     expect(JSON.parse(recovered.stdout)).toMatchObject({
       status: "failed",

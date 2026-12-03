@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getAdapter } from "../src/adapters/index.js";
 import { configSchema } from "../src/config/index.js";
 import { scriptName } from "./helpers/platform.js";
+import { liveCallTimeoutMs, liveTestTimeoutMs } from "./helpers/timing.js";
 
 const execute = promisify(execFile);
 const kinds = ["claude", "codex", "agy"] as const;
@@ -359,7 +360,7 @@ describe.skipIf(
         const [command, ...args] = argv;
         if (!command) throw new Error("Missing executable");
         const execution = execute(command, args, {
-          timeout: 120_000,
+          timeout: liveCallTimeoutMs,
           maxBuffer: 4 * 1024 * 1024,
           encoding: "utf8",
           shell: false,
@@ -386,6 +387,6 @@ describe.skipIf(
         );
       }
     },
-    260_000,
+    liveTestTimeoutMs,
   );
 });

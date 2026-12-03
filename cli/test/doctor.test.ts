@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import type { DoctorReport } from "../src/commands/doctor.js";
 import { scriptName, windows, withPath } from "./helpers/platform.js";
+import { within } from "./helpers/timing.js";
 
 const execute = promisify(execFile);
 const loader = import.meta.resolve("tsx");
@@ -92,7 +93,7 @@ describe("doctor with non-billing fake executables", () => {
       const result = await execute(
         process.execPath,
         ["--import", loader, entrypoint, "doctor", ...(json ? ["--json"] : [])],
-        { cwd, env, timeout: 15_000 },
+        { cwd, env, timeout: within(0.8) },
       );
       return { ...result, code: 0 };
     } catch (error) {
