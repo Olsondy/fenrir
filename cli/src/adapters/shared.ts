@@ -21,18 +21,32 @@ export function nonEmpty(value: unknown): string | undefined {
   return result?.trim() ? result : undefined;
 }
 
+export function parseJsonRecord(source: string): RecordValue | undefined {
+  try {
+    return record(JSON.parse(source.trim()));
+  } catch {
+    return undefined;
+  }
+}
+
+export function singleLine(value: string): string {
+  return value.replace(/[\r\n]+/g, " ");
+}
+
+export function firstNonEmptyLine(value: string): string {
+  return (
+    value
+      .split(/\r?\n|\r/)
+      .find((line) => line.trim())
+      ?.trim() ?? ""
+  );
+}
+
 export function events(output: string): RecordValue[] {
-  const parse = (source: string) => {
-    try {
-      return record(JSON.parse(source));
-    } catch {
-      return undefined;
-    }
-  };
-  const single = parse(output);
+  const single = parseJsonRecord(output);
   if (single) return [single];
   return output.split(/\r?\n/).flatMap((line) => {
-    const event = parse(line);
+    const event = parseJsonRecord(line);
     return event ? [event] : [];
   });
 }

@@ -3,6 +3,7 @@ import { Command, CommanderError } from "commander";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
 import { status } from "./commands/status.js";
+import { mark, taskAdd, taskSet } from "./commands/task.js";
 import { watch } from "./commands/watch.js";
 
 const program = new Command()
@@ -19,6 +20,7 @@ program
   .requiredOption("--prompt-file <file>", "Task prompt file")
   .option("--run <id>", "Run id (defaults to the current run)")
   .option("--resume <agent>", "Resume a finished agent in this run")
+  .option("--task <id>", "Task this attempt works on (see fenrir task add)")
   .action(async (options) => console.log(await dispatch(options)));
 
 program
@@ -35,10 +37,58 @@ program
   .option("--timeout <s>", "Maximum wait in seconds (non-negative)")
   .action(async (options) => {
     const result = await watch(options);
+    if (result.warning) console.error(result.warning);
     if (result.code === 0 || result.code === 2) console.log(result.message);
     else console.error(result.message);
     process.exitCode = result.code;
   });
+
+const collect = (value: string, previous: string[]) => [...previous, value];
+const task = program
+  .command("task")
+  .description("Record the run's tasks in its event log");
+
+task
+  .command("add <task>")
+  .description("Register a task")
+  .requiredOption("--title <text>", "What the task delivers")
+  .requiredOption("--owner <who>", "host, user or a configured role")
+  .option(
+    "--after <task>",
+    "Task this one depends on (repeatable)",
+    collect,
+    [],
+  )
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .action(async (id: string, options) =>
+    console.log(await taskAdd(id, options)),
+  );
+
+task
+  .command("set <task> <status>")
+  .description(
+    "Set a task's status: planned, ready, running, checking, rework, waiting-user, done, failed or dropped",
+  )
+  .option(
+    "--note <text>",
+    "Reason or context (required for failed and dropped)",
+  )
+  .option("--ref <path>", "File with the evidence, inside the project")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .action(async (id: string, value: string, options) =>
+    console.log(await taskSet(id, value, options)),
+  );
+
+program
+  .command("mark <phase>")
+  .description(
+    "Record the workflow phase: plan, signoff, build, review, ci or merge",
+  )
+  .option("--note <text>", "Context for the phase change")
+  .option("--run <id>", "Run id (defaults to the current run)")
+  .action(async (phase: string, options) =>
+    console.log(await mark(phase, options)),
+  );
 
 program
   .command("doctor")

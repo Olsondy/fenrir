@@ -2,13 +2,16 @@ import {
   emptyResponseMessage,
   errorText,
   events,
+  firstNonEmptyLine,
   nonEmpty,
+  parseJsonRecord,
   readVersion,
   record,
   requireSessionId,
+  singleLine,
   text,
 } from "./shared.js";
-import type { Adapter, AdapterOptions } from "./types.js";
+import type { Activity, Adapter, AdapterOptions } from "./types.js";
 
 export function createCodexAdapter(command = "codex"): Adapter {
   function build(
@@ -86,7 +89,95 @@ export function createCodexAdapter(command = "codex"): Adapter {
           (exitCode !== 0 ? output.trim() : emptyResponseMessage("codex")),
       };
     },
-    createActivityParser: () => ({ parse: () => [] }),
+    createActivityParser: () => ({
+      parse(line) {
+        const event = parseJsonRecord(line);
+        if (
+          event?.type !== "item.started" &&
+          event?.type !== "item.completed"
+        ) {
+          return [];
+        }
+        const item = record(event.item);
+        if (!item) return [];
+        const started = event.type === "item.started";
+        const activityItem =
+          typeof item.id === "string" ? { item: item.id } : {};
+        const state = started
+          ? "started"
+          : item.status === "failed" || item.error != null
+            ? "failed"
+            : "completed";
+        let activity: Activity;
+        if (item.type === "command_execution") {
+          const command = text(item.command) ?? "";
+          const detail = text(item.aggregated_output);
+          const exitCode =
+            typeof item.exit_code === "number" ? item.exit_code : "?";
+          activity = started
+            ? { kind: "command", summary: command, state: "started" }
+            : {
+                kind: "command",
+                summary: `exit ${exitCode}: ${command}`,
+                state: item.exit_code === 0 ? "completed" : "failed",
+                ...(detail ? { detail } : {}),
+              };
+        } else if (item.type === "file_change" && !started) {
+          const changes = Array.isArray(item.changes) ? item.changes : [];
+          activity = {
+            kind: "file_change",
+            summary: changes
+              .flatMap((change) => {
+                const entry = record(change);
+                return entry &&
+                  typeof entry.kind === "string" &&
+                  typeof entry.path === "string"
+                  ? [`${entry.kind} ${entry.path}`]
+                  : [];
+              })
+              .join(", "),
+            state: "completed",
+          };
+        } else if (item.type === "mcp_tool_call") {
+          const title = text(record(item.arguments)?.title) ?? text(item.title);
+          activity = {
+            kind: "tool",
+            summary: `${text(item.server) ?? ""}.${text(item.tool) ?? ""}${title === undefined ? "" : ` — ${title}`}`,
+            state,
+          };
+        } else if (item.type === "web_search") {
+          const query = text(item.query);
+          activity = {
+            kind: "tool",
+            summary: `web_search${query ? ` ${query}` : ""}`,
+            state,
+          };
+        } else if (item.type === "agent_message" && !started) {
+          const detail = nonEmpty(item.text);
+          if (!detail) return [];
+          activity = {
+            kind: "message",
+            summary: firstNonEmptyLine(detail),
+            detail,
+          };
+        } else if (item.type === "error" && !started) {
+          activity = {
+            kind: "message",
+            summary: text(item.message) ?? "",
+            state: "failed",
+          };
+        } else {
+          return [];
+        }
+        return [
+          {
+            ...activity,
+            summary: singleLine(activity.summary),
+            ...activityItem,
+          },
+        ];
+      },
+    }),
     version: () => readVersion(command),
   };
 }

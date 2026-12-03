@@ -26,6 +26,10 @@ const agentSchema = z.object({
   ended_at: z.iso.datetime().nullable(),
   final_message_file: z.string(),
   reported_at: z.iso.datetime().nullable().default(null),
+  /** 1 for the first attempt, +1 per resume; absent in older records. */
+  attempt: z.number().int().positive().optional(),
+  /** Task this attempt works on (`dispatch --task`). */
+  task: z.string().nullable().optional(),
 });
 
 export const runSchema = z.object({
@@ -36,10 +40,10 @@ export const runSchema = z.object({
 export type AgentRecord = z.infer<typeof agentSchema>;
 export type RunRecord = z.infer<typeof runSchema>;
 
-export function validateId(id: string): string {
+export function validateId(id: string, label = "run or agent"): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) {
     throw new Error(
-      `Invalid run or agent id "${id}". Use 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.`,
+      `Invalid ${label} id "${id}". Use 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.`,
     );
   }
   return id;
@@ -183,6 +187,14 @@ export async function currentRun(root: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+/** True when the run has no `run.json` yet (for example only host records). */
+export function isMissingRun(error: unknown): boolean {
+  return (
+    (error as Error & { cause?: NodeJS.ErrnoException }).cause?.code ===
+    "ENOENT"
+  );
 }
 
 export async function readRun(root: string, id: string): Promise<RunRecord> {

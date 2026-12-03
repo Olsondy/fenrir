@@ -1,8 +1,34 @@
-import { currentRun, projectPaths, readRun } from "../run/store.js";
+import { readEvents } from "../events/log.js";
+import { reduceTasks, type Task } from "../events/tasks.js";
+import {
+  currentRun,
+  isMissingRun,
+  projectPaths,
+  type RunRecord,
+  readRun,
+} from "../run/store.js";
 
 export interface StatusOptions {
   run?: string;
   json?: boolean;
+}
+
+function taskTable(tasks: Task[]): string[] {
+  if (tasks.length === 0) return [];
+  return [
+    "",
+    "TASK\tOWNER\tSTATUS\tAFTER\tATTEMPTS\tTITLE",
+    ...tasks.map((task) =>
+      [
+        task.id,
+        task.owner,
+        task.status,
+        task.after.join(",") || "-",
+        task.attempts.length,
+        task.title,
+      ].join("\t"),
+    ),
+  ];
 }
 
 export async function status(
@@ -16,7 +42,13 @@ export async function status(
       ? JSON.stringify({ run: null, agents: [] })
       : "No runs yet. Start one with fenrir dispatch.";
   }
-  const run = await readRun(root, id);
+  const events = await readEvents(root, id);
+  // Host records may exist before the first dispatch creates run.json.
+  const run: RunRecord = await readRun(root, id).catch((error: unknown) => {
+    if (isMissingRun(error) && events.length > 0) return { id, agents: [] };
+    throw error;
+  });
+  const tasks = reduceTasks(events);
   const agents = run.agents.map((agent) => ({
     ...agent,
     elapsed: Math.max(
@@ -26,7 +58,13 @@ export async function status(
         1000,
     ),
   }));
-  if (options.json) return JSON.stringify({ run: id, agents });
+  if (options.json) {
+    return JSON.stringify({
+      run: id,
+      agents,
+      ...(tasks.length > 0 ? { tasks } : {}),
+    });
+  }
   return [
     `Run: ${id}`,
     "AGENT\tROLE\tKIND\tSTATUS\tELAPSED\tEXIT CODE\tLOG",
@@ -41,5 +79,6 @@ export async function status(
         agent.log,
       ].join("\t"),
     ),
+    ...taskTable(tasks),
   ].join("\n");
 }

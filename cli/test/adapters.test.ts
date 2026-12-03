@@ -43,7 +43,7 @@ describe.each(kinds)("%s adapter", (kind) => {
     expect(adapter.parseSessionId(output)).toBe(sessionId);
     expect(adapter.parseResult(0, output)).toEqual({
       ok: true,
-      finalMessage: kind === "agy" ? "FENRIR_SMOKE_OK\n" : "FENRIR_SMOKE_OK",
+      finalMessage: kind === "agy" ? "Smoke Project\n" : "FENRIR_SMOKE_OK",
     });
     expect(adapter.parseResult(1, output).ok).toBe(false);
     expect(adapter.parseResult(null, output).ok).toBe(false);
@@ -76,9 +76,7 @@ describe.each(kinds)("%s adapter", (kind) => {
     const output = await fixture(kind, "success");
     expect(adapter.parseSessionId(output.slice(0, 10))).toBeNull();
     expect(adapter.parseSessionId(`CLI notice\n${output}`)).toBe(sessionId);
-    if (kind !== "agy") {
-      expect(adapter.parseSessionId(`${output}\n{"type":`)).toBe(sessionId);
-    }
+    expect(adapter.parseSessionId(`${output}\n{"type":`)).toBe(sessionId);
   });
 
   it("preserves explicit args and prompt as single argv entries", () => {
@@ -110,6 +108,24 @@ describe.each(kinds)("%s adapter", (kind) => {
       expect(() =>
         adapter.buildResume(id, "prompt", { outputFile: "final.txt" }),
       ).toThrow("session id");
+    }
+  });
+
+  it("ignores malformed and unrecognized activity lines without throwing", () => {
+    const parser = adapter.createActivityParser();
+    for (const line of [
+      "",
+      " \r",
+      "not json",
+      "null",
+      "[]",
+      "{}",
+      '{"type":',
+      '{"event":"step_update","step_update":',
+      '{"type":"assistant","message":{"content":[null,{},42]}}',
+      '{"type":"item.updated","item":{"type":"command_execution"}}',
+    ]) {
+      expect(parser.parse(line)).toEqual([]);
     }
   });
 });
@@ -240,14 +256,14 @@ describe("command contracts", () => {
     expect(adapter.buildCommand("prompt")).toEqual([
       "agy",
       "--output-format",
-      "json",
+      "stream-json",
       "-p",
       "prompt",
     ]);
     expect(adapter.buildResume(sessionId, "fix")).toEqual([
       "agy",
       "--output-format",
-      "json",
+      "stream-json",
       "--conversation",
       sessionId,
       "-p",
@@ -337,14 +353,14 @@ describe("terminal event validation", () => {
 
   it("accepts pretty printed agy JSON and rejects an error even with exit 0", async () => {
     const output = JSON.stringify(
-      JSON.parse(await fixture("agy", "success")),
+      JSON.parse(await fixture("agy-json", "success")),
       null,
       2,
     );
     expect(getAdapter("agy").parseSessionId(output)).toBe(sessionId);
     expect(getAdapter("agy").parseResult(0, output).ok).toBe(true);
     expect(
-      getAdapter("agy").parseResult(0, await fixture("agy", "failure")).ok,
+      getAdapter("agy").parseResult(0, await fixture("agy-json", "failure")).ok,
     ).toBe(false);
   });
 
@@ -385,6 +401,10 @@ describe.skipIf(
         });
         execution.child.stdin?.end();
         const { stdout } = await execution;
+        const parser = adapter.createActivityParser();
+        expect(
+          stdout.split(/\r?\n/).flatMap((line) => parser.parse(line)).length,
+        ).toBeGreaterThan(0);
         const result = adapter.parseResult(0, stdout);
         expect(result.ok).toBe(true);
         expect(result.finalMessage).toMatch(/\bFENRIR_SMOKE_OK\b/);
@@ -407,4 +427,576 @@ describe.skipIf(
     },
     liveTestTimeoutMs,
   );
+});
+
+describe("recorded activities", () => {
+  it("parses recorded codex activities in order", async () => {
+    const parser = getAdapter("codex").createActivityParser();
+    const output = await fixture("codex", "activity");
+    expect(output.split(/\r?\n/).flatMap((line) => parser.parse(line))).toEqual(
+      [
+        {
+          kind: "message",
+          summary: "我会先检查 Git 状态，再创建 `note.txt`。",
+          detail: "我会先检查 Git 状态，再创建 `note.txt`。",
+          item: "item_0",
+        },
+        {
+          kind: "command",
+          summary:
+            "\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'git status --short'",
+          state: "started",
+          item: "item_1",
+        },
+        {
+          kind: "command",
+          summary:
+            "exit -1: \"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'git status --short'",
+          state: "failed",
+          detail:
+            "Failed to create unified exec process: orchestrator_helper_exit_nonzero: setup helper exited with status Some(1)",
+          item: "item_1",
+        },
+        {
+          kind: "command",
+          summary:
+            "\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -NoProfile -Command 'git status --short'",
+          state: "started",
+          item: "item_2",
+        },
+        {
+          kind: "command",
+          summary:
+            "exit -1: \"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -NoProfile -Command 'git status --short'",
+          state: "failed",
+          detail:
+            "Failed to create unified exec process: orchestrator_helper_exit_nonzero: setup helper exited with status Some(1)",
+          item: "item_2",
+        },
+        {
+          kind: "tool",
+          summary: "node_repl.js — 检查状态并创建文件",
+          state: "started",
+          item: "item_3",
+        },
+        {
+          kind: "tool",
+          summary: "node_repl.js — 检查状态并创建文件",
+          state: "completed",
+          item: "item_3",
+        },
+        {
+          kind: "message",
+          summary: "DONE",
+          detail: "DONE",
+          item: "item_4",
+        },
+      ],
+    );
+  });
+  it("parses recorded claude activities in order", async () => {
+    const parser = getAdapter("claude").createActivityParser();
+    const output = await fixture("claude", "activity");
+    expect(output.split(/\r?\n/).flatMap((line) => parser.parse(line))).toEqual(
+      [
+        {
+          kind: "tool",
+          summary: "Read C:\\work\\example\\README.md",
+          item: "toolu_01E3MG4H7GJPcSj1HgcvUMDj",
+          state: "started",
+        },
+        {
+          kind: "tool",
+          summary: "result",
+          item: "toolu_01E3MG4H7GJPcSj1HgcvUMDj",
+          state: "completed",
+        },
+        {
+          kind: "command",
+          summary: "git status --short",
+          item: "toolu_01EMNLm8BiBsTtvARYo5g1wi",
+          state: "started",
+        },
+        {
+          kind: "tool",
+          summary: "result",
+          item: "toolu_01EMNLm8BiBsTtvARYo5g1wi",
+          state: "completed",
+        },
+        {
+          kind: "message",
+          summary: "Smoke Project",
+          detail: "Smoke Project",
+        },
+      ],
+    );
+  });
+  it("parses agy success activities in order", async () => {
+    const parser = getAdapter("agy").createActivityParser();
+    const output = await fixture("agy", "success");
+    expect(output.split(/\r?\n/).flatMap((line) => parser.parse(line))).toEqual(
+      [
+        {
+          kind: "tool",
+          summary: "read_file C:\\work\\example\\README.md",
+          state: "started",
+          item: "2",
+        },
+        {
+          kind: "tool",
+          summary: "read_file C:\\work\\example\\README.md",
+          state: "completed",
+          item: "2",
+          detail: "3 lines, 33 bytes",
+        },
+        {
+          kind: "message",
+          summary: "Smoke Project",
+          detail: "Smoke Project\n",
+          item: "3",
+        },
+      ],
+    );
+  });
+  it("parses agy command activities in order", async () => {
+    const parser = getAdapter("agy").createActivityParser();
+    const output = await fixture("agy", "command");
+    expect(output.split(/\r?\n/).flatMap((line) => parser.parse(line))).toEqual(
+      [
+        {
+          kind: "command",
+          summary: "git status",
+          state: "started",
+          item: "2",
+        },
+        {
+          kind: "command",
+          summary: "git status",
+          state: "completed",
+          item: "2",
+          detail:
+            'Created At: 2026-12-03T21:07:25+08:00\nCompleted At: 2026-12-03T21:07:27+08:00\nCommand exited with code 0.\n\nCommand output:\nOn branch master\n\nNo commits yet\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tREADME.md\n\tagy-denied.err\n\tagy-denied.txt\n\tagy-denied2.txt\n\tagy-fail.err\n\tagy-fail.txt\n\tagy-stream.err\n\tagy-stream.txt\n\nnothing added to commit but untracked files present (use "git add" to track)\n',
+        },
+        {
+          kind: "message",
+          summary: "`git status` 的输出结果如下：",
+          detail:
+            '`git status` 的输出结果如下：\n\n```text\nOn branch master\n\nNo commits yet\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tREADME.md\n\tagy-denied.err\n\tagy-denied.txt\n\tagy-denied2.txt\n\tagy-fail.err\n\tagy-fail.txt\n\tagy-stream.err\n\tagy-stream.txt\n\nnothing added to commit but untracked files present (use "git add" to track)\n```\n',
+          item: "3",
+        },
+      ],
+    );
+  });
+  it("parses agy failure activities in order", async () => {
+    const parser = getAdapter("agy").createActivityParser();
+    const output = await fixture("agy", "failure");
+    expect(output.split(/\r?\n/).flatMap((line) => parser.parse(line))).toEqual(
+      [],
+    );
+  });
+});
+
+function agyStep(index: number, state: string, delta?: string) {
+  return JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: index,
+      step_type: "agent_response",
+      state,
+      text_delta: delta,
+    },
+  });
+}
+
+describe("activity guards", () => {
+  it("never emits Codex reasoning or Claude thinking blocks", () => {
+    expect(
+      getAdapter("codex")
+        .createActivityParser()
+        .parse(
+          JSON.stringify({
+            type: "item.completed",
+            item: { type: "reasoning", text: "private reasoning" },
+          }),
+        ),
+    ).toEqual([]);
+    expect(
+      getAdapter("claude")
+        .createActivityParser()
+        .parse(
+          JSON.stringify({
+            type: "assistant",
+            message: {
+              content: [
+                { type: "thinking", thinking: "private thinking" },
+                { type: "redacted_thinking", data: "private data" },
+              ],
+            },
+          }),
+        ),
+    ).toEqual([]);
+  });
+
+  it.each(kinds)(
+    "keeps %s message summaries on one line and accepts trailing CR",
+    (kind) => {
+      const parser = getAdapter(kind).createActivityParser();
+      const detail = "\n  First line\r\nSecond line\n";
+      const event =
+        kind === "codex"
+          ? {
+              type: "item.completed",
+              item: { type: "agent_message", text: detail },
+            }
+          : kind === "claude"
+            ? {
+                type: "assistant",
+                message: { content: [{ type: "text", text: detail }] },
+              }
+            : {
+                event: "step_update",
+                step_update: {
+                  step_index: 0,
+                  step_type: "agent_response",
+                  state: "DONE",
+                  text_delta: detail,
+                },
+              };
+      expect(parser.parse(`${JSON.stringify(event)}\r`)).toEqual([
+        {
+          kind: "message",
+          summary: "First line",
+          detail,
+          ...(kind === "agy" ? { item: "0" } : {}),
+        },
+      ]);
+    },
+  );
+
+  it("parses the Codex 0.173.0 file-change shape", () => {
+    const line =
+      '{"type":"item.completed","item":{"id":"item_12","type":"file_change","changes":[{"path":"C:\\\\work\\\\example\\\\cli\\\\test\\\\a.test.ts","kind":"add"},{"path":"C:\\\\work\\\\example\\\\cli\\\\vitest.config.ts","kind":"update"}],"status":"completed"}}';
+    expect(getAdapter("codex").createActivityParser().parse(line)).toEqual([
+      {
+        kind: "file_change",
+        summary:
+          "add C:\\work\\example\\cli\\test\\a.test.ts, update C:\\work\\example\\cli\\vitest.config.ts",
+        state: "completed",
+        item: "item_12",
+      },
+    ]);
+  });
+
+  it("handles Codex command exit codes, tool failures and titles", () => {
+    const parser = getAdapter("codex").createActivityParser();
+    const parse = (item: object, type = "item.completed") =>
+      parser.parse(JSON.stringify({ type, item }));
+    expect(
+      parse({
+        type: "command_execution",
+        command: "first\nsecond",
+        exit_code: null,
+        aggregated_output: "",
+      }),
+    ).toEqual([
+      { kind: "command", summary: "exit ?: first second", state: "failed" },
+    ]);
+    expect(
+      parse({
+        type: "command_execution",
+        command: "ok",
+        exit_code: 0,
+        aggregated_output: "line 1\nline 2",
+      }),
+    ).toEqual([
+      {
+        kind: "command",
+        summary: "exit 0: ok",
+        state: "completed",
+        detail: "line 1\nline 2",
+      },
+    ]);
+    expect(
+      parse({
+        type: "mcp_tool_call",
+        server: "server",
+        tool: "tool",
+        title: "Title\nnext",
+        error: {},
+      }),
+    ).toEqual([
+      { kind: "tool", summary: "server.tool — Title next", state: "failed" },
+    ]);
+    expect(
+      parse({
+        type: "mcp_tool_call",
+        server: "server",
+        tool: "tool",
+        status: "failed",
+      }),
+    ).toEqual([{ kind: "tool", summary: "server.tool", state: "failed" }]);
+    for (const [type, state] of [
+      ["item.started", "started"],
+      ["item.completed", "completed"],
+    ]) {
+      expect(parse({ type: "web_search", query: "some\nquery" }, type)).toEqual(
+        [{ kind: "tool", summary: "web_search some query", state }],
+      );
+    }
+    expect(parse({ type: "web_search", status: "failed" })).toEqual([
+      { kind: "tool", summary: "web_search", state: "failed" },
+    ]);
+    expect(parse({ type: "error", message: "bad\nrequest" })).toEqual([
+      { kind: "message", summary: "bad request", state: "failed" },
+    ]);
+  });
+
+  it("classifies Claude tool blocks in order and reports failed results", () => {
+    const parser = getAdapter("claude").createActivityParser();
+    const content = [
+      {
+        type: "tool_use",
+        id: "bash",
+        name: "Bash",
+        input: { command: "a\nb" },
+      },
+      ...["Edit", "Write", "MultiEdit"].map((name) => ({
+        type: "tool_use",
+        id: name,
+        name,
+        input: { file_path: "file.ts" },
+      })),
+      {
+        type: "tool_use",
+        id: "notebook",
+        name: "NotebookEdit",
+        input: { notebook_path: "book.ipynb" },
+      },
+      {
+        type: "tool_use",
+        id: "search",
+        name: "Search",
+        input: { path: 5, pattern: "a\nb", query: "ignored" },
+      },
+      { type: "tool_use", id: "bare", name: "Other", input: {} },
+      { type: "text", text: "  " },
+    ];
+    expect(
+      parser.parse(JSON.stringify({ type: "assistant", message: { content } })),
+    ).toEqual([
+      { kind: "command", summary: "a b", state: "started", item: "bash" },
+      ...["Edit", "Write", "MultiEdit"].map((name) => ({
+        kind: "file_change",
+        summary: `${name} file.ts`,
+        state: "started",
+        item: name,
+      })),
+      {
+        kind: "file_change",
+        summary: "NotebookEdit book.ipynb",
+        state: "started",
+        item: "notebook",
+      },
+      { kind: "tool", summary: "Search a b", state: "started", item: "search" },
+      { kind: "tool", summary: "Other", state: "started", item: "bare" },
+    ]);
+    expect(
+      parser.parse(
+        JSON.stringify({
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "bash", is_error: true },
+            ],
+          },
+        }),
+      ),
+    ).toEqual([
+      { kind: "tool", summary: "result", state: "failed", item: "bash" },
+    ]);
+  });
+
+  it("buffers interleaved agy responses separately and drops completed buffers", () => {
+    const parser = getAdapter("agy").createActivityParser();
+    expect(parser.parse(agyStep(1, "ACTIVE", "First"))).toEqual([]);
+    expect(parser.parse(agyStep(2, "ACTIVE", "Second"))).toEqual([]);
+    expect(parser.parse(agyStep(1, "DONE", "\nbody"))).toEqual([
+      { kind: "message", summary: "First", detail: "First\nbody", item: "1" },
+    ]);
+    expect(parser.parse(agyStep(2, "DONE", " end"))).toEqual([
+      {
+        kind: "message",
+        summary: "Second end",
+        detail: "Second end",
+        item: "2",
+      },
+    ]);
+    expect(parser.parse(agyStep(1, "DONE"))).toEqual([]);
+    expect(parser.parse(agyStep(3, "DONE", " \n"))).toEqual([]);
+  });
+
+  it.each(kinds)("creates independent %s parsers", (kind) => {
+    const adapter = getAdapter(kind);
+    const first = adapter.createActivityParser();
+    const second = adapter.createActivityParser();
+    expect(first).not.toBe(second);
+    if (kind !== "agy") return;
+    expect(first.parse(agyStep(1, "ACTIVE", "private to first"))).toEqual([]);
+    expect(second.parse(agyStep(1, "DONE"))).toEqual([]);
+    expect(first.parse(agyStep(1, "DONE"))).toEqual([
+      {
+        kind: "message",
+        summary: "private to first",
+        detail: "private to first",
+        item: "1",
+      },
+    ]);
+  });
+
+  it("classifies agy file tools, chooses the first string path and includes failure output", () => {
+    const parser = getAdapter("agy").createActivityParser();
+    for (const tool_name of [
+      "write_to_file",
+      "replace_file_content",
+      "multi_replace_file_content",
+      "sed_file",
+      "notebook_edit",
+      "read_file",
+    ]) {
+      expect(
+        parser.parse(
+          JSON.stringify({
+            event: "step_update",
+            step_update: {
+              step_index: 4,
+              step_type: "tool",
+              state: "ERROR",
+              tool_name,
+              tool_info: {
+                parameters: {
+                  TargetFile: 5,
+                  AbsolutePath: "a\nb",
+                  Path: "ignored",
+                },
+                output: "error\noutput",
+              },
+            },
+          }),
+        ),
+      ).toEqual([
+        {
+          kind: tool_name === "read_file" ? "tool" : "file_change",
+          summary: `${tool_name} a b`,
+          state: "failed",
+          item: "4",
+          detail: "error\noutput",
+        },
+      ]);
+    }
+    expect(
+      parser.parse(
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            step_index: 5,
+            step_type: "tool",
+            state: "ACTIVE",
+            tool_name: "sed_file",
+            tool_info: { output: "ignored" },
+          },
+        }),
+      ),
+    ).toEqual([
+      { kind: "file_change", summary: "sed_file", state: "started", item: "5" },
+    ]);
+  });
+});
+
+describe("agy streaming results", () => {
+  const adapter = getAdapter("agy");
+
+  it("parses the terminal failure and ignores empty session ids", async () => {
+    const output = await fixture("agy", "failure");
+    expect(adapter.parseSessionId(output)).toBeNull();
+    expect(adapter.parseResult(1, output)).toEqual({
+      ok: false,
+      finalMessage:
+        'unknown agent "no-such-agent" (no custom agents are available)',
+    });
+  });
+
+  it("accepts legacy JSON recordings", async () => {
+    const success = await fixture("agy-json", "success");
+    expect(adapter.parseSessionId(success)).toBe(sessionId);
+    expect(adapter.parseResult(0, success)).toEqual({
+      ok: true,
+      finalMessage: "FENRIR_SMOKE_OK\n",
+    });
+    expect(
+      adapter.parseResult(1, await fixture("agy-json", "failure")),
+    ).toEqual({
+      ok: false,
+      finalMessage:
+        'unknown agent "fenrir-fixture-missing-agent" (no custom agents are available)',
+    });
+  });
+
+  it("finds ids in init, step, result and legacy records before an incomplete tail", () => {
+    for (const event of [
+      { event: "init", conversation_id: sessionId },
+      { event: "step_update", step_update: { conversation_id: sessionId } },
+      { event: "result", result: { conversation_id: sessionId } },
+      { conversation_id: sessionId },
+    ]) {
+      expect(
+        adapter.parseSessionId(
+          '{"event":"init","conversation_id":""}\n' +
+            JSON.stringify(event) +
+            '\n{"event":',
+        ),
+      ).toBe(sessionId);
+    }
+    expect(
+      adapter.parseSessionId(
+        JSON.stringify({ conversation_id: "first" }) +
+          "\n" +
+          JSON.stringify({ conversation_id: "second" }),
+      ),
+    ).toBe("first");
+  });
+
+  it("uses the last result despite later non-result records or an incomplete tail", async () => {
+    const output = await fixture("agy", "success");
+    const failure = JSON.stringify({
+      event: "result",
+      result: { status: "ERROR", error: "latest failure" },
+    });
+    expect(
+      adapter.parseResult(
+        0,
+        `${output}\n${failure}\n{"event":"init"}\n{"event":`,
+      ),
+    ).toEqual({ ok: false, finalMessage: "latest failure" });
+    expect(adapter.parseResult(1, '{"event":"init"}')).toEqual({
+      ok: false,
+      finalMessage: '{"event":"init"}',
+    });
+  });
+
+  it("keeps empty stream results unsuccessful and names denied tools", () => {
+    for (const response of ["", " \n"]) {
+      const output = JSON.stringify({
+        event: "result",
+        result: {
+          status: "SUCCESS",
+          response,
+          denied_actions: [{ display_name: "Bash" }],
+        },
+      });
+      expect(adapter.parseResult(0, output).ok).toBe(false);
+      expect(adapter.parseResult(0, output).finalMessage).toContain(
+        "denied: Bash",
+      );
+    }
+  });
 });

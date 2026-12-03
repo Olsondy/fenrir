@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { watch } from "../src/commands/watch.js";
+import { readEvents } from "../src/events/log.js";
 import {
   type AgentRecord,
   readRun,
@@ -374,6 +375,112 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(ignored.stdout).toContain(".fenrir/runs/tracked/run.json");
   });
 
+  it("records lifecycle, activity and the task of every attempt in the event log", async () => {
+    const added = await cli([
+      "task",
+      "add",
+      "card",
+      "--run",
+      "events",
+      "--title",
+      "Parsers",
+      "--owner",
+      "worker",
+    ]);
+    expect(added.code).toBe(0);
+    const first = await completed(
+      "events",
+      await dispatch("feat/task", ["--run", "events", "--task", "card"]),
+    );
+    expect(first).toMatchObject({ attempt: 1, task: "card" });
+    expect((await cli(["watch", "--run", "events"])).code).toBe(0);
+    const lifecycle = (await readEvents(root, "events"))
+      .filter((event) => event.source !== "host")
+      .map((event) => event.type);
+    expect(lifecycle[0]).toBe("agent.dispatched");
+    expect(lifecycle.slice(1, 3)).toEqual(["agent.started", "agent.session"]);
+    expect(lifecycle.slice(3, -2)).not.toHaveLength(0);
+    expect(new Set(lifecycle.slice(3, -2))).toEqual(
+      new Set(["agent.activity"]),
+    );
+    expect(lifecycle.slice(-2)).toEqual(["agent.exited", "agent.reported"]);
+
+    const second = await completed(
+      "events",
+      await dispatch("feat/task", ["--run", "events", "--resume", first.name]),
+    );
+    expect(second).toMatchObject({ attempt: 2, task: "card" });
+    const dispatched = (await readEvents(root, "events")).filter(
+      (event) => event.type === "agent.dispatched",
+    );
+    expect(dispatched.at(-1)).toMatchObject({
+      agent: first.name,
+      attempt: 2,
+      task: "card",
+      resumed: true,
+    });
+    const state = JSON.parse(
+      (await cli(["status", "--run", "events", "--json"])).stdout,
+    );
+    expect(state.tasks).toMatchObject([
+      {
+        id: "card",
+        status: "checking",
+        attempts: [{ attempt: 1 }, { attempt: 2 }],
+      },
+    ]);
+
+    const other = await cli([
+      "task",
+      "add",
+      "other",
+      "--run",
+      "events",
+      "--title",
+      "Other",
+      "--owner",
+      "host",
+    ]);
+    expect(other.code).toBe(0);
+    const moved = await dispatch("feat/task", [
+      "--run",
+      "events",
+      "--resume",
+      first.name,
+      "--task",
+      "other",
+    ]);
+    expect(moved.code).toBe(1);
+    expect(moved.stderr).toContain("stays on its task");
+    const unknown = await dispatch("feat/next", [
+      "--run",
+      "events",
+      "--task",
+      "nope",
+    ]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("fenrir task add");
+  });
+
+  it.each(["codex", "claude", "agy"])(
+    "records %s activity through the monitor",
+    async (kind) => {
+      await configure(false, kind);
+      const agent = await completed(
+        "kinds",
+        await dispatch("feat/task", ["--run", "kinds"]),
+      );
+      expect(agent.status).toBe("succeeded");
+      const commands = (await readEvents(root, "kinds")).filter(
+        (event) =>
+          event.type === "agent.activity" &&
+          event.kind === "command" &&
+          event.summary.includes("git status"),
+      );
+      expect(commands.length).toBeGreaterThan(0);
+    },
+  );
+
   it.each([
     ["--fake-fail", 7],
     ["--fake-malformed", 0],
@@ -709,6 +816,11 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "without recording completion",
     );
     expect((await readRun(root, "test")).agents[0]?.ended_at).not.toBeNull();
+    expect(
+      (await readEvents(root, "test")).filter(
+        (event) => event.type === "agent.exited",
+      ),
+    ).toMatchObject([{ agent: agent.name, recovered: true, exit_code: null }]);
   });
 
   it("reads legacy run state and immediately reports an empty run", async () => {

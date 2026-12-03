@@ -26,16 +26,53 @@ const skillFiles = readdirSync(skillsDir)
   .map((name) => join(skillsDir, name, "SKILL.md"))
   .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
 
+/** CLI commands the skill may name; `task` has subcommands. */
+const commands = [
+  "dispatch",
+  "watch",
+  "status",
+  "doctor",
+  "mark",
+  "task add",
+  "task set",
+];
+
 function helpFlags(command: string): Set<string> {
   const result = spawnSync(
     process.execPath,
-    ["--import", "tsx", entrypoint, command, "--help"],
-    // Four help calls share one test: each stays under a quarter of the budget.
-    { encoding: "utf8", timeout: within(0.2) },
+    ["--import", "tsx", entrypoint, ...command.split(" "), "--help"],
+    { encoding: "utf8", timeout: within(0.8) },
   );
   expect(result.status, `fenrir ${command} --help failed`).toBe(0);
   return new Set(result.stdout.match(/--[a-z][a-z-]*/g) ?? []);
 }
+
+/** Every `fenrir <command> [--flag]` the fenrir skill names, with its file. */
+function skillUses() {
+  const uses: { file: string; command: string; flags: string[] }[] = [];
+  for (const file of markdownFiles(join(skillsDir, "fenrir"))) {
+    const text = readFileSync(file, "utf8");
+    for (const line of text.matchAll(
+      /(?:^[ \t]*|`)fenrir ([a-z]+)((?: [^`\n]*)?)/gm,
+    )) {
+      let command = line[1] ?? "";
+      let rest = line[2] ?? "";
+      const sub = /^ ([a-z]+)/.exec(rest);
+      if (command === "task" && sub) {
+        command = `task ${sub[1]}`;
+        rest = rest.slice(sub[0].length);
+      }
+      uses.push({
+        file: relative(repo, file),
+        command,
+        flags: rest.match(/(?<=[\s[])--[a-z][a-z-]*/g) ?? [],
+      });
+    }
+  }
+  return uses;
+}
+
+const uses = skillUses();
 
 describe("skills", () => {
   it.each(skillFiles.map((path) => [relative(repo, path), path]))(
@@ -57,37 +94,32 @@ describe("skills", () => {
     },
   );
 
-  it("names only fenrir commands and flags that exist in the CLI", () => {
-    const fenrirSkill = join(skillsDir, "fenrir");
-    const uses: { file: string; command: string; flags: string[] }[] = [];
-    for (const file of markdownFiles(fenrirSkill)) {
-      const text = readFileSync(file, "utf8");
-      for (const line of text.matchAll(
-        /(?:^[ \t]*|`)fenrir ([a-z]+)((?: [^`\n]*)?)/gm,
-      )) {
-        const flags = (line[2] ?? "").match(/(?<=[\s[])--[a-z][a-z-]*/g) ?? [];
-        uses.push({
-          file: relative(repo, file),
-          command: line[1] ?? "",
-          flags,
-        });
-      }
-    }
-    const known = new Map<string, Set<string>>();
-    for (const command of ["dispatch", "watch", "status", "doctor"]) {
-      known.set(command, helpFlags(command));
-    }
-    const unknown = uses.flatMap(({ file, command, flags }) => {
-      const available = known.get(command);
-      if (!available) return [`${file}: unknown command "fenrir ${command}"`];
-      return flags
-        .filter((flag) => !available.has(flag))
-        .map((flag) => `${file}: "fenrir ${command}" has no ${flag}`);
-    });
+  it("names only fenrir commands that exist in the CLI", () => {
+    const unknown = uses
+      .filter(({ command }) => !commands.includes(command))
+      .map(
+        ({ file, command }) => `${file}: unknown command "fenrir ${command}"`,
+      );
     expect(
       unknown,
-      "Skill text names CLI commands or flags that do not exist. Fix the skill or the CLI so they match `fenrir <command> --help`.",
+      "Skill text names CLI commands that do not exist. Fix the skill, or add the command to the CLI and to `commands` in this test.",
     ).toEqual([]);
     expect(uses.length).toBeGreaterThan(0);
+  });
+
+  // One case per command: each help call gets its own time budget.
+  it.each(commands)("names only flags that fenrir %s has", (command) => {
+    const named = uses.filter((use) => use.command === command);
+    if (named.length === 0) return;
+    const available = helpFlags(command);
+    const unknown = named.flatMap(({ file, flags }) =>
+      flags
+        .filter((flag) => !available.has(flag))
+        .map((flag) => `${file}: "fenrir ${command}" has no ${flag}`),
+    );
+    expect(
+      unknown,
+      "Skill text names CLI flags that do not exist. Fix the skill or the CLI so they match `fenrir <command> --help`.",
+    ).toEqual([]);
   });
 });

@@ -1,0 +1,98 @@
+import type { RunEvent, TaskStatus } from "./schema.js";
+
+export interface TaskAttempt {
+  agent: string;
+  attempt: number;
+  status: "running" | "succeeded" | "failed";
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  owner: string;
+  after: string[];
+  status: TaskStatus;
+  note: string | null;
+  ref: string | null;
+  attempts: TaskAttempt[];
+  updated_at: string;
+}
+
+/** `planned` and `ready` are derived from dependencies, never stored as-is. */
+function withDependencies(tasks: Map<string, Task>): Task[] {
+  return [...tasks.values()].map((task) => {
+    if (task.status !== "planned" && task.status !== "ready") return task;
+    const ready = task.after.every((id) => tasks.get(id)?.status === "done");
+    return { ...task, status: ready ? "ready" : "planned" };
+  });
+}
+
+/**
+ * Current state of every task in a run, computed from its event log. An agent
+ * exit moves its task to `checking`: only the host accepts or rejects work.
+ */
+export function reduceTasks(events: readonly RunEvent[]): Task[] {
+  const tasks = new Map<string, Task>();
+  const owners = new Map<string, string>();
+  const update = (id: string, at: string, change: (task: Task) => Task) => {
+    const task = tasks.get(id);
+    if (task) tasks.set(id, { ...change(task), updated_at: at });
+  };
+  for (const event of events) {
+    switch (event.type) {
+      case "task.added":
+        if (!tasks.has(event.task)) {
+          tasks.set(event.task, {
+            id: event.task,
+            title: event.title,
+            owner: event.owner,
+            after: [...event.after],
+            status: "planned",
+            note: null,
+            ref: null,
+            attempts: [],
+            updated_at: event.at,
+          });
+        }
+        break;
+      case "task.status":
+        update(event.task, event.at, (task) => ({
+          ...task,
+          status: event.status,
+          note: event.note ?? null,
+          ref: event.ref ?? task.ref,
+        }));
+        break;
+      case "agent.dispatched":
+        if (event.task === null || !tasks.has(event.task)) break;
+        owners.set(`${event.agent}#${event.attempt}`, event.task);
+        update(event.task, event.at, (task) => ({
+          ...task,
+          status: "running",
+          note: null,
+          attempts: [
+            ...task.attempts,
+            { agent: event.agent, attempt: event.attempt, status: "running" },
+          ],
+        }));
+        break;
+      case "agent.exited": {
+        const id = owners.get(`${event.agent}#${event.attempt}`);
+        if (!id) break;
+        update(id, event.at, (task) => ({
+          ...task,
+          status: "checking",
+          attempts: task.attempts.map((entry) =>
+            entry.agent === event.agent && entry.attempt === event.attempt
+              ? { ...entry, status: event.status }
+              : entry,
+          ),
+        }));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return withDependencies(tasks);
+}

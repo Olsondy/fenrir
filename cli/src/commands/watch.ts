@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
+import { appendEvent } from "../events/log.js";
+import type { NewEvent } from "../events/schema.js";
 import {
   currentRun,
   projectPaths,
@@ -18,6 +20,8 @@ export interface WatchOptions {
 export interface WatchResult {
   message: string;
   code: 0 | 2 | 3;
+  /** Printed on stderr; the event log could not record this step. */
+  warning?: string;
 }
 
 function processExists(pid: number): boolean {
@@ -55,6 +59,20 @@ export async function watch(
   // Older run records have no monitor pid. Give their monitor time to commit
   // completion after the vendor process disappears before recovering the record.
   const missingSince = new Map<string, number>();
+  // The event log is for observation; run.json stays authoritative, so a
+  // failed event write is reported but never changes the watch result.
+  const failures: string[] = [];
+  const record = (event: NewEvent) =>
+    appendEvent(root, id, event).catch((error: unknown) => {
+      failures.push(error instanceof Error ? error.message : String(error));
+    });
+  const withWarning = (result: WatchResult): WatchResult =>
+    failures.length > 0
+      ? {
+          ...result,
+          warning: `fenrir: event log write failed: ${failures.join("; ")}`,
+        }
+      : result;
   const timedOut = (): WatchResult => ({
     message: `Timed out waiting for an agent in run "${id}".`,
     code: 3,
@@ -101,6 +119,15 @@ export async function watch(
           agent.exit_code = null;
           agent.ended_at = new Date().toISOString();
           await writeRun(root, run);
+          await record({
+            source: "cli",
+            type: "agent.exited",
+            agent: agent.name,
+            attempt: agent.attempt ?? 1,
+            status: "failed",
+            exit_code: null,
+            recovered: true,
+          });
         }
         const agent = run.agents.find(
           (entry) => entry.status !== "running" && entry.reported_at === null,
@@ -109,6 +136,12 @@ export async function watch(
           checkDeadline();
           agent.reported_at = new Date().toISOString();
           await writeRun(root, run);
+          await record({
+            source: "cli",
+            type: "agent.reported",
+            agent: agent.name,
+            attempt: agent.attempt ?? 1,
+          });
           return {
             message: JSON.stringify({
               run: id,
@@ -137,7 +170,7 @@ export async function watch(
       if (error instanceof RunLockTimeoutError) return timedOut();
       throw error;
     });
-    if (result) return result;
+    if (result) return withWarning(result);
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
       return timedOut();

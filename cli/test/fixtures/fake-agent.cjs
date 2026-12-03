@@ -21,6 +21,49 @@ const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 if (!args.includes("--fake-no-session")) {
   if (kind === "codex") emit({ type: "thread.started", thread_id: session });
   if (kind === "claude") emit({ type: "system", session_id: session });
+  if (kind === "agy") emit({ event: "init", conversation_id: session });
+}
+// One action of each kind, so dispatch tests see agent activity.
+if (kind === "codex") {
+  const item = {
+    id: "item_1",
+    type: "command_execution",
+    command: "git status",
+  };
+  emit({ type: "item.started", item: { ...item, status: "in_progress" } });
+  emit({
+    type: "item.completed",
+    item: { ...item, exit_code: 0, status: "completed" },
+  });
+}
+if (kind === "agy") {
+  for (const state of ["ACTIVE", "DONE"]) {
+    emit({
+      event: "step_update",
+      step_update: {
+        step_index: 1,
+        state,
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { parameters: { CommandLine: "git status" } },
+      },
+    });
+  }
+}
+if (kind === "claude") {
+  emit({
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "tool_1",
+          name: "Bash",
+          input: { command: "git status" },
+        },
+      ],
+    },
+  });
 }
 const gate = option("--fake-gate");
 const started = Date.now();
@@ -57,11 +100,12 @@ const interval = setInterval(() => {
     });
   } else {
     emit({
-      status: "SUCCESS",
-      response: message,
-      ...(args.includes("--fake-no-session")
-        ? {}
-        : { conversation_id: session }),
+      event: "result",
+      result: {
+        status: "SUCCESS",
+        response: message,
+        conversation_id: args.includes("--fake-no-session") ? "" : session,
+      },
     });
   }
   process.exitCode = args.includes("--fake-fail") ? 7 : 0;
