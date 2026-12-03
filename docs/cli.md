@@ -312,8 +312,32 @@ environment variable is set, and always skipped when `CI` is set. They print the
 actual CLI versions and remove their temporary final message files; the vendor
 CLIs retain their own session history for resume.
 
+## Windows
+
+fenrir runs on Windows with the same commands and state layout. Differences:
+
+- Commands are looked up on `PATH` with `PATHEXT`. A `.exe` runs directly. Node
+  cannot start a `.cmd` or `.bat` file without `cmd.exe`, and `cmd.exe` cannot
+  pass multi-line prompts safely, so fenrir never uses it: an npm or pnpm shim
+  (for example `codex.cmd` from `npm install -g @openai/codex`) runs as
+  `node <its entry script>`, and a configured `.js`, `.cjs` or `.mjs` file runs
+  with the current Node. Any other batch file is an error; point
+  `agents.<kind>.command` at the CLI's `.exe` or `.js` entry instead.
+- Agent and monitor processes start without a console window.
+- Windows refuses to replace a file another process is reading. State reads
+  and atomic replaces retry `EPERM`, `EACCES` and `EBUSY` for up to 5 seconds,
+  so a polling `watch` or `status` cannot fail a monitor's state write.
+- Windows has no signals. An agent that is killed exits with a numeric code
+  (usually `1`) instead of `exit_code: null`.
+- The prompt (role instructions plus task card) is a command-line argument, and
+  Windows limits a command line to 32,767 characters. Keep task cards below
+  that size.
+- The repository's `.gitattributes` keeps text files LF in every checkout,
+  including with `core.autocrlf=true`.
+
 ## Development checks
 
 From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm test` and
-`pnpm build`. CI runs these checks on Node 22 for every PR and push to main.
+`pnpm build`. CI runs these checks on Node 22, on Ubuntu and Windows, for every
+PR and push to main.
 For scoped tests, use `pnpm --dir cli exec vitest run test/config.test.ts`.

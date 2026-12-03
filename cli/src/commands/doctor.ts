@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { getAdapter } from "../adapters/index.js";
 import { type FenrirConfig, loadConfig } from "../config/index.js";
+import { resolveCommand } from "../run/command.js";
+import { isRelativeCommandPath } from "../run/paths.js";
 import { projectFile, projectPaths } from "../run/store.js";
 
 const execute = promisify(execFile);
@@ -21,8 +23,10 @@ export interface DoctorReport {
 }
 
 async function probe(command: string, args: string[], cwd: string) {
-  const execution = execute(command, args, {
+  const [file = command, ...rest] = await resolveCommand([command, ...args]);
+  const execution = execute(file, rest, {
     cwd,
+    windowsHide: true,
     timeout: 10_000,
     maxBuffer: 1024 * 1024,
     encoding: "utf8",
@@ -144,10 +148,9 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       Object.values(config.roles).map((role) => role.kind),
     )) {
       const configured = config.agents[kind].command;
-      const command =
-        configured.includes("/") && !isAbsolute(configured)
-          ? resolve(root, configured)
-          : configured;
+      const command = isRelativeCommandPath(configured)
+        ? resolve(root, configured)
+        : configured;
       const adapter = getAdapter(kind, {
         agents: { ...config.agents, [kind]: { command } },
       });

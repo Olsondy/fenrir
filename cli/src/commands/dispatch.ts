@@ -7,9 +7,10 @@ import {
   readFile,
   realpath,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
+import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import {
   type AgentRecord,
   atomicWrite,
@@ -46,7 +47,11 @@ async function ensureWorktree(root: string, branch: string): Promise<string> {
     },
   );
   const entries = stdout.split("\0\0").map((entry) => entry.split("\0"));
-  const existing = entries.find((entry) => entry[0] === `worktree ${target}`);
+  const existing = entries.find(
+    (entry) =>
+      entry[0]?.startsWith("worktree ") &&
+      samePath(entry[0].slice("worktree ".length), target),
+  );
   if (existing) {
     if (!existing.includes(`branch refs/heads/${branch}`)) {
       throw new Error(`Worktree ${target} is not on branch "${branch}".`);
@@ -54,9 +59,7 @@ async function ensureWorktree(root: string, branch: string): Promise<string> {
     return target;
   }
   await mkdir(dirname(target), { recursive: true });
-  if (
-    !(await realpath(dirname(target))).startsWith(`${await realpath(root)}/`)
-  ) {
+  if (!isInside(await realpath(root), await realpath(dirname(target)))) {
     throw new Error("Worktree path must stay inside the main checkout.");
   }
   const exists = await git(
@@ -109,6 +112,7 @@ async function startWorker(task: WorkerTask): Promise<void> {
     [],
     {
       detached: true,
+      windowsHide: true,
       cwd: task.root,
       execArgv: source ? ["--import", import.meta.resolve("tsx")] : [],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
@@ -173,10 +177,9 @@ export async function dispatch(
   ]);
   if (!prompt.trim()) throw new Error("Prompt file is empty. Provide a task.");
   const command = config.agents[role.kind].command;
-  config.agents[role.kind].command =
-    command.includes("/") && !isAbsolute(command)
-      ? resolve(root, command)
-      : command;
+  config.agents[role.kind].command = isRelativeCommandPath(command)
+    ? resolve(root, command)
+    : command;
   const adapter = getAdapter(role.kind, config);
   const task = await withRunLock(root, async (): Promise<WorkerTask> => {
     const id = options.run ?? (await currentRun(root)) ?? `run-${randomUUID()}`;

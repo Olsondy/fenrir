@@ -3,6 +3,7 @@ import { createWriteStream } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
 import { finished } from "node:stream/promises";
 import { getAdapter } from "../adapters/index.js";
+import { resolveCommand } from "./command.js";
 import type { AgentRecord } from "./store.js";
 import { updateAgent } from "./store.js";
 
@@ -21,9 +22,11 @@ async function execute(task: WorkerTask): Promise<void> {
   let stderr = "";
   let sessionId = agent.session_id;
   let pending = Promise.resolve();
-  const child = spawn(command[0] ?? "", command.slice(1), {
+  const [file = "", ...args] = await resolveCommand(command);
+  const child = spawn(file, args, {
     cwd: agent.worktree,
     shell: false,
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   // Register completion before asynchronous state writes: even an instant exit

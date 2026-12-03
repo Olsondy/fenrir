@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { getAdapter } from "../src/adapters/index.js";
 import { configSchema } from "../src/config/index.js";
+import { scriptName } from "./helpers/platform.js";
 
 const execute = promisify(execFile);
 const kinds = ["claude", "codex", "agy"] as const;
@@ -198,10 +199,10 @@ describe("command contracts", () => {
     "uses the configured %s executable for commands and version probing without a shell",
     async (kind) => {
       const directory = await temporaryDirectory();
-      const command = join(directory, "vendor wrapper; literal");
+      const command = join(directory, scriptName("vendor wrapper; literal"));
       await writeFile(
         command,
-        '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = --version ] || exit 1\nprintf "vendor-cli 1.2.3\\n"\n',
+        '#!/usr/bin/env node\nconst args = process.argv.slice(2);\nif (args.length !== 1 || args[0] !== "--version") process.exit(1);\nconsole.log("vendor-cli 1.2.3");\n',
       );
       await chmod(command, 0o755);
       const config = configSchema.parse({

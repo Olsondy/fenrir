@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import type { DoctorReport } from "../src/commands/doctor.js";
+import { scriptName, windows, withPath } from "./helpers/platform.js";
 
 const execute = promisify(execFile);
 const loader = import.meta.resolve("tsx");
@@ -42,7 +43,7 @@ describe("doctor with non-billing fake executables", () => {
     for (const name of [...kinds, "gh"]) {
       const command = join(
         bin,
-        name === "gh" ? name : `${name} wrapper; literal`,
+        scriptName(name === "gh" ? name : `${name} wrapper; literal`),
       );
       await copyFile(fixture, command);
       await chmod(command, 0o755);
@@ -68,7 +69,9 @@ describe("doctor with non-billing fake executables", () => {
         agents: Object.fromEntries(
           kinds.map((kind) => [
             kind,
-            { command: `./bin with spaces/${kind} wrapper; literal` },
+            {
+              command: `./bin with spaces/${scriptName(`${kind} wrapper; literal`)}`,
+            },
           ]),
         ),
         ...overrides,
@@ -81,12 +84,10 @@ describe("doctor with non-billing fake executables", () => {
     scenario: Record<string, unknown> = {},
     cwd = root,
   ) {
-    const env = {
-      ...process.env,
-      PATH: `${bin}:${process.env.PATH}`,
+    const env = withPath(bin, {
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
-    };
+    });
     try {
       const result = await execute(
         process.execPath,
@@ -203,32 +204,34 @@ describe("doctor with non-billing fake executables", () => {
     },
   );
 
-  it.each(["missing", "non-executable", "failed", "malformed"])(
-    "reports a %s binary and skips its auth probe",
-    async (mode) => {
-      const command = join(bin, "codex wrapper; literal");
-      if (mode === "missing") await rm(command);
-      if (mode === "non-executable") await chmod(command, 0o644);
-      const result = await cli(true, {
-        ...(mode === "failed" ? { brokenVersion: "codex" } : {}),
-        ...(mode === "malformed" ? { malformedVersion: "codex" } : {}),
-      });
-      const data = report(result);
-      expect(result.code).toBe(1);
-      expect(check(data, "codex.binary").status).toBe("fail");
-      expect(check(data, "codex.binary").message).toContain(
-        "agents.codex.command",
-      );
-      expect(check(data, "codex.auth").message).toContain("not checked");
-      expect(check(data, "codex.version").message).toContain("not checked");
-      expect(check(data, "gh.auth").status).toBe("ok");
-      expect(
-        (await recordedCalls()).filter(
-          (call) => call.kind === "codex" && call.args[0] !== "--version",
-        ),
-      ).toEqual([]);
-    },
-  );
+  // Windows has no execute bit, so "non-executable" only exists on POSIX.
+  it.each(
+    windows
+      ? ["missing", "failed", "malformed"]
+      : ["missing", "non-executable", "failed", "malformed"],
+  )("reports a %s binary and skips its auth probe", async (mode) => {
+    const command = join(bin, scriptName("codex wrapper; literal"));
+    if (mode === "missing") await rm(command);
+    if (mode === "non-executable") await chmod(command, 0o644);
+    const result = await cli(true, {
+      ...(mode === "failed" ? { brokenVersion: "codex" } : {}),
+      ...(mode === "malformed" ? { malformedVersion: "codex" } : {}),
+    });
+    const data = report(result);
+    expect(result.code).toBe(1);
+    expect(check(data, "codex.binary").status).toBe("fail");
+    expect(check(data, "codex.binary").message).toContain(
+      "agents.codex.command",
+    );
+    expect(check(data, "codex.auth").message).toContain("not checked");
+    expect(check(data, "codex.version").message).toContain("not checked");
+    expect(check(data, "gh.auth").status).toBe("ok");
+    expect(
+      (await recordedCalls()).filter(
+        (call) => call.kind === "codex" && call.args[0] !== "--version",
+      ),
+    ).toEqual([]);
+  });
 
   it("checks only role kinds, once per kind, despite default agents entries", async () => {
     await configure({
@@ -238,7 +241,9 @@ describe("doctor with non-billing fake executables", () => {
       },
       plan_partner: "worker",
       review: { role: "reviewer", max_cycles: 1 },
-      agents: { codex: { command: join(bin, "codex wrapper; literal") } },
+      agents: {
+        codex: { command: join(bin, scriptName("codex wrapper; literal")) },
+      },
     });
     const result = await cli();
     expect(result.code).toBe(0);
@@ -324,14 +329,19 @@ describe("doctor with non-billing fake executables", () => {
     expect(check(report(result), "worktree").status).toBe("fail");
   });
 
-  it("fails if the worktree root is a dangling symlink", async () => {
-    await symlink(join(root, "missing-directory"), join(root, ".worktree"));
-    const result = await cli();
-    expect(result.code).toBe(1);
-    expect(check(report(result), "worktree").status).toBe("fail");
-  });
+  // Creating symlinks on Windows needs admin rights or developer mode.
+  it.skipIf(windows)(
+    "fails if the worktree root is a dangling symlink",
+    async () => {
+      await symlink(join(root, "missing-directory"), join(root, ".worktree"));
+      const result = await cli();
+      expect(result.code).toBe(1);
+      expect(check(report(result), "worktree").status).toBe("fail");
+    },
+  );
 
-  it.skipIf(process.getuid?.() === 0)(
+  // Windows ignores directory mode bits, so it cannot express "not writable".
+  it.skipIf(windows || process.getuid?.() === 0)(
     "fails if the worktree root is not writable",
     async () => {
       await mkdir(join(root, ".worktree"), { mode: 0o555 });

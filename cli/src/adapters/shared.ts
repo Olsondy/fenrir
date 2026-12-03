@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { resolveCommand } from "../run/command.js";
 
 const execute = promisify(execFile);
 const recordSchema = z.record(z.string(), z.unknown());
@@ -43,8 +44,13 @@ export function errorText(value: unknown): string {
 }
 
 export async function readVersion(command: string): Promise<string> {
-  const { stdout } = await execute(command, ["--version"], {
+  const [file = command, ...args] = await resolveCommand([
+    command,
+    "--version",
+  ]);
+  const { stdout } = await execute(file, args, {
     timeout: 10_000,
+    windowsHide: true,
     maxBuffer: 1024 * 1024,
     encoding: "utf8",
     shell: false,

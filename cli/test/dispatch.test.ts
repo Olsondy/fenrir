@@ -24,8 +24,11 @@ import {
   withRunLock,
   writeRun,
 } from "../src/run/store.js";
+import { windows } from "./helpers/platform.js";
 
 const exec = promisify(execFile);
+// Windows has no signals: a killed process exits with code 1, not null.
+const signalExitCode = windows ? 1 : null;
 const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const loader = import.meta.resolve("tsx");
 const fixture = fileURLToPath(
@@ -74,7 +77,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
         }
       }
     }
-    await rm(root, { recursive: true, force: true });
+    // Windows cannot remove a directory while an exiting monitor still has
+    // its cwd there; retry instead of racing the monitor's exit.
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 20,
+      retryDelay: 100,
+    });
   });
 
   function git(...args: string[]) {
@@ -339,7 +349,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it.each([
     ["--fake-fail", 7],
     ["--fake-malformed", 0],
-    ["--fake-signal", null],
+    ["--fake-signal", signalExitCode],
   ] as const)(
     "records failures and actual exit codes (%s)",
     async (flag, code) => {
@@ -526,7 +536,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it.each([
     ["--fake-fail", 7],
     ["--fake-malformed", 0],
-    ["--fake-signal", null],
+    ["--fake-signal", signalExitCode],
   ] as const)(
     "returns exit 2 and preserves failed agent exit code (%s)",
     async (flag, code) => {
