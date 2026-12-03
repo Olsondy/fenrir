@@ -44,6 +44,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
   plan-host.md                   # 3.1
   plan-partner.md                # 3.1 (copied from the partner's final message)
   plan.md                        # 3.2 merged plan + adoption record + sign-off
+  prototype/                     # 3.3 UI prototype (requirements with a user interface)
   cards/<n>-<slug>.md            # 4.2 task cards
   receipts/<n>-<slug>.md         # 4.3 worker final messages
   reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
@@ -57,7 +58,7 @@ The event log shows the user where the work is and what is still open. The CLI r
 
 - Mark each phase when you enter it: `fenrir mark --run <id> <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
 - Register a task before work on it starts: `fenrir task add --run <id> <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
-  - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), sign-off (user).
+  - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
   - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role), CI, merge.
   - Later: each correction, review cycle and CI fix when it appears.
 - Every dispatch passes `--task <task>`. A resume stays on its task.
@@ -66,7 +67,7 @@ The event log shows the user where the work is and what is still open. The CLI r
   - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note`;
   - while you wait for the user: `waiting-user`;
   - `failed` or `dropped` with `--note` giving the reason.
-- Pass `--ref <file>` to point at the evidence: plan, card, receipt, review.
+- Pass `--ref <file>` to point at the evidence: plan, prototype, card, receipt, review.
 
 ## 3. Plan
 
@@ -90,7 +91,19 @@ Write `plan.md`:
 - **Adoption record**: points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
 - **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
 
-Show the user the plan summary and open decisions in one message. Sign-off is the only routine human step in lite mode. Record it under `## Sign-off` in `plan.md` (who, when, decisions taken). Do not start work before sign-off.
+Show the user the plan summary and open decisions in one message, with the prototype when 3.3 applies. Sign-off is the only routine human step in lite mode. Record it under `## Sign-off` in `plan.md` (who, when, decisions taken, prototype changes the user asked for). Do not start work before sign-off.
+
+### 3.3 UI prototype
+
+Applies when the requirement adds or changes a user interface (web page, dashboard, desktop or mobile screen). The user signs off the plan and the prototype together.
+
+- Build it yourself after merging the plans; the partner does not make one.
+- One self-contained static file in `prototype/` (for example `prototype/index.html`): no build step, no network requests, opens directly in a browser.
+- Use data in the real shape: a real run, record or fixture from the project where one exists. Do not invent metrics or content the product will not show.
+- Show every view and state the plan names: empty, loading, error, long content, the states users act on. Interactions that change the layout work; data does not need to be live.
+- Before showing it, check it against the project's and the user's UI rules: visual hierarchy over explanatory text, clear primary actions, accessible names, consequence prompts for destructive actions, and any design or chart rules the project names.
+- Give the user the file path and what to look at. Each change the user asks for goes into the prototype before sign-off, or into `## Sign-off` as a decision.
+- Name the prototype in `plan.md` as the reference for layout, hierarchy and interaction; the implementation follows it.
 
 ## 4. Build
 
@@ -99,7 +112,7 @@ Show the user the plan summary and open decisions in one message. Sign-off is th
 The feature worktree is `<main checkout>/.worktree/<feature-branch>`; `fenrir dispatch` creates it on first use. All host code edits go there, never in the main checkout.
 
 
-- The host writes the frontend, small changes, fixes from review, and anything that needs back-and-forth on an interface.
+- The host writes the frontend, small changes, fixes from review, and anything that needs back-and-forth on an interface. A frontend follows the signed-off prototype; record any deliberate deviation and its reason in `plan.md`.
 - The worker gets self-contained work with a fixed interface: a backend module, an algorithm, data processing, a script. One task card per worker dispatch.
 
 ### 4.2 Task card
@@ -134,6 +147,7 @@ Review is by config `review.role`, at most `review.max_cycles` cycles. Prefer a 
 Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
 
 1. Write the review prompt: plan path summary (goal, acceptance criteria, out of scope), base branch, cycle number, previous findings with their disposition on cycle > 1, and the output format in `roles/reviewer.md`. A fresh reviewer every cycle; never resume a reviewer session.
+   - With a UI prototype: run the implemented UI, capture a screenshot of each view the prototype shows, and compare them with the prototype yourself. Put the prototype path, the screenshot paths and the deviations recorded in `plan.md` in the review prompt.
 2. Dispatch and wait:
 
    ```bash
