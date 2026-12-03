@@ -1,12 +1,6 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  appendFile,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
@@ -85,27 +79,6 @@ async function ensureWorktree(root: string, branch: string): Promise<string> {
     { cwd: root },
   );
   return target;
-}
-
-async function excludeRuns(commonDir: string): Promise<void> {
-  const file = join(commonDir, "info", "exclude");
-  await mkdir(dirname(file), { recursive: true });
-  const content = await readFile(file, "utf8").catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return "";
-      throw error;
-    },
-  );
-  if (
-    !content
-      .split(/\r?\n/)
-      .some((line) => [".fenrir/", "/.fenrir/"].includes(line))
-  ) {
-    await appendFile(
-      file,
-      `${content && !content.endsWith("\n") ? "\n" : ""}.fenrir/\n`,
-    );
-  }
 }
 
 async function startWorker(task: WorkerTask): Promise<void> {
@@ -188,7 +161,7 @@ export async function dispatch(
   if (options.run) validateId(options.run);
   if (options.resume) validateId(options.resume);
   if (options.task) validateId(options.task, "task");
-  const { root, commonDir } = await projectPaths(cwd);
+  const { root } = await projectPaths(cwd);
   const config = await loadConfig(root);
   const role = Object.hasOwn(config.roles, options.role)
     ? config.roles[options.role]
@@ -261,7 +234,6 @@ export async function dispatch(
           `An agent is already running in ${worktree}. Wait for it to finish.`,
         );
     }
-    if (!config.runs.track) await excludeRuns(commonDir);
     await ensureWorktree(root, options.branch);
     await mkdir(join(directory, "logs"), { recursive: true });
     await mkdir(join(directory, "messages"), { recursive: true });

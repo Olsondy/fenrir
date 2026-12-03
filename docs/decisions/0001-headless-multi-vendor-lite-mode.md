@@ -1,6 +1,6 @@
 # ADR 0001: Vendor-neutral fenrir, starting with a headless "lite" mode
 
-- Status: accepted
+- Status: accepted; run directory tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md)
 - Date: 2026-11-24
 
 ## Context

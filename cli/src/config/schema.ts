@@ -36,7 +36,13 @@ export const configSchema = z
         ),
     }),
     verification: z.record(nonEmptyString, verificationCommand).default({}),
-    runs: z.strictObject({ track: z.boolean().default(false) }).prefault({}),
+    // Removed: whether .fenrir/ is committed is the project's decision.
+    runs: z
+      .never({
+        error:
+          "The runs section was removed; fenrir no longer decides what Git tracks. Delete it and choose in your project's .gitignore.",
+      })
+      .optional(),
     skills: z
       .strictObject({
         optional: z

@@ -109,18 +109,14 @@ describe("event log", () => {
     expect(events.map((event) => event.type)).toEqual(["phase.marked"]);
   });
 
-  it("keeps the log out of Git next to the log itself", async () => {
-    await mark("plan", { run: "tracked" }, root);
-    expect(
-      await readFile(join(root, ".fenrir/runs/tracked/.gitignore"), "utf8"),
-    ).toBe("events.jsonl\n");
+  it("writes no Git ignore rules beside the log", async () => {
+    await mark("plan", { run: "local" }, root);
     const { stdout } = await exec(
       "git",
       ["ls-files", "--others", "--exclude-standard", ".fenrir"],
       { cwd: root },
     );
-    expect(stdout).toContain(".fenrir/runs/tracked/.gitignore");
-    expect(stdout).not.toContain("events.jsonl");
+    expect(stdout.trim()).toBe(".fenrir/runs/local/events.jsonl");
   });
 
   it("keeps every line whole with concurrent writer processes", async () => {

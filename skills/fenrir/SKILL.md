@@ -40,7 +40,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 ```text
 <main checkout>/.fenrir/runs/<id>/
   run.json, logs/, messages/     # written by the CLI
-  events.jsonl, .gitignore       # event log (CLI, agents, task/mark); never tracked
+  events.jsonl                   # event log (CLI, agents, task/mark)
   plan-host.md                   # 3.1
   plan-partner.md                # 3.1 (copied from the partner's final message)
   plan.md                        # 3.2 merged plan + adoption record + sign-off
@@ -49,6 +49,8 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
   receipts/<n>-<slug>.md         # 4.3 worker final messages
   reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
 ```
+
+`.fenrir/` is the project's local state. Do not add it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event. Never edit an agent's output in place; add your notes below it.
 
@@ -171,10 +173,9 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 
 ## 6. CI and merge
 
-1. `runs.track: true` → copy the run directory into the feature worktree and commit it there: `mkdir -p <feature worktree>/.fenrir/runs && cp -R .fenrir/runs/<id> <feature worktree>/.fenrir/runs/`, then commit. The main checkout's copy stays canonical; copy again after any later change. The run directory's `.gitignore` keeps `events.jsonl` out of the commit; never force-add it. `false` (default) → it stays local and git-excluded.
-2. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
-3. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
-4. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
+1. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
+2. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
+3. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
 
 ## 7. Waiting
 
