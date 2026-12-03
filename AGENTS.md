@@ -28,7 +28,7 @@ Run from the repository root with Node 22+ and pnpm 10.18.0:
 - Worktree setup: `pnpm install --frozen-lockfile`.
 - Lint: `pnpm lint`.
 - Type-check (source and tests): `pnpm type-check`.
-- Tests: `pnpm test`. Scoped tests: `pnpm --dir cli exec vitest run <test files>` (paths relative to `cli/`).
+- Tests: `pnpm test`. Scoped tests: `pnpm --dir cli exec vitest run <test files>` (paths relative to `cli/`). Waits in tests derive from `cli/test/helpers/timing.ts`; `cli/test/timing.test.ts` rejects literal timeouts.
 - Build: `pnpm build`.
 - Whitespace: `git diff --check`.
 

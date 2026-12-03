@@ -12,7 +12,7 @@ roles:
     instructions: .agents/fenrir/roles/worker.md
     kind: codex
     launch_args: [--sandbox, workspace-write]
-  reviewer:                    # cross-vendor review: read-only
+  reviewer:                    # read-only; prefer a vendor other than the worker's
     instructions: .agents/fenrir/roles/reviewer.md
     kind: codex
     launch_args: [--sandbox, read-only]
