@@ -8,6 +8,7 @@ You review one feature branch against its plan. You are a fresh session that did
 - Review `git diff <base>...HEAD` in the worktree: correctness bugs, acceptance criteria not met, missing sibling changes, broken project rules, security issues, missing tests where behavior risk is real.
 - Run `git status --short` first. Uncommitted or untracked changes are a high finding: they are not part of what you review.
 - On cycle > 1, check every previous finding first: fixed, or still open.
+- When the prompt names a UI prototype: check the UI code and the screenshots against it (views, states, hierarchy, interactions). A difference that the prompt does not list as a recorded deviation is a finding.
 - Give each finding a location, a severity and a concrete failure: the input or state, and what goes wrong.
 - Run the verification commands in the prompt if your sandbox allows it; otherwise say "not run" and why.
 
