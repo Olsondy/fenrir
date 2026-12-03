@@ -18,11 +18,10 @@ import {
   atomicWrite,
   currentRun,
   git,
-  isMissingRun,
   projectFile,
   projectPaths,
   type RunRecord,
-  readRun,
+  readRunOrEmpty,
   runDirectory,
   updateAgent,
   validateId,
@@ -160,6 +159,28 @@ async function startWorker(task: WorkerTask): Promise<void> {
   }
 }
 
+async function recordFailedStart(
+  root: string,
+  run: string,
+  attempt: { agent: string; attempt: number },
+): Promise<void> {
+  const recorded = (await readEvents(root, run)).some(
+    (event) =>
+      event.type === "agent.exited" &&
+      event.agent === attempt.agent &&
+      event.attempt === attempt.attempt,
+  );
+  if (recorded) return;
+  await appendEvent(root, run, {
+    source: "cli",
+    type: "agent.exited",
+    ...attempt,
+    status: "failed",
+    exit_code: null,
+    recovered: false,
+  });
+}
+
 export async function dispatch(
   options: DispatchOptions,
   cwd = process.cwd(),
@@ -189,10 +210,7 @@ export async function dispatch(
   const task = await withRunLock(root, async (): Promise<WorkerTask> => {
     const id = options.run ?? (await currentRun(root)) ?? `run-${randomUUID()}`;
     const directory = runDirectory(root, id);
-    const run: RunRecord = await readRun(root, id).catch((error: unknown) => {
-      if (!isMissingRun(error)) throw error;
-      return { id, agents: [] };
-    });
+    const run: RunRecord = await readRunOrEmpty(root, id);
     const previous = options.resume
       ? run.agents.find((agent) => agent.name === options.resume)
       : undefined;
@@ -232,7 +250,8 @@ export async function dispatch(
       throw error;
     });
     for (const entry of runs.filter((entry) => entry.isDirectory())) {
-      const other = entry.name === id ? run : await readRun(root, entry.name);
+      const other =
+        entry.name === id ? run : await readRunOrEmpty(root, entry.name);
       if (
         other.agents.some(
           (agent) => agent.status === "running" && agent.worktree === worktree,
@@ -302,16 +321,16 @@ export async function dispatch(
       status: "failed",
       ended_at: new Date().toISOString(),
     });
-    await appendEvent(root, task.run, {
-      source: "cli",
-      type: "agent.exited",
-      ...attempt,
-      status: "failed",
-      exit_code: null,
-      recovered: false,
-    }).catch(() => {
-      // The dispatch error below is the one to report; run.json records the failure.
-    });
+    // A monitor that received the task records its own exit before it
+    // reports the error; record one only for a monitor that never got that far.
+    await recordFailedStart(root, task.run, attempt).catch(
+      (eventError: unknown) => {
+        throw new AggregateError(
+          [error, eventError],
+          `${error instanceof Error ? error.message : String(error)} (the event log could not record the failed start)`,
+        );
+      },
+    );
     throw error;
   }
   return task.agent.name;

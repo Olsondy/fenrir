@@ -136,7 +136,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
                   : [];
               })
               .join(", "),
-            state: "completed",
+            state,
           };
         } else if (item.type === "mcp_tool_call") {
           const title = text(record(item.arguments)?.title) ?? text(item.title);

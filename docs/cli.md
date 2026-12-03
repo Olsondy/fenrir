@@ -268,8 +268,8 @@ A task's status is the last of:
 
 `task` and `mark` take `--run <id>` or use `.fenrir/current-run`, and need no
 earlier dispatch: on a new run they create the run directory and event log but
-no `run.json`, and do not change `current-run`. They validate under the state
-lock. `task add` reads `.agents/fenrir.yaml` for role names; `task set` and
+no `run.json`, and do not change `current-run`. `task add` and `task set`
+validate against the log under the state lock; `mark` only appends. `task add` reads `.agents/fenrir.yaml` for role names; `task set` and
 `mark` need no configuration.
 
 ## Configuration

@@ -213,6 +213,21 @@ export async function readRun(root: string, id: string): Promise<RunRecord> {
   }
 }
 
+/**
+ * A run directory may hold only host records (`fenrir task`, `fenrir mark`)
+ * before its first dispatch writes run.json. Code that walks runs reads them
+ * through here, so such a run counts as a run without agents.
+ */
+export async function readRunOrEmpty(
+  root: string,
+  id: string,
+): Promise<RunRecord> {
+  return readRun(root, id).catch((error: unknown) => {
+    if (!isMissingRun(error)) throw error;
+    return { id, agents: [] };
+  });
+}
+
 /** Call while holding withRunLock; readers always see a complete JSON file. */
 export async function writeRun(root: string, run: RunRecord): Promise<void> {
   const directory = runDirectory(root, run.id);

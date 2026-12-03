@@ -37,6 +37,54 @@ const fixture = fileURLToPath(
   new URL("./fixtures/fake-agent.cjs", import.meta.url),
 );
 
+/**
+ * Lifecycle of one attempt in the event log: dispatched first, then at most
+ * one start, at most one session, activity, and exactly one exit, in order.
+ * Returns the attempt's event types for further checks.
+ */
+async function expectLifecycle(
+  root: string,
+  run: string,
+  agent: string,
+  attempt = 1,
+): Promise<string[]> {
+  const types = (await readEvents(root, run))
+    .filter(
+      (event) =>
+        "agent" in event && event.agent === agent && event.attempt === attempt,
+    )
+    .map((event) => event.type);
+  const order = [
+    "agent.dispatched",
+    "agent.started",
+    "agent.session",
+    "agent.activity",
+    "agent.exited",
+    "agent.reported",
+  ];
+  const ranks = types.map((type) => order.indexOf(type));
+  expect(ranks, `out of order: ${types.join(", ")}`).toEqual(
+    [...ranks].sort((a, b) => a - b),
+  );
+  for (const once of ["agent.dispatched", "agent.exited"]) {
+    expect(
+      types.filter((type) => type === once),
+      once,
+    ).toHaveLength(1);
+  }
+  for (const atMostOnce of [
+    "agent.started",
+    "agent.session",
+    "agent.reported",
+  ]) {
+    expect(
+      types.filter((type) => type === atMostOnce).length,
+      atMostOnce,
+    ).toBeLessThanOrEqual(1);
+  }
+  return types;
+}
+
 describe("dispatch, status and watch with a fake adapter", () => {
   let root: string;
   let command: string;
@@ -370,9 +418,11 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "ls-files",
       "--others",
       "--exclude-standard",
-      ".fenrir/runs/tracked/run.json",
+      ".fenrir/runs/tracked",
     );
     expect(ignored.stdout).toContain(".fenrir/runs/tracked/run.json");
+    expect(ignored.stdout).toContain(".fenrir/runs/tracked/.gitignore");
+    expect(ignored.stdout).not.toContain("events.jsonl");
   });
 
   it("records lifecycle, activity and the task of every attempt in the event log", async () => {
@@ -404,12 +454,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
       new Set(["agent.activity"]),
     );
     expect(lifecycle.slice(-2)).toEqual(["agent.exited", "agent.reported"]);
+    await expectLifecycle(root, "events", first.name);
 
     const second = await completed(
       "events",
       await dispatch("feat/task", ["--run", "events", "--resume", first.name]),
     );
     expect(second).toMatchObject({ attempt: 2, task: "card" });
+    await expectLifecycle(root, "events", first.name, 2);
     const dispatched = (await readEvents(root, "events")).filter(
       (event) => event.type === "agent.dispatched",
     );
@@ -471,6 +523,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
         await dispatch("feat/task", ["--run", "kinds"]),
       );
       expect(agent.status).toBe("succeeded");
+      await expectLifecycle(root, "kinds", agent.name);
       const commands = (await readEvents(root, "kinds")).filter(
         (event) =>
           event.type === "agent.activity" &&
@@ -510,6 +563,49 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(await readFile(run.agents[0]?.log ?? "", "utf8")).toContain(
       "ENOENT",
     );
+    const name = run.agents[0]?.name ?? "";
+    expect(await expectLifecycle(root, "test", name)).toEqual([
+      "agent.dispatched",
+      "agent.exited",
+    ]);
+  });
+
+  it("dispatches while another run has only host records", async () => {
+    const marked = await cli(["mark", "plan", "--run", "planning"]);
+    expect(marked.code).toBe(0);
+    const agent = await completed(
+      "busy",
+      await dispatch("feat/task", ["--run", "busy"]),
+    );
+    expect(agent.status).toBe("succeeded");
+    const shown = await cli(["status", "--run", "planning", "--json"]);
+    expect(JSON.parse(shown.stdout)).toEqual({ run: "planning", agents: [] });
+  });
+
+  it("keeps the agent and the watch result when the event log cannot be written", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
+    const result = await dispatch("feat/task", ["--run", "blocked"]);
+    const name = result.stdout.trim();
+    await waitFor("blocked", name, (agent) => !!agent.session_id);
+    // A directory where the log should be: every later append fails.
+    const log = join(root, ".fenrir/runs/blocked/events.jsonl");
+    await rm(log);
+    await mkdir(log);
+    await writeFile(gate, "");
+    const agent = await completed("blocked", result);
+    expect(agent.status).toBe("succeeded");
+    expect(await readFile(agent.log, "utf8")).toContain(
+      "fenrir: event log write failed",
+    );
+    const watched = await cli(["watch", "--run", "blocked"]);
+    expect(watched.code).toBe(0);
+    expect(JSON.parse(watched.stdout)).toMatchObject({
+      agent: name,
+      status: "succeeded",
+    });
+    expect(watched.stderr).toContain("fenrir: event log write failed");
   });
 
   it("rejects overlapping agents in a worktree, including across runs", async () => {

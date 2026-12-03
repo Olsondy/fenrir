@@ -432,6 +432,29 @@ describe.skipIf(
   );
 });
 
+describe("activity state", () => {
+  it("reports a failed Codex file change as failed", () => {
+    const parser = getAdapter("codex").createActivityParser();
+    const line = JSON.stringify({
+      type: "item.completed",
+      item: {
+        id: "item_9",
+        type: "file_change",
+        changes: [{ path: "a.ts", kind: "update" }],
+        status: "failed",
+      },
+    });
+    expect(parser.parse(line)).toEqual([
+      {
+        kind: "file_change",
+        summary: "update a.ts",
+        state: "failed",
+        item: "item_9",
+      },
+    ]);
+  });
+});
+
 describe("recorded activities", () => {
   it("parses recorded codex activities in order", async () => {
     const parser = getAdapter("codex").createActivityParser();

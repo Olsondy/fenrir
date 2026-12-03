@@ -4,8 +4,8 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { finished } from "node:stream/promises";
 import type { ActivityParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
+import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
 import { appendEvent } from "../events/log.js";
-import type { NewEvent } from "../events/schema.js";
 import { resolveCommand } from "./command.js";
 import type { AgentRecord } from "./store.js";
 import { updateAgent } from "./store.js";
@@ -17,88 +17,42 @@ export interface WorkerTask {
   command: string[];
 }
 
-/**
- * Event writes from the monitor, in arrival order. The event log is for
- * observation: a failed write is reported once in the agent log and never
- * stops the agent. run.json stays the record of the agent's state.
- */
-function eventQueue(task: WorkerTask) {
-  const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
-  let queue = Promise.resolve();
-  let failure: string | undefined;
-  let exited = false;
-  // Activity that arrives before the start record waits for it.
-  let held: NewEvent[] | undefined = [];
-  const append = (event: NewEvent) => {
-    queue = queue.then(() =>
-      appendEvent(task.root, task.run, event).catch((error: unknown) => {
-        failure ??= error instanceof Error ? error.message : String(error);
-      }),
-    );
-  };
-  const session = (id: string) =>
-    append({
-      source: "cli",
-      type: "agent.session",
-      ...attempt,
-      session_id: id,
-    });
-  const push = (event: NewEvent) => {
-    if (held && event.source === "agent") held.push(event);
-    else append(event);
-  };
-  return {
-    attempt,
-    push,
-    session,
-    /** Start record, then the session if known, then held activity. */
-    started(pid: number | null, sessionId: string | null) {
-      append({ source: "cli", type: "agent.started", ...attempt, pid });
-      if (sessionId) session(sessionId);
-      for (const event of held ?? []) append(event);
-      held = undefined;
-    },
-    exited(status: "succeeded" | "failed", exitCode: number | null) {
-      if (exited) return;
-      exited = true;
-      for (const event of held ?? []) append(event);
-      held = undefined;
-      append({
-        source: "cli",
-        type: "agent.exited",
-        ...attempt,
-        status,
-        exit_code: exitCode,
-        recovered: false,
-      });
-    },
-    async drain() {
-      await queue;
-      if (failure) {
-        await appendFile(
-          task.agent.log,
-          `fenrir: event log write failed; later events for this attempt may be missing: ${failure}\n`,
-        );
-        failure = undefined;
-      }
-    },
-  };
+/** The attempt's event recorder, writing to the run's event log. */
+function recorder(task: WorkerTask): AttemptRecorder {
+  return attemptRecorder(
+    { agent: task.agent.name, attempt: task.agent.attempt ?? 1 },
+    (event) => appendEvent(task.root, task.run, event),
+  );
 }
 
-type Events = ReturnType<typeof eventQueue>;
+/**
+ * Waits for event writes. The event log is for observation: a failed write
+ * is noted once in the agent log and never fails the agent; run.json stays
+ * the record of its state.
+ */
+async function drain(task: WorkerTask, events: AttemptRecorder) {
+  const failure = await events.drain();
+  if (failure) {
+    await appendFile(
+      task.agent.log,
+      `fenrir: event log write failed; some events for this attempt may be missing: ${failure}
+`,
+    );
+  }
+}
 
 /** Feeds complete stdout lines to the adapter's activity parser. */
-function activityReader(parser: ActivityParser, events: Events) {
+function activityReader(parser: ActivityParser, events: AttemptRecorder) {
   let partial = "";
   let broken = false;
   const parse = (line: string) => {
     if (broken || !line.trim()) return;
     try {
       for (const activity of parser.parse(line.replace(/\r$/, ""))) {
-        events.push({
+        events.activity({
           source: "agent",
           type: "agent.activity",
-          ...events.attempt,
+          ...events.id,
           ...activity,
         });
       }
@@ -120,7 +74,10 @@ function activityReader(parser: ActivityParser, events: Events) {
   };
 }
 
-async function execute(task: WorkerTask, events: Events): Promise<void> {
+async function execute(
+  task: WorkerTask,
+  events: AttemptRecorder,
+): Promise<void> {
   const { root, run, agent, command } = task;
   const adapter = getAdapter(agent.kind);
   const activity = activityReader(adapter.createActivityParser(), events);
@@ -162,9 +119,9 @@ async function execute(task: WorkerTask, events: Events): Promise<void> {
   child.stdout.on("data", (chunk: string) => {
     stdout += chunk;
     const discovered = sessionId ?? adapter.parseSessionId(stdout);
+    if (discovered) events.session(discovered);
     // Before startup is recorded, the first state write carries the id.
     if (discovered && discovered !== sessionId && started) {
-      events.session(discovered);
       pending = pending.then(() =>
         updateAgent(root, run, agent.name, { session_id: discovered }),
       );
@@ -172,7 +129,6 @@ async function execute(task: WorkerTask, events: Events): Promise<void> {
       void pending.catch(() => child.kill());
     }
     if (discovered) sessionId = discovered;
-    // After the session record, so the log never shows activity first.
     activity.write(chunk);
   });
   child.stderr.on("data", (chunk: string) => {
@@ -189,8 +145,9 @@ async function execute(task: WorkerTask, events: Events): Promise<void> {
       session_id: sessionId,
     });
     await pending;
-    events.started(child.pid ?? null, sessionId);
+    if (sessionId) events.session(sessionId);
     if (!spawnError) {
+      events.started(child.pid ?? null);
       process.send?.({ ready: true });
       if (process.connected) process.disconnect();
     }
@@ -212,7 +169,7 @@ async function execute(task: WorkerTask, events: Events): Promise<void> {
       ended_at: new Date().toISOString(),
     });
     events.exited(status, exitCode);
-    await events.drain();
+    await drain(task, events);
     if (spawnError) throw spawnError;
   } finally {
     child.kill();
@@ -221,7 +178,7 @@ async function execute(task: WorkerTask, events: Events): Promise<void> {
 }
 
 process.once("message", (task: WorkerTask) => {
-  const events = eventQueue(task);
+  const events = recorder(task);
   void execute(task, events).catch(async (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     await appendFile(task.agent.log, `${message}\n`).catch(() => {});
@@ -230,7 +187,7 @@ process.once("message", (task: WorkerTask) => {
       ended_at: new Date().toISOString(),
     }).catch(() => {});
     events.exited("failed", null);
-    await events.drain().catch(() => {});
+    await drain(task, events).catch(() => {});
     if (process.connected) {
       process.send?.({ error: message });
       process.disconnect?.();

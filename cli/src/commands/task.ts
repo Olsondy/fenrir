@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import {
@@ -8,7 +8,7 @@ import {
   taskStatusSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
-import { isInside, samePath } from "../run/paths.js";
+import { isInside } from "../run/paths.js";
 import {
   currentRun,
   projectPaths,
@@ -50,11 +50,10 @@ function required(value: string, flag: string): string {
 /** A project-relative, forward-slash path, so records hold no local paths. */
 function projectRelative(root: string, cwd: string, path: string): string {
   const file = resolve(cwd, required(path, "--ref"));
-  if (!isInside(root, file) && !samePath(root, file)) {
-    throw new Error(`--ref must point inside the project: ${path}`);
+  if (!isInside(root, file)) {
+    throw new Error(`--ref must point to a file inside the project: ${path}`);
   }
-  const rest = relative(root, file);
-  return isAbsolute(rest) ? rest : rest.split(sep).join("/");
+  return relative(root, file).split(sep).join("/");
 }
 
 export async function taskAdd(

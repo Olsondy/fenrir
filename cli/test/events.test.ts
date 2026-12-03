@@ -359,6 +359,11 @@ describe("task and mark commands", () => {
       "inside the project",
     ],
     [
+      "a ref to the project root",
+      () => taskSet("t", "done", { run: "r", ref: "." }, root),
+      "inside the project",
+    ],
+    [
       "an invalid phase",
       () => mark("deploy", { run: "r" }, root),
       "Invalid phase",
