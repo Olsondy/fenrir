@@ -338,7 +338,8 @@ filesystem, binary and auth checks belong to `doctor`.
 
 The exported `@olsondy/fenrir/adapters` module provides `getAdapter(kind, config?)`,
 the individual `createClaudeAdapter`, `createCodexAdapter` and `createAgyAdapter`
-factories, and the `Adapter`, `AdapterOptions` and `AdapterResult` types.
+factories, and the `Adapter`, `AdapterOptions`, `AdapterResult`, `Activity`,
+`ActivityKind` and `ActivityParser` types.
 `getAdapter` reads the executable from `config.agents[kind].command`; without a
 config it uses the kind's name. A factory also accepts an executable override.
 Executable paths may contain spaces and may point to wrappers.
@@ -357,8 +358,7 @@ Every adapter exposes:
   resumed runs. The caller chooses a unique path and creates its parent
   directory. Other adapters ignore this option.
 - `parseSessionId(stream)`: accepts accumulated stdout and returns the first
-  session id or `null`. For JSONL, incomplete trailing records are ignored;
-  agy's JSON response supplies its id only when the response completes.
+  session id or `null`. For JSONL, incomplete trailing records are ignored.
 - `parseResult(exitCode, output)`: returns `{ ok, finalMessage }`. Parse the
   completed stdout; if a command fails without stdout, pass stderr to retain its
   diagnostic. Success requires exit 0 and a recognized terminal success record;
@@ -366,20 +366,26 @@ Every adapter exposes:
 - `version()`: runs the configured executable with `--version` without a shell,
   returns its version string, and rejects missing binaries, failed probes or
   unrecognized version output. The probe times out after 10 seconds.
+- `createActivityParser()`: returns a parser for one agent attempt. `parse(line)`
+  takes one complete stdout line and returns normalized activities
+  (`kind`, `summary`, optional `detail`, `item`, `state`); unrecognized lines
+  return `[]`. Parsers never return reasoning text. The agy parser buffers
+  message text that arrives in pieces across lines.
 - `testedVersionRange`: exact version ranges validated by the live smoke.
   Other versions may work but need a smoke run before expanding this range.
 
 | Kind | Tested range | Headless output | Resume |
 | --- | --- | --- | --- |
-| `claude` | `=2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
-| `codex` | `=0.171.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
-| `agy` | `=1.5.15 \|\| =1.5.18` | `-p <prompt> --output-format json` | `--conversation <id>` |
+| `claude` | `=2.1.327 \|\| =2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
+| `codex` | `=0.171.0 \|\| =0.173.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
+| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `-p <prompt> --output-format stream-json` | `--conversation <id>` |
 
 Codex also receives `-c check_for_update_on_startup=false`. Its recoverable error
 items (for example config warnings) do not indicate a failed turn; terminal
 `error` or `turn.failed` events do. For multiple turns, the last turn and latest
 completed agent message determine the result. Claude uses its final `result`
-record; agy uses `status: SUCCESS` and `response`.
+record; agy uses the last `result` event's `status: SUCCESS` and `response`
+(the single record of the older `--output-format json` is still accepted).
 
 Success also requires a non-empty final message for every vendor: the host
 acts on that message (plan, receipt, review), so an empty one is a failure.
@@ -396,8 +402,8 @@ repository root:
 FENRIR_LIVE_SMOKE=1 pnpm --dir cli exec vitest run test/adapters.test.ts
 ```
 
-Each live test sends a one-line reply prompt, checks successful exit, session id
-and final message, then resumes that same session and checks the id is preserved.
+Each live test sends a one-line reply prompt, checks successful exit, session id,
+at least one parsed activity and final message, then resumes that same session and checks the id is preserved.
 It also verifies Codex's final message file. Live tests are skipped unless the
 environment variable is set, and always skipped when `CI` is set. They print the
 actual CLI versions and remove their temporary final message files; the vendor

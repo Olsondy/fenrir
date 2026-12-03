@@ -42,7 +42,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
   return {
     kind: "codex",
     command,
-    testedVersionRange: "=0.171.0",
+    testedVersionRange: "=0.171.0 || =0.173.0",
     buildCommand: build,
     buildResume(sessionId, prompt, opts) {
       requireSessionId(sessionId);

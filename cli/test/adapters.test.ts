@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { getAdapter } from "../src/adapters/index.js";
 import { configSchema } from "../src/config/index.js";
+import { resolveCommand } from "../src/run/command.js";
 import { scriptName } from "./helpers/platform.js";
 import { liveCallTimeoutMs, liveTestTimeoutMs } from "./helpers/timing.js";
 
@@ -391,7 +392,9 @@ describe.skipIf(
         `${kind}: ${version} (tested range ${adapter.testedVersionRange})`,
       );
       async function run(argv: string[]) {
-        const [command, ...args] = argv;
+        // Through fenrir's resolver, as dispatch does: on Windows vendor CLIs
+        // are often npm `.cmd` wrappers that cannot be spawned directly.
+        const [command, ...args] = await resolveCommand(argv);
         if (!command) throw new Error("Missing executable");
         const execution = execute(command, args, {
           timeout: liveCallTimeoutMs,

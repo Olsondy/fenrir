@@ -35,7 +35,7 @@ export function createClaudeAdapter(command = "claude"): Adapter {
   return {
     kind: "claude",
     command,
-    testedVersionRange: "=2.1.332",
+    testedVersionRange: "=2.1.327 || =2.1.332",
     buildCommand: build,
     buildResume(sessionId, prompt, opts) {
       requireSessionId(sessionId);

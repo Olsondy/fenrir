@@ -34,7 +34,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
   return {
     kind: "agy",
     command,
-    testedVersionRange: "=1.5.15 || =1.5.18",
+    testedVersionRange: "=1.5.15 || =1.5.18 || =1.5.23",
     buildCommand: build,
     buildResume(sessionId, prompt, opts) {
       requireSessionId(sessionId);
