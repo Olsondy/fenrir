@@ -165,9 +165,20 @@ function lastFailed(t) {
   const a = t.attempts[t.attempts.length - 1];
   return Boolean(a) && a.status === "failed" && t.status === "checking";
 }
-/** returned / passed (a verdict towards a task registered after it), live, future or done. */
-function edgeState(src, dst) {
-  if (src.status === "done" && src.verdict && src.verdict_at && dst.created_at >= src.verdict_at) return src.verdict === "needs_changes" ? "returned" : "passed";
+/**
+ * When each task's latest agent attempt was dispatched. A verdict applies to tasks registered after the judging
+ * task started, whether the host registers them before or after recording the verdict; a task registered
+ * earlier (a CI task from sign-off) keeps an ordinary edge.
+ */
+function judgedSince(d) {
+  const since = new Map();
+  for (const l of d.lanes) if (l.task && (!since.has(l.task) || since.get(l.task) < l.dispatched_at)) since.set(l.task, l.dispatched_at);
+  return since;
+}
+/** returned / passed (a verdict towards a task registered after its judge started), live, future or done. */
+function edgeState(src, dst, since) {
+  const from = since.get(src.id) || src.verdict_at;
+  if (src.status === "done" && src.verdict && from && dst.created_at >= from) return src.verdict === "needs_changes" ? "returned" : "passed";
   if (src.status === "done" && ["running", "waiting-user", "checking", "rework"].includes(dst.status)) return "live";
   if (dst.status === "planned" || dst.status === "ready") return "future";
   return "done";
@@ -184,7 +195,7 @@ function graphState(d) {
 function stateKey(st) { return JSON.stringify([[...st.tasks].sort(), [...st.reworks].sort()]); }
 /** Effects for what changed between the state last shown and d. */
 function diffEffects(prev, d, now) {
-  const out = [], dots = [], byId = new Map(d.tasks.map((t) => [t.id, t]));
+  const out = [], dots = [], byId = new Map(d.tasks.map((t) => [t.id, t])), since = judgedSince(d);
   for (const t of d.tasks) {
     const was = prev.tasks.get(t.id);
     if (!was) out.push({ kind: "enter", key: t.id, start: now, dur: FX.enter });
@@ -194,7 +205,7 @@ function diffEffects(prev, d, now) {
   for (const t of d.tasks) for (const dep of t.after) {
     const src = byId.get(dep);
     if (!src) continue;
-    const wasSrc = prev.tasks.get(dep), wasDst = prev.tasks.get(t.id), st = edgeState(src, t);
+    const wasSrc = prev.tasks.get(dep), wasDst = prev.tasks.get(t.id), st = edgeState(src, t, since);
     const finished = wasSrc && wasSrc.status !== "done" && src.status === "done";
     const appeared = !wasDst && src.status === "done";
     if (finished || appeared) dots.push({ edge: dep + ">" + t.id, cls: st === "returned" ? "rework" : st === "passed" ? "pass" : "" });
@@ -258,7 +269,7 @@ function renderGraph(d, arm) {
   // A replay keeps the layout of the whole run, so nothing moves while it plays.
   const all = ui.replay && ui.detail && ui.detail.tasks.length ? ui.detail.tasks : d.tasks;
   if (!all.length) return h("div", { class: "muted" }, tr("noTasks"));
-  const L = layout(all), byId = new Map(d.tasks.map((t) => [t.id, t]));
+  const L = layout(all), byId = new Map(d.tasks.map((t) => [t.id, t])), since = judgedSince(d);
   const dots = updateEffects(d, arm);
   const svg = s("svg", { width: L.width, height: L.height, viewBox: "0 0 " + L.width + " " + L.height, role: "img", "aria-label": tr("graphAria") },
     s("defs", {}, [["arrow", "var(--edge-done)"], ["arrow-live", "var(--accent)"], ["arrow-rw", "var(--rework)"], ["arrow-pass", "var(--pass)"], ["arrow-fut", "var(--edge)"]].map(([id, fill]) =>
@@ -275,7 +286,7 @@ function renderGraph(d, arm) {
   for (const t of d.tasks) for (const dep of t.after) {
     const a = L.pos.get(dep), b = L.pos.get(t.id), src = byId.get(dep);
     if (!a || !b || !src) continue;
-    const st = edgeState(src, t), geo = edgeGeometry(a, b), key = dep + ">" + t.id;
+    const st = edgeState(src, t, since), geo = edgeGeometry(a, b), key = dep + ">" + t.id;
     paths.set(key, geo.d);
     svg.append(s("path", { class: "edge " + st, d: geo.d, "marker-end": "url(#" + { done: "arrow", live: "arrow-live", returned: "arrow-rw", passed: "arrow-pass", future: "arrow-fut" }[st] + ")" }));
     if (st === "returned" || st === "passed") {

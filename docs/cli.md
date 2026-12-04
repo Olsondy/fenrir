@@ -315,7 +315,8 @@ the latest step. Runs without an event log show their agents from `run.json`.
   first registration, each with the agent kind it ran), one column per
   dependency depth. Nodes keep their place as their status changes. An edge
   from a review closed with `--verdict needs_changes` to a task registered
-  after the verdict is drawn as sent back; with `--verdict passed`, as passed.
+  after the review's agent was dispatched (after the verdict when no agent ran
+  it) is drawn as sent back; with `--verdict passed`, as passed.
   A `rework` recorded with `--by` draws an arc from the judging task back to
   the reworked one, faded once that task is done. From the second attempt a
   node shows its attempt count; a node whose latest agent attempt failed is
