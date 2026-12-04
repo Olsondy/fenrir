@@ -25,6 +25,16 @@ describe("board page", () => {
     ).toEqual([]);
   });
 
+  it("replaces children only through put(), which never shows null as text", () => {
+    const direct = page
+      .split("\n")
+      .filter((line) => line.includes("replaceChildren(")).length;
+    expect(
+      direct,
+      "Use put(el, ...children) instead of el.replaceChildren(...): a null child would render as the text 'null'.",
+    ).toBe(1);
+  });
+
   it("loads nothing from the network", () => {
     const urls = (page.match(/https?:\/\/[^\s"')]+/g) ?? []).filter(
       (url) => url !== "http://www.w3.org/2000/svg",

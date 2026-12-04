@@ -241,6 +241,11 @@ function h(tag, attrs, ...children) {
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
+/** Replaces el's children; null, undefined and false are skipped (never shown as text). */
+function put(el, ...children) {
+  el.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return el;
+}
 function s(tag, attrs, ...children) {
   const el = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -304,7 +309,7 @@ async function loadAt(until) {
 async function openFile(path) {
   const wrap = document.getElementById("sheet");
   const close = () => wrap.classList.remove("open");
-  const show = (body, note) => wrap.replaceChildren(h("div", { class: "sheet" },
+  const show = (body, note) => put(wrap, h("div", { class: "sheet" },
     h("div", { class: "side-head" }, h("h2", { class: "mono", style: "font-size:13px" }, path), h("button", { class: "x", "aria-label": tr("closeFile"), onclick: close }, "×")),
     h("pre", {}, body), note ? h("div", { class: "note" }, note) : null));
   wrap.onclick = (e) => { if (e.target === wrap) close(); };
@@ -343,20 +348,20 @@ function render() {
   renderConn();
   const main = document.getElementById("main");
   const d = ui.replay ? ui.replay.detail : ui.detail;
-  if (!ui.overview) { main.replaceChildren(); return; }
+  if (!ui.overview) { put(main); return; }
   if (!ui.overview.runs.length) {
-    main.replaceChildren(h("div", { class: "panel empty" }, h("div", {}, h("p", {}, tr("noRuns")), h("code", {}, "fenrir mark --run <id> plan"))));
+    put(main, h("div", { class: "panel empty" }, h("div", {}, h("p", {}, tr("noRuns")), h("code", {}, "fenrir mark --run <id> plan"))));
     return;
   }
-  if (!d) { main.replaceChildren(h("div", { class: "panel empty" }, h("p", {}, tr("loading")))); return; }
+  if (!d) { put(main, h("div", { class: "panel empty" }, h("p", {}, tr("loading")))); return; }
   if (ui.task && !d.tasks.some((t) => t.id === ui.task)) ui.task = null;
-  main.replaceChildren(renderTop(d), d.tasks.length ? renderFlow(d) : null, renderLower(d));
+  put(main, renderTop(d), d.tasks.length ? renderFlow(d) : null, renderLower(d));
 }
 function renderRail() {
   document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
   const box = document.getElementById("runs");
   const runs = ui.overview ? ui.overview.runs : [];
-  box.replaceChildren(h("h2", { class: "label" }, tr("runs")), ...runs.map((r) => {
+  put(box, h("h2", { class: "label" }, tr("runs")), ...runs.map((r) => {
     const st = runStatusKey(r.status), c = r.counts;
     const pct = c.total ? Math.round(c.done / c.total * 100) : r.status === "done" ? 100 : 0;
     return h("button", { class: "run-item", "aria-current": r.id === ui.run ? "true" : "false", onclick: () => selectRun(r.id) },
@@ -366,7 +371,7 @@ function renderRail() {
   }));
 }
 function renderConn() {
-  document.getElementById("conn").replaceChildren(h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));
+  put(document.getElementById("conn"), h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));
 }
 function renderTop(d) {
   const sum = d.summary, idx = sum.phase ? PHASES.indexOf(sum.phase) : -1, c = sum.counts;
@@ -466,7 +471,10 @@ function renderFlow(d) {
   const canvas = h("div", { class: "canvas" }, svg);
   canvas.addEventListener("scroll", () => labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)"));
   const open = d.tasks.filter((t) => t.status !== "done" && t.status !== "dropped").map((t) => pos.get(t.id).x);
-  const focus = () => { canvas.scrollLeft = open.length ? Math.max(0, Math.min(...open) - W - CX) : canvas.scrollWidth; };
+  const focus = () => {
+    canvas.scrollLeft = open.length ? Math.max(0, Math.min(...open) - W - CX) : canvas.scrollWidth;
+    labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)");
+  };
   requestAnimationFrame(focus);
   const cap = caption(d);
   return h("section", { class: "panel", "aria-label": tr("workflow") },
