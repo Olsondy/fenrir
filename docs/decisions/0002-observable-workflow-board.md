@@ -47,7 +47,7 @@ Status, the same in every mode:
 
 An agent exiting successfully moves its task to `checking`, not `done`: only the host's acceptance makes it `done`. For tickets, status comes from the issue: closed is `done`, an `sop:*` stage label maps to the table above, otherwise open blockers give `planned`, `ready-for-agent` gives `ready`, and `ready-for-human` / `needs-info` give `waiting-user`.
 
-Lite tasks are registered at sign-off from the plan's split of work, so open work is visible before it starts. New tasks found later (a correction, a review cycle) are added when they appear.
+Lite tasks are registered at sign-off from the plan's split of work, so open work is visible before it starts. New tasks found later (a correction, a review cycle) are added when they appear. CI and merge are registered when a review passes, after the passing review: a task's dependencies cannot change once registered, and registering them at sign-off left them attached to the first review cycle when more cycles followed.
 
 ### 2. One event log per run
 
@@ -57,7 +57,7 @@ Each run gets `.fenrir/runs/<id>/events.jsonl`, append-only, one JSON object per
 - **Agent activity** (written by the monitor while the agent runs): every vendor stream line is normalized by a new adapter method `parseActivity(line)` into `agent.activity` events with `kind` one of `command`, `file_change`, `tool`, `message`, a one-line `summary` and an optional `detail`. Lines the adapter does not recognize stay only in the raw log.
 - **Host records**, through new commands:
   - `fenrir task add --run <id> <task> --title <text> --owner <who> [--after <task>...]`;
-  - `fenrir task set --run <id> <task> <status> [--note <text>] [--ref <path>]`;
+  - `fenrir task set --run <id> <task> <status> [--note <text>] [--ref <path>] [--verdict passed|needs_changes] [--by <task>]`: `--verdict` (with `done`) records a review's outcome, `--by` (with `rework`) the task whose check sent the work back, so the board can draw send-backs from data rather than from note text;
   - `fenrir mark --run <id> <phase> [--note <text>]` for workflow phases: `plan`, `signoff`, `build`, `review`, `ci`, `merge`.
 
   The `fenrir` skill tells the host when to call each one.

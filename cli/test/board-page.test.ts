@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { renderBoardPage } from "../src/board/page.js";
 import { BOARD_STRINGS } from "../src/board/strings.js";
-import { phaseSchema, taskStatusSchema } from "../src/events/schema.js";
+import {
+  phaseSchema,
+  taskStatusSchema,
+  taskVerdictSchema,
+} from "../src/events/schema.js";
 
 // Run data (agent messages, commands, file names, task titles) is untrusted
 // text. The page must only render it through DOM APIs and textContent, and must
@@ -71,6 +75,9 @@ describe("board page", () => {
         (kind) => `kind.${kind}`,
       ),
       ...["started", "completed", "failed"].map((state) => `state.${state}`),
+      ...taskVerdictSchema.options.map((verdict) => `verdict.${verdict}`),
+      ...["returned", "passed"].map((edge) => `edge.${edge}`),
+      ...["user", "host"].map((owner) => `owner.${owner}`),
     ];
     const missing = [...used, ...labelled].filter(
       (key) => !(key in BOARD_STRINGS.en),
