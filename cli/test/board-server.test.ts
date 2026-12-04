@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -17,7 +18,9 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { type BoardServer, startBoardServer } from "../src/board/server.js";
+import type { RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import { appendEvent, eventsFile } from "../src/events/log.js";
 import { within } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
@@ -179,11 +182,112 @@ describe("board server", () => {
     expect(detail.tasks[0]).toMatchObject({
       id: "t1",
       title: "First <b>task</b>",
+      verdict: null,
+      verdict_at: null,
+      sent_back_by: null,
+      created_at: expect.any(String),
+      order: 0,
     });
+    expect(detail.reworks).toEqual([]);
     expect(detail.event_count).toBe(2);
     const early = JSON.parse((await get("/api/runs/r1?until=1")).body);
     expect(early.tasks).toEqual([]);
     expect(early.as_of).not.toBeNull();
+  });
+
+  it("serves verdicts and send-backs with replay steps numbered after malformed lines are skipped", async () => {
+    await taskAdd(
+      "review",
+      { run: "r1", title: "Review", owner: "host" },
+      root,
+    );
+    await appendFile(eventsFile(root, "r1"), 'not json\n{"foreign":true}\n');
+    await taskSet(
+      "review",
+      "done",
+      { run: "r1", verdict: "needs_changes" },
+      root,
+    );
+    await taskSet(
+      "t1",
+      "rework",
+      { run: "r1", by: "review", note: "why" },
+      root,
+    );
+    await appendEvent(root, "r1", {
+      source: "cli",
+      type: "agent.dispatched",
+      agent: "builder",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/example",
+      task: "t1",
+      resumed: false,
+    });
+    await appendEvent(root, "r1", {
+      source: "agent",
+      type: "agent.activity",
+      agent: "builder",
+      attempt: 1,
+      kind: "command",
+      summary: "Check",
+    });
+    await appendEvent(root, "r1", {
+      source: "cli",
+      type: "agent.exited",
+      agent: "builder",
+      attempt: 1,
+      status: "succeeded",
+      exit_code: 0,
+      recovered: false,
+    });
+    await start();
+    const detail: RunDetail = JSON.parse((await get("/api/runs/r1")).body);
+    expect(detail.event_count).toBe(8);
+    expect(detail.tasks.find((task) => task.id === "review")).toMatchObject({
+      verdict: "needs_changes",
+      verdict_at: detail.flow_steps[3]?.at,
+      order: 1,
+    });
+    expect(detail.tasks.find((task) => task.id === "t1")?.sent_back_by).toBe(
+      "review",
+    );
+    expect(detail.reworks).toEqual([
+      {
+        index: 5,
+        at: detail.flow_steps[4]?.at,
+        from: "review",
+        to: "t1",
+        note: "why",
+      },
+    ]);
+    expect(detail.flow_steps.map((step) => step.index)).toEqual([
+      1, 2, 3, 4, 5, 6, 8,
+    ]);
+    expect(detail.flow_steps.at(-1)).toMatchObject({
+      type: "agent.exited",
+      task: "t1",
+      kind: "codex",
+      status: "succeeded",
+    });
+    for (const step of detail.flow_steps) {
+      const replay: RunDetail = JSON.parse(
+        (await get(`/api/runs/r1?until=${step.index}`)).body,
+      );
+      expect(replay.as_of).toBe(step.at);
+      expect(replay.flow_steps).toEqual(detail.flow_steps);
+    }
+    const early: RunDetail = JSON.parse(
+      (await get("/api/runs/r1?until=3")).body,
+    );
+    expect(early.reworks).toEqual([]);
+    expect(
+      early.tasks.find((task) => task.id === "review")?.verdict,
+    ).toBeNull();
+    expect(
+      early.tasks.find((task) => task.id === "t1")?.sent_back_by,
+    ).toBeNull();
   });
 
   it.each([

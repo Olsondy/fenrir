@@ -213,6 +213,8 @@ fenrir mark --run example plan
 fenrir task add --run example card-1 --title "Activity parsers" --owner worker --after plan
 fenrir task set --run example card-1 done --ref .fenrir/runs/example/receipts/1-parsers.md
 fenrir task set --run example review-1 dropped --note "Superseded by cycle 2"
+fenrir task set --run example review-2 done --verdict needs_changes
+fenrir task set --run example card-1 rework --by review-2 --note "Handle partial lines"
 ```
 
 Each run has an append-only event log, `.fenrir/runs/<id>/events.jsonl`: one
@@ -228,7 +230,7 @@ state, agent state and the workflow phase are computed from it.
 | `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered` | monitor; dispatch on a failed start; watch on recovery |
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
-| `host` | `task.status` | `task`, `status`, `note?`, `ref?` | `fenrir task set` |
+| `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
 | `host` | `phase.marked` | `phase`, `note?` | `fenrir mark` |
 
 Activity is the adapter's normalized view of the vendor stream (see
@@ -261,6 +263,14 @@ records a status: `planned`, `ready`, `running`, `checking`, `rework`,
 `waiting-user`, `done`, `failed` or `dropped`. `failed` and `dropped` require
 `--note`. `--ref <path>` is resolved from the caller's directory, must be inside
 the project and is stored project-relative with forward slashes.
+
+`--verdict passed|needs_changes` records a review outcome and is only valid
+with status `done`. The latest recorded verdict persists when a later status
+omits it; a new dispatch for that task clears it. `--by <task>` names the task
+whose check sent this task back and is only valid with status `rework`. It
+must be a valid task id, differ from the task being updated, and already be
+registered in the same run. Invalid flags exit 1 without appending an event.
+The `task.status` event includes `verdict` and `by` only when supplied.
 
 A task's status is the last of:
 

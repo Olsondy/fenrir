@@ -214,6 +214,241 @@ function fixture(): RunEvent[] {
 }
 
 describe("board model", () => {
+  it("limits verdicts and send-backs to replay state and retains registration order", () => {
+    const rework = (second: number, task: string, by: string) =>
+      event(second, {
+        source: "host",
+        type: "task.status",
+        task,
+        status: "rework",
+        by,
+      });
+    const events = [
+      rework(0, "work", "review"),
+      added("work", 1),
+      added("work", 2),
+      rework(3, "work", "unregistered"),
+      added("review", 4),
+      event(5, {
+        source: "host",
+        type: "task.status",
+        task: "review",
+        status: "done",
+        verdict: "needs_changes",
+      }),
+      status("review", "done", 6),
+      event(7, {
+        source: "host",
+        type: "task.status",
+        task: "work",
+        status: "rework",
+        by: "review",
+        note: "Fix parsing",
+      }),
+      dispatched("reviewer", 1, 8, "review"),
+      event(9, {
+        source: "host",
+        type: "task.status",
+        task: "review",
+        status: "done",
+        verdict: "passed",
+      }),
+      status("work", "rework", 10),
+      rework(11, "ghost", "review"),
+      rework(12, "work", "review"),
+    ];
+    const source = snapshot(events);
+    const before = buildRunDetail(source, { until: 3 });
+    expect(before.tasks[0]).toMatchObject({
+      created_at: at(1),
+      order: 0,
+      verdict: null,
+      verdict_at: null,
+      sent_back_by: null,
+    });
+    expect(before.reworks).toEqual([]);
+    const checked = buildRunDetail(source, { until: 7 });
+    expect(checked.tasks.find((task) => task.id === "review")).toMatchObject({
+      created_at: at(4),
+      order: 2,
+      verdict: "needs_changes",
+      verdict_at: at(5),
+    });
+    expect(checked.reworks).toEqual([]);
+    expect(checked.tasks.find((task) => task.id === "work")?.sent_back_by).toBe(
+      "unregistered",
+    );
+    const returned = buildRunDetail(source, { until: 8 });
+    expect(returned.reworks).toEqual([
+      { index: 8, at: at(7), from: "review", to: "work", note: "Fix parsing" },
+    ]);
+    expect(
+      returned.tasks.find((task) => task.id === "work")?.sent_back_by,
+    ).toBe("review");
+    const reset = buildRunDetail(source, { until: 9 });
+    expect(reset.tasks.find((task) => task.id === "review")).toMatchObject({
+      verdict: null,
+      verdict_at: null,
+    });
+    const full = buildRunDetail(source);
+    expect(full.tasks.find((task) => task.id === "review")).toMatchObject({
+      verdict: "passed",
+      verdict_at: at(9),
+    });
+    expect(full.tasks.find((task) => task.id === "work")?.sent_back_by).toBe(
+      "review",
+    );
+    expect(full.reworks).toEqual([
+      ...returned.reworks,
+      { index: 13, at: at(12), from: "review", to: "work", note: null },
+    ]);
+    for (const until of [0, 3, 7, 8, 9]) {
+      expect(buildRunDetail(source, { until }).flow_steps).toEqual(
+        full.flow_steps,
+      );
+    }
+  });
+
+  it("projects full workflow steps with parsed-event indexes and matching dispatch attempts", () => {
+    const events = [
+      added("work", 0),
+      dispatched("builder", 1, 1),
+      activity("builder", 1, 2),
+      dispatched("builder", 2, 3, null),
+      exited("builder", 1, 4),
+      exited("builder", 2, 5),
+      exited("unknown", 1, 6),
+      event(7, {
+        source: "host",
+        type: "task.status",
+        task: "work",
+        status: "done",
+        verdict: "passed",
+        note: "Checked",
+      }),
+      event(8, {
+        source: "host",
+        type: "task.status",
+        task: "work",
+        status: "rework",
+        by: "review",
+      }),
+      event(9, {
+        source: "host",
+        type: "phase.marked",
+        phase: "review",
+        note: "Review",
+      }),
+      event(10, { source: "host", type: "phase.marked", phase: "ci" }),
+      event(11, {
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "reviewer",
+        attempt: 1,
+        role: "reviewer",
+        kind: "claude",
+        branch: "feat/example",
+        task: "work",
+        resumed: false,
+      }),
+      event(12, {
+        source: "cli",
+        type: "agent.exited",
+        agent: "reviewer",
+        attempt: 1,
+        status: "failed",
+        exit_code: 1,
+        recovered: false,
+      }),
+      status("work", "checking", 13),
+    ];
+    const steps = buildRunDetail(snapshot(events), { until: 0 }).flow_steps;
+    expect(steps).toEqual([
+      {
+        index: 1,
+        at: at(0),
+        type: "task.added",
+        task: "work",
+        title: "Task work",
+        owner: "host",
+      },
+      {
+        index: 2,
+        at: at(1),
+        type: "agent.dispatched",
+        task: "work",
+        kind: "codex",
+        resumed: false,
+      },
+      {
+        index: 4,
+        at: at(3),
+        type: "agent.dispatched",
+        kind: "codex",
+        resumed: true,
+      },
+      {
+        index: 5,
+        at: at(4),
+        type: "agent.exited",
+        task: "work",
+        kind: "codex",
+        status: "succeeded",
+      },
+      { index: 6, at: at(5), type: "agent.exited", status: "succeeded" },
+      { index: 7, at: at(6), type: "agent.exited", status: "succeeded" },
+      {
+        index: 8,
+        at: at(7),
+        type: "task.status",
+        task: "work",
+        status: "done",
+        verdict: "passed",
+        note: "Checked",
+      },
+      {
+        index: 9,
+        at: at(8),
+        type: "task.status",
+        task: "work",
+        status: "rework",
+        by: "review",
+      },
+      {
+        index: 10,
+        at: at(9),
+        type: "phase.marked",
+        phase: "review",
+        note: "Review",
+      },
+      { index: 11, at: at(10), type: "phase.marked", phase: "ci" },
+      {
+        index: 12,
+        at: at(11),
+        type: "agent.dispatched",
+        task: "work",
+        kind: "claude",
+        resumed: false,
+      },
+      {
+        index: 13,
+        at: at(12),
+        type: "agent.exited",
+        task: "work",
+        kind: "claude",
+        status: "failed",
+      },
+      {
+        index: 14,
+        at: at(13),
+        type: "task.status",
+        task: "work",
+        status: "checking",
+      },
+    ]);
+    expect(JSON.parse(JSON.stringify(steps))).toStrictEqual(steps);
+  });
+
   it("projects all nine event types, dependencies, task order and lane metadata", () => {
     const events = fixture();
     expect(new Set(events.map((entry) => entry.type)).size).toBe(9);
@@ -338,6 +573,12 @@ describe("board model", () => {
     ]);
     expect(detail.files).toEqual([".fenrir/runs/example/plan.md"]);
     expect(detail.as_of).toBeNull();
+    expect(detail.reworks).toEqual([]);
+    for (const task of detail.tasks) {
+      expect(task.verdict).toBeNull();
+      expect(task.verdict_at).toBeNull();
+      expect(task.sent_back_by).toBeNull();
+    }
     expect(events).toEqual(original);
   });
 

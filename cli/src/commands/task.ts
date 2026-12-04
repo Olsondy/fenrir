@@ -6,6 +6,7 @@ import {
   phaseSchema,
   type TaskStatus,
   taskStatusSchema,
+  taskVerdictSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { isInside } from "../run/paths.js";
@@ -27,6 +28,8 @@ export interface TaskSetOptions {
   run?: string;
   note?: string;
   ref?: string;
+  verdict?: string;
+  by?: string;
 }
 
 export interface MarkOptions {
@@ -114,6 +117,27 @@ export async function taskSet(
     );
   }
   const next: TaskStatus = parsed.data;
+  if (options.verdict !== undefined && next !== "done") {
+    throw new Error('--verdict is only valid with status "done".');
+  }
+  const verdict =
+    options.verdict === undefined
+      ? undefined
+      : taskVerdictSchema.safeParse(options.verdict);
+  if (verdict && !verdict.success) {
+    throw new Error(
+      `Invalid verdict "${options.verdict}". Use one of: passed, needs_changes.`,
+    );
+  }
+  if (options.by !== undefined) {
+    if (next !== "rework") {
+      throw new Error('--by is only valid with status "rework".');
+    }
+    validateId(options.by, "task");
+    if (options.by === task) {
+      throw new Error(`Task "${task}" cannot be sent back by itself.`);
+    }
+  }
   if ((next === "failed" || next === "dropped") && !options.note?.trim()) {
     throw new Error(`Status "${next}" needs --note with the reason.`);
   }
@@ -130,6 +154,14 @@ export async function taskSet(
         `Unknown task "${task}" in run "${run}". Add it with fenrir task add.`,
       );
     }
+    if (
+      options.by !== undefined &&
+      !tasks.some((entry) => entry.id === options.by)
+    ) {
+      throw new Error(
+        `Unknown --by task "${options.by}" in run "${run}". Add it first.`,
+      );
+    }
     await appendEvent(root, run, {
       source: "host",
       type: "task.status",
@@ -137,6 +169,8 @@ export async function taskSet(
       status: next,
       ...(options.note?.trim() ? { note: options.note } : {}),
       ...(ref === undefined ? {} : { ref }),
+      ...(verdict?.success ? { verdict: verdict.data } : {}),
+      ...(options.by === undefined ? {} : { by: options.by }),
     });
   });
   return `Task ${task} is ${next} in run ${run}.`;

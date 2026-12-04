@@ -30,6 +30,7 @@ import { within } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
 const loader = import.meta.resolve("tsx");
+const cliFile = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const appender = fileURLToPath(
   new URL("./fixtures/append-events.ts", import.meta.url),
 );
@@ -179,6 +180,35 @@ describe("task reducer", () => {
     }) satisfies RunEvent;
   const cli = { run: "r", source: "cli", agent: "agent-1" } as const;
 
+  it("keeps the latest verdict until a new dispatch and preserves creation time", () => {
+    const events: RunEvent[] = [added("review", 1)];
+    expect(reduceTasks(events)[0]).toMatchObject({
+      verdict: null,
+      created_at: at(1),
+    });
+    events.push({ ...set("review", 2, "done"), verdict: "needs_changes" });
+    events.push(set("review", 3, "rework"));
+    expect(reduceTasks(events)[0]?.verdict).toBe("needs_changes");
+    events.push({ ...set("review", 4, "done"), verdict: "passed" });
+    expect(reduceTasks(events)[0]?.verdict).toBe("passed");
+    events.push({
+      ...cli,
+      at: at(5),
+      type: "agent.dispatched",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/x",
+      task: "review",
+      resumed: false,
+    });
+    expect(reduceTasks(events)[0]).toMatchObject({
+      verdict: null,
+      created_at: at(1),
+      status: "running",
+    });
+  });
+
   it("moves a task from planned to done through an agent attempt", () => {
     const events: RunEvent[] = [added("plan", 1), added("card", 2, ["plan"])];
     const statuses = (list: RunEvent[]) =>
@@ -276,6 +306,132 @@ describe("task reducer", () => {
 });
 
 describe("task and mark commands", () => {
+  it("registers and forwards verdict and send-back flags through the CLI", async () => {
+    await taskAdd("x", { run: "r", title: "Work", owner: "host" }, root);
+    await taskAdd("y", { run: "r", title: "Review", owner: "host" }, root);
+    for (const verdict of ["needs_changes", "passed"]) {
+      await exec(
+        process.execPath,
+        [
+          "--import",
+          loader,
+          cliFile,
+          "task",
+          "set",
+          "y",
+          "done",
+          "--run",
+          "r",
+          "--verdict",
+          verdict,
+        ],
+        { cwd: root },
+      );
+      expect((await readEvents(root, "r")).at(-1)).toMatchObject({
+        type: "task.status",
+        task: "y",
+        status: "done",
+        verdict,
+      });
+    }
+    await exec(
+      process.execPath,
+      [
+        "--import",
+        loader,
+        cliFile,
+        "task",
+        "set",
+        "x",
+        "rework",
+        "--run",
+        "r",
+        "--by",
+        "y",
+        "--note",
+        "why",
+      ],
+      { cwd: root },
+    );
+    const last = (await readEvents(root, "r")).at(-1);
+    expect(last).toMatchObject({
+      task: "x",
+      status: "rework",
+      by: "y",
+      note: "why",
+    });
+    expect(last).not.toHaveProperty("verdict");
+    await taskSet("x", "done", { run: "r" }, root);
+    const plain = (await readEvents(root, "r")).at(-1);
+    expect(plain).not.toHaveProperty("by");
+    expect(plain).not.toHaveProperty("verdict");
+  });
+
+  it.each<[string, string[], string]>([
+    [
+      "ready",
+      ["--verdict", "passed"],
+      '--verdict is only valid with status "done".',
+    ],
+    [
+      "done",
+      ["--verdict", "unknown"],
+      'Invalid verdict "unknown". Use one of: passed, needs_changes.',
+    ],
+    ["done", ["--by", "y"], '--by is only valid with status "rework".'],
+    [
+      "rework",
+      ["--by", "../y"],
+      'Invalid task id "../y". Use 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.',
+    ],
+    ["rework", ["--by", "x"], 'Task "x" cannot be sent back by itself.'],
+    [
+      "rework",
+      ["--by", "y"],
+      'Unknown --by task "y" in run "r". Add it first.',
+    ],
+  ])(
+    "rejects %s %j with exit 1 and an unchanged log",
+    async (status, flags, message) => {
+      await taskAdd("x", { run: "r", title: "Work", owner: "host" }, root);
+      await taskAdd(
+        "y",
+        { run: "other", title: "Other run", owner: "host" },
+        root,
+      );
+      const before = await readFile(eventsFile(root, "r"), "utf8");
+      await expect(
+        exec(
+          process.execPath,
+          [
+            "--import",
+            loader,
+            cliFile,
+            "task",
+            "set",
+            "x",
+            status,
+            "--run",
+            "r",
+            ...flags,
+          ],
+          { cwd: root },
+        ),
+      ).rejects.toMatchObject({ code: 1, stderr: `${message}\n` });
+      expect(await readFile(eventsFile(root, "r"), "utf8")).toBe(before);
+    },
+  );
+
+  it("lists verdict and send-back options in task set help", async () => {
+    const { stdout } = await exec(
+      process.execPath,
+      ["--import", loader, cliFile, "task", "set", "--help"],
+      { cwd: root },
+    );
+    expect(stdout).toContain("--verdict <verdict>");
+    expect(stdout).toContain("--by <task>");
+  });
+
   it("records tasks, statuses and phases before the first dispatch", async () => {
     await mark("plan", { run: "r1", note: "starting" }, root);
     await taskAdd(
