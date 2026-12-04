@@ -4,8 +4,10 @@ import {
   type ActivityEntry,
   type AgentLane,
   type Decision,
+  type FlowStep,
   laneActivityLimit,
   type PhaseEntry,
+  type ReworkRecord,
   type RunDetail,
   type RunSnapshot,
   type RunStatus,
@@ -217,6 +219,70 @@ function countTasks(tasks: RunDetail["tasks"]): TaskCounts {
   return counts;
 }
 
+function flowSteps(events: readonly RunEvent[]): FlowStep[] {
+  const dispatches = new Map<
+    string,
+    Extract<RunEvent, { type: "agent.dispatched" }>
+  >();
+  const steps: FlowStep[] = [];
+  for (const [position, event] of events.entries()) {
+    const base = { index: position + 1, at: event.at };
+    switch (event.type) {
+      case "task.added":
+        steps.push({
+          ...base,
+          type: event.type,
+          task: event.task,
+          title: event.title,
+          owner: event.owner,
+        });
+        break;
+      case "task.status":
+        steps.push({
+          ...base,
+          type: event.type,
+          task: event.task,
+          status: event.status,
+          ...(event.note === undefined ? {} : { note: event.note }),
+          ...(event.verdict === undefined ? {} : { verdict: event.verdict }),
+          ...(event.by === undefined ? {} : { by: event.by }),
+        });
+        break;
+      case "agent.dispatched":
+        dispatches.set(`${event.agent}#${event.attempt}`, event);
+        steps.push({
+          ...base,
+          type: event.type,
+          ...(event.task === null ? {} : { task: event.task }),
+          kind: event.kind,
+          resumed: event.resumed,
+        });
+        break;
+      case "agent.exited": {
+        const dispatch = dispatches.get(`${event.agent}#${event.attempt}`);
+        steps.push({
+          ...base,
+          type: event.type,
+          status: event.status,
+          ...(!dispatch || dispatch.task === null
+            ? {}
+            : { task: dispatch.task, kind: dispatch.kind }),
+        });
+        break;
+      }
+      case "phase.marked":
+        steps.push({
+          ...base,
+          type: event.type,
+          phase: event.phase,
+          ...(event.note === undefined ? {} : { note: event.note }),
+        });
+        break;
+    }
+  }
+  return steps;
+}
+
 export function buildRunDetail(
   snapshot: RunSnapshot,
   options?: { until?: number },
@@ -239,6 +305,43 @@ export function buildRunDetail(
   }
   const lanes = eventLanes(events, snapshot);
   if (!limited) fallback(lanes, snapshot, warnings);
+  const metadata = new Map<
+    string,
+    { order: number; verdict_at: string | null; sent_back_by: string | null }
+  >();
+  const reworks: ReworkRecord[] = [];
+  let order = 0;
+  for (const [position, event] of events.entries()) {
+    if (event.type === "task.added") {
+      if (!metadata.has(event.task)) {
+        metadata.set(event.task, {
+          order,
+          verdict_at: null,
+          sent_back_by: null,
+        });
+      }
+      order++;
+    } else if (event.type === "task.status") {
+      const task = metadata.get(event.task);
+      if (!task) continue;
+      if (event.verdict !== undefined) task.verdict_at = event.at;
+      if (event.status === "rework" && event.by !== undefined) {
+        task.sent_back_by = event.by;
+        if (metadata.has(event.by)) {
+          reworks.push({
+            index: position + 1,
+            at: event.at,
+            from: event.by,
+            to: event.task,
+            note: event.note ?? null,
+          });
+        }
+      }
+    } else if (event.type === "agent.dispatched" && event.task !== null) {
+      const task = metadata.get(event.task);
+      if (task) task.verdict_at = null;
+    }
+  }
   const tasks = reduceTasks(events)
     .map((task) => {
       const taskLanes = lanes.filter((lane) => lane.task === task.id);
@@ -262,6 +365,11 @@ export function buildRunDetail(
         note: task.note,
         attempts: task.attempts,
         updated_at: task.updated_at,
+        verdict: task.verdict,
+        verdict_at: metadata.get(task.id)?.verdict_at ?? null,
+        sent_back_by: metadata.get(task.id)?.sent_back_by ?? null,
+        created_at: task.created_at,
+        order: metadata.get(task.id)?.order ?? 0,
         refs,
         lanes: taskLanes.map((lane) => lane.key),
         current_lane:
@@ -342,6 +450,8 @@ export function buildRunDetail(
     decisions: decisions.reverse().slice(0, 3),
     event_count: snapshot.events.length,
     as_of: limited ? (events.at(-1)?.at ?? null) : null,
+    reworks,
+    flow_steps: flowSteps(snapshot.events),
   };
 }
 

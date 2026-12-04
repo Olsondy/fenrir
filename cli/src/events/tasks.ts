@@ -1,4 +1,4 @@
-import type { RunEvent, TaskStatus } from "./schema.js";
+import type { RunEvent, TaskStatus, TaskVerdict } from "./schema.js";
 
 export interface TaskAttempt {
   agent: string;
@@ -15,6 +15,8 @@ export interface Task {
   note: string | null;
   ref: string | null;
   attempts: TaskAttempt[];
+  verdict: TaskVerdict | null;
+  created_at: string;
   updated_at: string;
 }
 
@@ -51,6 +53,8 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
             note: null,
             ref: null,
             attempts: [],
+            verdict: null,
+            created_at: event.at,
             updated_at: event.at,
           });
         }
@@ -59,6 +63,7 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
         update(event.task, event.at, (task) => ({
           ...task,
           status: event.status,
+          verdict: event.verdict ?? task.verdict,
           note: event.note ?? null,
           ref: event.ref ?? task.ref,
         }));
@@ -69,6 +74,7 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
         update(event.task, event.at, (task) => ({
           ...task,
           status: "running",
+          verdict: null,
           note: null,
           attempts: [
             ...task.attempts,

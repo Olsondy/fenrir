@@ -63,12 +63,14 @@ The event log shows the user where the work is and what is still open. The CLI r
 - Mark each phase when you enter it: `fenrir mark --run <id> <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
 - Register a task before work on it starts: `fenrir task add --run <id> <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
   - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
-  - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role), CI, merge.
+  - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role).
+  - When a review passes: CI (`--after` the passing review) and merge (`--after` CI). Not earlier: a task's `after` cannot change once it is registered.
   - Later: each correction, review cycle and CI fix when it appears.
 - Every dispatch passes `--task <task>`. A resume stays on its task.
 - Update status with `fenrir task set --run <id> <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
-  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note`;
+  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--by <the task that checked it>` and `--note`;
+  - a review task, once you have read the reviewer's verdict: `done --verdict passed` or `done --verdict needs_changes`;
   - while you wait for the user: `waiting-user`;
   - `failed` or `dropped` with `--note` giving the reason.
 - Pass `--ref <file>` to point at the evidence: plan, prototype, card, receipt, review.
@@ -136,7 +138,7 @@ On the worker's `watch` event:
 1. Copy its final message to `receipts/<n>-<slug>.md`.
 2. Read the worktree diff and check it against the card's acceptance criteria and sibling list.
 3. Run the verification commands yourself. The worker's claims are not evidence.
-4. Small gaps: fix them yourself. A wrong approach: resume the worker with the specific correction:
+4. Small gaps: fix them yourself. A wrong approach: record it with `fenrir task set --run <id> <card-task> rework --by <receipt-task> --note <what is wrong>`, then resume the worker with the specific correction:
 
    ```bash
    fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file <correction> --resume <agent>
@@ -159,8 +161,9 @@ Before every review dispatch, commit every intended change (host edits, worker c
    fenrir watch --run <id>
    ```
 
-3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked).
-4. `needs_changes` → fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
+3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`.
+4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
+   `passed` → register CI and merge (§2.1) and go to §6.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options.
 
 ### Correction becomes a guard

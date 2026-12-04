@@ -213,6 +213,8 @@ fenrir mark --run example plan
 fenrir task add --run example card-1 --title "Activity parsers" --owner worker --after plan
 fenrir task set --run example card-1 done --ref .fenrir/runs/example/receipts/1-parsers.md
 fenrir task set --run example review-1 dropped --note "Superseded by cycle 2"
+fenrir task set --run example review-2 done --verdict needs_changes
+fenrir task set --run example card-1 rework --by review-2 --note "Handle partial lines"
 ```
 
 Each run has an append-only event log, `.fenrir/runs/<id>/events.jsonl`: one
@@ -228,7 +230,7 @@ state, agent state and the workflow phase are computed from it.
 | `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered` | monitor; dispatch on a failed start; watch on recovery |
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
-| `host` | `task.status` | `task`, `status`, `note?`, `ref?` | `fenrir task set` |
+| `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
 | `host` | `phase.marked` | `phase`, `note?` | `fenrir mark` |
 
 Activity is the adapter's normalized view of the vendor stream (see
@@ -261,6 +263,14 @@ records a status: `planned`, `ready`, `running`, `checking`, `rework`,
 `waiting-user`, `done`, `failed` or `dropped`. `failed` and `dropped` require
 `--note`. `--ref <path>` is resolved from the caller's directory, must be inside
 the project and is stored project-relative with forward slashes.
+
+`--verdict passed|needs_changes` records a review outcome and is only valid
+with status `done`. The latest recorded verdict persists when a later status
+omits it; a new dispatch for that task clears it. `--by <task>` names the task
+whose check sent this task back and is only valid with status `rework`. It
+must be a valid task id, differ from the task being updated, and already be
+registered in the same run. Invalid flags exit 1 without appending an event.
+The `task.status` event includes `verdict` and `by` only when supplied.
 
 A task's status is the last of:
 
@@ -299,8 +309,28 @@ run: the phase strip, anything waiting for the user, the tasks as a graph by
 owner and dependency, the task list (open work first), one lane per agent
 attempt with its live activity, the run's files, the latest decisions (notes
 from `fenrir task set --note` and `fenrir mark --note`) and a caption narrating
-the latest step. Replay steps through a run's events from the start. Runs
-without an event log show their agents from `run.json`.
+the latest step. Runs without an event log show their agents from `run.json`.
+
+- Graph: one lane per owner (`user` and `host` first, then roles in order of
+  first registration, each with the agent kind it ran), one column per
+  dependency depth. Nodes keep their place as their status changes. An edge
+  from a review closed with `--verdict needs_changes` to a task registered
+  after the review's agent was dispatched (after the verdict when no agent ran
+  it) is drawn as sent back; with `--verdict passed`, as passed.
+  A `rework` recorded with `--by` draws an arc from the judging task back to
+  the reworked one, faded once that task is done. From the second attempt a
+  node shows its attempt count; a node whose latest agent attempt failed is
+  outlined as failed until the host decides. Runs recorded before `--verdict`
+  and `--by` existed show ordinary edges.
+- Transitions: when a live update or a replay step changes the graph, new
+  tasks fade in, finished ones confirm, failed attempts flash, and a dot
+  travels along each edge the work passes and along a new send-back. They are
+  skipped on the first view of a run, run switches, jumps in the replay, with
+  motion set to still, with reduced motion, and while the tab is hidden.
+- Replay: steps through the run's workflow events (tasks, statuses, agent
+  dispatches and exits, phases) from the start, keeping the whole run's
+  layout; play or pause (also Space), step back or forward, drag the position,
+  speed `1×`, `2×` or `4×`. The caption describes each step.
 
 - Port: `4317` by default; if it is taken, a free port is used. An explicit
   `--port` that is taken is an error (exit 1). `--port 0` picks a free port.

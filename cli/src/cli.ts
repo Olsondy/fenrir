@@ -75,6 +75,11 @@ task
     "Reason or context (required for failed and dropped)",
   )
   .option("--ref <path>", "File with the evidence, inside the project")
+  .option(
+    "--verdict <verdict>",
+    "Review outcome for done: passed or needs_changes",
+  )
+  .option("--by <task>", "Registered task sending this task back (rework only)")
   .option("--run <id>", "Run id (defaults to the current run)")
   .action(async (id: string, value: string, options) =>
     console.log(await taskSet(id, value, options)),

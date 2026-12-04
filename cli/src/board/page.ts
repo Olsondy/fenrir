@@ -2,6 +2,7 @@
 // network requests other than this server's own API). Everything rendered from
 // run data goes through DOM APIs and textContent; see cli/test/board-page.test.ts.
 
+import { FLOW_SCRIPT, FLOW_STYLE } from "./page-flow.js";
 import { BOARD_STRINGS } from "./strings.js";
 
 const STYLE = String.raw`
@@ -13,7 +14,7 @@ const STYLE = String.raw`
   --run-fill: #ffffff; --run: #0070f3; --done-fill: #ffffff; --done: #0a0a0a;
   --wait-fill: #fff8eb; --wait: #f5a623; --check-fill: #ffffff; --check: #7c7c7c;
   --rework-fill: #fff4ed; --rework: #f76b15; --fail-fill: #fff0f0; --fail: #e5484d;
-  --idle-fill: #f2f2f2; --idle: #c7c7c7; --edge: #d4d4d4; --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --idle-fill: #f2f2f2; --idle: #c7c7c7; --edge: #d4d4d4; --edge-done: #a3a3a3; --pass: #18794e; --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -25,7 +26,7 @@ const STYLE = String.raw`
   --run-fill: #0a0a0a; --run: #3291ff; --done-fill: #0a0a0a; --done: #ededed;
   --wait-fill: rgba(245, 166, 35, 0.10); --check-fill: #0a0a0a; --check: #8f8f8f;
   --rework-fill: rgba(247, 107, 21, 0.10); --fail-fill: rgba(229, 72, 77, 0.10);
-  --idle-fill: #1a1a1a; --idle: #444444; --edge: #333333; --shadow: none;
+  --idle-fill: #1a1a1a; --idle: #444444; --edge: #333333; --edge-done: #5c5c5c; --pass: #4cc38a; --shadow: none;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
@@ -89,43 +90,6 @@ html[data-motion="live"] .phases li.now::before { background-image: linear-gradi
 .ask { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--wait); background: var(--wait-fill); }
 .ask button { border: 1px solid var(--wait); background: var(--panel); border-radius: 8px; padding: 3px 10px; cursor: pointer; font-size: 13px; }
 .warn { margin-top: 10px; font-size: 12px; color: var(--text-2); display: flex; gap: 8px; align-items: center; }
-.flow-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 18px 0; }
-.flow-head .label { padding-top: 8px; }
-.canvas { overflow: auto; padding: 8px 0 0; }
-.canvas svg { display: block; }
-.lane-box { fill: var(--lane-fill); stroke: var(--lane-line); stroke-dasharray: 5 5; }
-.lane-label { font: 600 12px var(--sans); fill: var(--text-2); }
-.lane-label .n { fill: var(--text-3); }
-.edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
-.edge.future { stroke-dasharray: 4 5; opacity: .7; }
-.edge.live { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 7 7; }
-html[data-motion="live"] .edge.live { animation: flow .9s linear infinite; }
-@keyframes flow { to { stroke-dashoffset: -14; } }
-.node { cursor: pointer; }
-.node .box { fill: var(--f); stroke: var(--c); stroke-width: 1.2; }
-.node.planned .box, .node.ready .box, .node.dropped .box { fill: var(--panel); }
-.node.planned .box { stroke-dasharray: 5 4; }
-.node .title { font: 600 13px var(--sans); fill: var(--text); }
-.node .sub { font: 11px var(--mono); fill: var(--text-2); }
-.node.done .title, .node.dropped .title { fill: var(--text-2); }
-.node.sel .box { stroke-width: 2.6; }
-.node .ring { fill: none; stroke: var(--c); stroke-width: 2; opacity: 0; }
-html[data-motion="live"] .node.waiting-user .ring, html[data-motion="live"] .node.running .ring { animation: breathe 2.2s ease-in-out infinite; }
-@keyframes breathe { 0%, 100% { opacity: 0; } 50% { opacity: .55; } }
-.node:focus-visible .box { stroke-width: 3; }
-.card { margin-left: auto; width: min(380px, 50%); padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.card h3 { margin: 0 0 8px; font-size: 12px; color: var(--text-2); font-weight: 500; }
-.card ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.card li { display: grid; grid-template-columns: auto 1fr; gap: 8px; font-size: 12.5px; }
-.card .id { font: 700 12px var(--mono); color: var(--run); white-space: nowrap; }
-.card .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.caption { margin: 10px 18px 16px; padding: 11px 16px; border-radius: 8px; border: 1px solid var(--line); text-align: center; font-size: 14px; min-height: 46px; display: flex; align-items: center; justify-content: center; gap: 10px; }
-.caption .step { font: 700 12px var(--sans); color: var(--accent); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); white-space: nowrap; }
-.caption .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html[data-motion="live"] .caption .what { animation: rise .35s ease-out; }
-@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.replay { display: flex; align-items: center; gap: 10px; margin: 0 18px 14px; font: 11.5px var(--mono); color: var(--text-2); }
-.replay input { flex: 1; accent-color: var(--accent); }
 .lower { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 16px; align-items: start; }
 .tasks { padding: 14px 0 6px; }
 .tasks .label { padding: 0 18px 10px; }
@@ -206,7 +170,7 @@ function tr(key, vars) {
   return text;
 }
 const labels = (prefix) => new Proxy({}, { get: (_, key) => tr(prefix + "." + String(key)) });
-const PHASE_LABEL = labels("phase"), TASK_LABEL = labels("task"), RUN_LABEL = labels("run"), LANE_LABEL = labels("lane"), VERB = labels("verb"), KIND_LABEL = labels("kind"), STATE_LABEL = labels("state");
+const PHASE_LABEL = labels("phase"), TASK_LABEL = labels("task"), RUN_LABEL = labels("run"), LANE_LABEL = labels("lane"), VERB = labels("verb"), KIND_LABEL = labels("kind"), STATE_LABEL = labels("state"), VERDICT_LABEL = labels("verdict"), OWNER_LABEL = labels("owner"), EDGE_LABEL = labels("edge");
 const LANE_TOKEN = { starting: "running", running: "running", succeeded: "done", failed: "failed" };
 const ICONS = {
   done: "M4 8.5l2.5 2.5L12 5.5", running: "M5.5 4.5v7l6-3.5z", checking: "M7 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM9.6 9.6L12.5 12.5",
@@ -217,6 +181,7 @@ const ICONS = {
   message: "M3.5 4.5h9v6h-5l-3 2.5v-2.5h-1z",
   sun: "M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1",
   wave: "M1.5 8c1.5-3 3-3 4.5 0s3 3 4.5 0 3-3 4.5 0", play: "M5 3.5v9l7.5-4.5z", pause: "M5.5 4v8M10.5 4v8",
+  prev: "M10 3.5L5.5 8l4.5 4.5", next: "M6 3.5L10.5 8 6 12.5",
 };
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -276,7 +241,7 @@ function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" 
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------
-const ui = { overview: null, run: null, detail: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null };
+const ui = { overview: null, run: null, detail: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
 function connect() {
   if (ui.source) ui.source.close();
   const source = new EventSource("/api/events" + (ui.run ? "?run=" + encodeURIComponent(ui.run) : ""));
@@ -295,11 +260,12 @@ function connect() {
     const detail = JSON.parse(e.data);
     if (detail.summary.id !== ui.run) return;
     ui.detail = detail;
-    if (!ui.replay) render();
+    // A live update may animate what changed; other renders only redraw.
+    if (!ui.replay) render(true);
   });
 }
 function selectRun(id) {
-  ui.run = id; ui.detail = null; ui.task = null; stopReplay();
+  ui.run = id; ui.detail = null; ui.task = null; stopReplay(); resetEffects();
   history.replaceState(null, "", "#run=" + encodeURIComponent(id));
   connect();
   render();
@@ -346,7 +312,8 @@ function caption(d) {
 function nowFor(d) { return d && d.as_of ? Date.parse(d.as_of) : Date.now(); }
 
 // ---------- render ----------
-function render() {
+/** Rebuilds the view; arm lets the graph animate what changed since it was last shown. */
+function render(arm) {
   renderRail();
   renderConn();
   const main = document.getElementById("main");
@@ -358,7 +325,7 @@ function render() {
   }
   if (!d) { put(main, h("div", { class: "panel empty" }, h("p", {}, tr("loading")))); return; }
   if (ui.task && !d.tasks.some((t) => t.id === ui.task)) ui.task = null;
-  put(main, renderTop(d), d.tasks.length || d.event_count || ui.replay ? renderFlow(d) : null, renderLower(d));
+  put(main, renderTop(d), d.tasks.length || d.event_count || ui.replay ? renderFlow(d, arm === true) : null, renderLower(d));
 }
 function renderRail() {
   document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
@@ -396,107 +363,6 @@ function renderTop(d) {
       sum.waiting.map((t) => h("button", { onclick: () => { ui.task = t.id; render(); } }, t.title))) : null,
     sum.warnings.map((w) => h("div", { class: "warn", role: "status" }, h("span", { class: "tok bare s-rework" }, icon("rework")), w)));
 }
-function owners(tasks) {
-  const seen = [];
-  for (const o of ["user", "host"]) if (tasks.some((t) => t.owner === o)) seen.push(o);
-  for (const t of tasks.slice().sort((a, b) => a.updated_at.localeCompare(b.updated_at))) if (!seen.includes(t.owner)) seen.push(t.owner);
-  return seen;
-}
-function depthOf(tasks) {
-  const byId = new Map(tasks.map((t) => [t.id, t])), depth = new Map();
-  const visit = (t, path) => {
-    if (depth.has(t.id)) return depth.get(t.id);
-    if (path.has(t.id)) return 0;
-    path.add(t.id);
-    const d = t.after.reduce((m, id) => byId.has(id) ? Math.max(m, visit(byId.get(id), path) + 1) : m, 0);
-    depth.set(t.id, d);
-    return d;
-  };
-  for (const t of tasks) visit(t, new Set());
-  return depth;
-}
-function renderFlow(d) {
-  return flowPanel(d, d.tasks.length ? renderGraph(d) : h("div", { class: "muted" }, tr("noTasks")));
-}
-function renderGraph(d) {
-  const W = 212, H = 60, CX = 64, RY = 14, PAD = 34, LEFT = 24, TOP = 8;
-  const depth = depthOf(d.tasks), laneOwners = owners(d.tasks), cell = new Map();
-  for (const t of d.tasks.slice().sort((a, b) => a.updated_at.localeCompare(b.updated_at))) {
-    const key = t.owner + "|" + depth.get(t.id);
-    cell.set(key, (cell.get(key) || []).concat(t));
-  }
-  const rows = new Map(laneOwners.map((o) => [o, Math.max(1, ...[...cell.entries()].filter(([k]) => k.startsWith(o + "|")).map(([, v]) => v.length))]));
-  const cols = Math.max(...d.tasks.map((t) => depth.get(t.id))) + 1;
-  const pos = new Map(), laneY = new Map();
-  let y = TOP;
-  for (const o of laneOwners) {
-    laneY.set(o, y);
-    for (const [k, list] of cell) {
-      if (!k.startsWith(o + "|")) continue;
-      const col = Number(k.split("|")[1]);
-      list.forEach((t, i) => pos.set(t.id, { x: LEFT + 16 + col * (W + CX), y: y + PAD + i * (H + RY) }));
-    }
-    y += PAD + rows.get(o) * (H + RY) + 10;
-  }
-  const width = LEFT * 2 + 32 + cols * (W + CX) - CX, height = y + 8;
-  const svg = s("svg", { width, height, viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": tr("graphAria") },
-    s("defs", {},
-      s("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0,1 L9,5 L0,9 z", fill: "var(--edge)" })),
-      s("marker", { id: "arrow-live", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0,1 L9,5 L0,9 z", fill: "var(--accent)" }))));
-  const labels = s("g", {});
-  laneOwners.forEach((o, i) => {
-    const ly = laneY.get(o);
-    svg.append(s("rect", { class: "lane-box", x: LEFT, y: ly, width: width - LEFT * 2, height: PAD + rows.get(o) * (H + RY) - 4, rx: 10 }));
-    labels.append(s("text", { class: "lane-label", x: LEFT + 16, y: ly + 21 }, s("tspan", { class: "n" }, String(i + 1).padStart(2, "0") + " / "), o));
-  });
-  const byId = new Map(d.tasks.map((t) => [t.id, t]));
-  for (const t of d.tasks) for (const dep of t.after) {
-    const a = pos.get(dep), b = pos.get(t.id);
-    if (!a || !b) continue;
-    const live = ["running", "waiting-user", "checking"].includes(t.status) && byId.get(dep) && byId.get(dep).status === "done";
-    const future = t.status === "planned" || t.status === "ready";
-    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x - 2, y2 = b.y + H / 2, mx = x1 + CX / 2, r = Math.min(10, Math.abs(y2 - y1) / 2), dir = Math.sign(y2 - y1);
-    const path = y1 === y2 ? "M" + x1 + "," + y1 + " H" + x2
-      : "M" + x1 + "," + y1 + " H" + (mx - r) + " Q" + mx + "," + y1 + " " + mx + "," + (y1 + dir * r) + " V" + (y2 - dir * r) + " Q" + mx + "," + y2 + " " + (mx + r) + "," + y2 + " H" + x2;
-    svg.append(s("path", { class: "edge" + (live ? " live" : future ? " future" : ""), d: path, "marker-end": live ? "url(#arrow-live)" : "url(#arrow)" }));
-  }
-  for (const t of d.tasks) {
-    const p = pos.get(t.id);
-    const ic = icon(t.status);
-    for (const [k, v] of Object.entries({ x: W - 26, y: 10, width: 16, height: 16, style: "color: var(--c)" })) ic.setAttribute(k, String(v));
-    svg.append(s("g", { class: "node s-" + t.status + " " + t.status + (t.id === ui.task ? " sel" : ""), transform: "translate(" + p.x + "," + p.y + ")",
-      tabindex: 0, role: "button", "aria-label": t.title + ", " + TASK_LABEL[t.status],
-      onclick: () => { ui.task = t.id; render(); }, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ui.task = t.id; render(); } } },
-      s("title", {}, t.title + " · " + TASK_LABEL[t.status]),
-      s("rect", { class: "ring", x: -5, y: -5, width: W + 10, height: H + 10, rx: 12 }),
-      s("rect", { class: "box", width: W, height: H, rx: 8 }),
-      s("text", { class: "title", x: 14, y: 25 }, short(t.title, 21)),
-      s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16)), ic));
-  }
-  svg.append(labels);
-  const canvas = h("div", { class: "canvas" }, svg);
-  canvas.addEventListener("scroll", () => labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)"));
-  const open = d.tasks.filter((t) => t.status !== "done" && t.status !== "dropped").map((t) => pos.get(t.id).x);
-  const focus = () => {
-    canvas.scrollLeft = open.length ? Math.max(0, Math.min(...open) - W - CX) : canvas.scrollWidth;
-    labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)");
-  };
-  requestAnimationFrame(focus);
-  return canvas;
-}
-function flowPanel(d, canvas) {
-  const cap = caption(d);
-  return h("section", { class: "panel", "aria-label": tr("workflow") },
-    h("div", { class: "flow-head" }, h("h2", { class: "label" }, tr("workflow")),
-      d.event_count ? h("button", { class: "tool", style: "margin-left:8px", "data-play": true, "aria-pressed": ui.playing ? "true" : "false", onclick: togglePlay }, icon(ui.playing ? "pause" : "play"), ui.playing ? tr("pause") : tr("replay")) : null,
-      d.decisions.length ? h("aside", { class: "card", "aria-label": tr("decisionsAria") }, h("h3", {}, tr("decisions")),
-        h("ol", {}, d.decisions.map((x) => h("li", {}, h("span", { class: "id" }, x.ref), h("span", { class: "txt", title: x.note }, x.note))))) : null),
-    canvas,
-    ui.replay ? h("div", { class: "replay" }, h("span", {}, d.as_of ? clock(d.as_of) : "–"),
-      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { if (ui.playing) { pausePlay(); showPaused(); } else ui.seekSeq += 1; e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seekFromScrubber(Number(e.target.value)) }),
-      h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, tr("backToLive"))) : null,
-    h("div", { class: "caption", "aria-live": "polite" }, cap.step ? h("span", { class: "step" }, cap.step) : null, h("span", { class: "what" }, cap.text)));
-}
 function laneByKey(d, key) { return d.lanes.find((l) => l.key === key) || null; }
 function renderLower(d) {
   const now = nowFor(d);
@@ -524,6 +390,8 @@ function renderSide(d) {
       h("dt", {}, tr("fact.status")), h("dd", {}, tok(task.status, TASK_LABEL[task.status])),
       h("dt", {}, tr("fact.owner")), h("dd", { class: "mono" }, task.owner),
       task.after.length ? [h("dt", {}, tr("fact.after")), h("dd", { class: "mono" }, task.after.join(", "))] : null,
+      task.verdict ? [h("dt", {}, tr("fact.verdict")), h("dd", {}, tok(task.verdict === "passed" ? "done" : "rework", VERDICT_LABEL[task.verdict]))] : null,
+      task.sent_back_by ? [h("dt", {}, tr("fact.sentBy")), h("dd", { class: "mono" }, task.sent_back_by)] : null,
       task.note ? [h("dt", {}, tr("fact.note")), h("dd", {}, task.note)] : null));
     if (task.refs.length) body.append(h("div", { class: "files" }, task.refs.map((p) => fileChip(d, p))));
   } else if (d.files.length) {
@@ -588,54 +456,9 @@ function applyLang() {
   document.querySelector(".rail").setAttribute("aria-label", tr("runs"));
   document.getElementById("sheet").setAttribute("aria-label", tr("file"));
 }
-function pausePlay() {
-  if (ui.playTimer) clearTimeout(ui.playTimer);
-  ui.playTimer = null;
-  ui.playing = null;
-  // An answer still in flight belongs to the playback that was just paused.
-  ui.seekSeq += 1;
-}
-/** Shows the replay button as paused without rebuilding the view (used while the scrubber is dragged). */
-function showPaused() {
-  const button = document.querySelector("[data-play]");
-  if (!button) return;
-  button.setAttribute("aria-pressed", "false");
-  put(button, icon("play"), tr("replay"));
-}
-function seekFromScrubber(until) {
-  const seq = ui.seekSeq + 1, run = ui.run;
-  seek(until).catch(() => {
-    // Only the latest request for this run may end the replay.
-    if (seq === ui.seekSeq && run === ui.run) { stopReplay(); render(); }
-  });
-}
-function stopReplay() { pausePlay(); ui.seekSeq += 1; ui.replay = null; }
-/** Shows the run as of event until; an answer overtaken by a newer request, a run switch or leaving replay is dropped. */
-async function seek(until) {
-  const seq = ++ui.seekSeq, run = ui.run;
-  const detail = await loadAt(until);
-  if (seq !== ui.seekSeq || run !== ui.run) return false;
-  ui.replay = { until, detail };
-  render();
-  return true;
-}
-async function togglePlay() {
-  if (ui.playing) { pausePlay(); render(); return; }
-  const total = (ui.replay ? ui.replay.detail : ui.detail).event_count;
-  let until = ui.replay && ui.replay.until < total ? ui.replay.until : 0;
-  const token = {};
-  ui.playing = token;
-  const step = async () => {
-    until += 1;
-    let shown = false;
-    try { shown = await seek(until); } catch (err) { if (ui.playing === token) { stopReplay(); render(); } return; }
-    if (ui.playing !== token || !shown) return;
-    if (until < total) ui.playTimer = setTimeout(step, 260);
-    else { ui.playing = null; render(); }
-  };
-  ui.playTimer = setTimeout(step, 0);
-  render();
-}
+`;
+
+const INIT = String.raw`
 const stored = (() => { try { return localStorage.getItem("fenrir-board-theme"); } catch (e) { return null; } })();
 document.documentElement.setAttribute("data-theme", stored || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 document.documentElement.setAttribute("data-motion", matchMedia("(prefers-reduced-motion: reduce)").matches ? "still" : "live");
@@ -659,7 +482,7 @@ const PAGE = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fenrir board</title>
-<style>${STYLE}</style>
+<style>${STYLE}${FLOW_STYLE}</style>
 </head>
 <body>
 <div class="app">
@@ -672,7 +495,7 @@ const PAGE = String.raw`<!doctype html>
 </div>
 <div class="sheet-wrap" id="sheet" role="dialog" aria-modal="true" aria-label="File"></div>
 <script>const STRINGS = ${JSON.stringify(BOARD_STRINGS).replaceAll("<", "\\u003c")};
-${SCRIPT}</script>
+${SCRIPT}${FLOW_SCRIPT}${INIT}</script>
 </body>
 </html>
 `;
