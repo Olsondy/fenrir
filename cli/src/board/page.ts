@@ -287,6 +287,7 @@ function connect() {
     ui.overview = JSON.parse(e.data);
     const ids = ui.overview.runs.map((r) => r.id);
     if (ids.length && !ids.includes(ui.run)) { selectRun(ids.includes(ui.overview.current_run) ? ui.overview.current_run : ids[0]); return; }
+    if (!ids.length && ui.replay) stopReplay();
     // During replay only the run list changes; the replayed view stays as it is.
     if (ui.replay) renderRail(); else render();
   });
@@ -492,7 +493,7 @@ function flowPanel(d, canvas) {
         h("ol", {}, d.decisions.map((x) => h("li", {}, h("span", { class: "id" }, x.ref), h("span", { class: "txt", title: x.note }, x.note))))) : null),
     canvas,
     ui.replay ? h("div", { class: "replay" }, h("span", {}, d.as_of ? clock(d.as_of) : "–"),
-      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { if (ui.playing) { pausePlay(); showPaused(); } e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seekFromScrubber(Number(e.target.value)) }),
+      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { if (ui.playing) { pausePlay(); showPaused(); } else ui.seekSeq += 1; e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seekFromScrubber(Number(e.target.value)) }),
       h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, tr("backToLive"))) : null,
     h("div", { class: "caption", "aria-live": "polite" }, cap.step ? h("span", { class: "step" }, cap.step) : null, h("span", { class: "what" }, cap.text)));
 }
@@ -602,7 +603,11 @@ function showPaused() {
   put(button, icon("play"), tr("replay"));
 }
 function seekFromScrubber(until) {
-  seek(until).catch(() => { stopReplay(); render(); });
+  const seq = ui.seekSeq + 1, run = ui.run;
+  seek(until).catch(() => {
+    // Only the latest request for this run may end the replay.
+    if (seq === ui.seekSeq && run === ui.run) { stopReplay(); render(); }
+  });
 }
 function stopReplay() { pausePlay(); ui.seekSeq += 1; ui.replay = null; }
 /** Shows the run as of event until; an answer overtaken by a newer request, a run switch or leaving replay is dropped. */
@@ -638,7 +643,10 @@ document.addEventListener("visibilitychange", () => document.documentElement.tog
 setInterval(() => { for (const el of document.querySelectorAll("[data-start]")) el.textContent = dur(Date.now() - Number(el.getAttribute("data-start"))); }, 1000);
 const initial = (() => {
   if (!location.hash.startsWith("#run=")) return null;
-  try { return decodeURIComponent(location.hash.slice(5)); } catch (e) { return null; }
+  let id = null;
+  try { id = decodeURIComponent(location.hash.slice(5)); } catch (e) { return null; }
+  // Same rule as run ids on the server; anything else would get the stream refused.
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id) ? id : null;
 })();
 if (initial) ui.run = initial;
 applyLang();
