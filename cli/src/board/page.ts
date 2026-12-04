@@ -2,6 +2,8 @@
 // network requests other than this server's own API). Everything rendered from
 // run data goes through DOM APIs and textContent; see cli/test/board-page.test.ts.
 
+import { BOARD_STRINGS } from "./strings.js";
+
 const STYLE = String.raw`
 :root {
   color-scheme: light;
@@ -191,12 +193,21 @@ html[data-motion="still"] .edge.live { animation: none; }
 const SCRIPT = String.raw`
 "use strict";
 const PHASES = ["plan", "signoff", "build", "review", "ci", "merge"];
-const PHASE_LABEL = { plan: "Plan", signoff: "Sign-off", build: "Build", review: "Review", ci: "CI", merge: "Merge" };
-const TASK_LABEL = { "waiting-user": "Waiting for you", running: "Running", rework: "Rework", checking: "Checking", failed: "Failed", ready: "Ready", planned: "Planned", done: "Done", dropped: "Dropped" };
-const RUN_LABEL = { "waiting-user": "Waiting for you", active: "Active", failed: "Failed", done: "Done", idle: "Idle" };
+const LANG = (() => {
+  let stored = null;
+  try { stored = localStorage.getItem("fenrir-board-lang"); } catch (e) { /* storage may be unavailable */ }
+  if (stored === "en" || stored === "zh") return { value: stored };
+  return { value: (navigator.languages && navigator.languages[0] || navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en" };
+})();
+/** UI text in the current language; {name} placeholders take vars. */
+function tr(key, vars) {
+  let text = (STRINGS[LANG.value] && STRINGS[LANG.value][key]) || STRINGS.en[key] || key;
+  for (const [k, v] of Object.entries(vars || {})) text = text.split("{" + k + "}").join(String(v));
+  return text;
+}
+const labels = (prefix) => new Proxy({}, { get: (_, key) => tr(prefix + "." + String(key)) });
+const PHASE_LABEL = labels("phase"), TASK_LABEL = labels("task"), RUN_LABEL = labels("run"), LANE_LABEL = labels("lane"), VERB = labels("verb");
 const LANE_TOKEN = { starting: "running", running: "running", succeeded: "done", failed: "failed" };
-const LANE_LABEL = { starting: "Starting", running: "Running", succeeded: "Finished", failed: "Failed" };
-const VERB = { command: "ran", file_change: "changed", tool: "used", message: "said" };
 const ICONS = {
   done: "M4 8.5l2.5 2.5L12 5.5", running: "M5.5 4.5v7l6-3.5z", checking: "M7 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM9.6 9.6L12.5 12.5",
   "waiting-user": "M8 4v5M8 11.5v.5", rework: "M4.5 6A4 4 0 1 1 4 9.5M4.5 3v3h3", failed: "M5 5l6 6M11 5l-6 6",
@@ -250,10 +261,10 @@ function dur(ms) {
 function ago(iso, now) {
   if (!iso) return "–";
   const d = (now - Date.parse(iso)) / 1000;
-  if (d < 60) return "just now";
-  if (d < 3600) return Math.floor(d / 60) + "m ago";
-  if (d < 86400) return Math.floor(d / 3600) + "h ago";
-  return Math.floor(d / 86400) + "d ago";
+  if (d < 60) return tr("ago.now");
+  if (d < 3600) return tr("ago.m", { n: Math.floor(d / 60) });
+  if (d < 86400) return tr("ago.h", { n: Math.floor(d / 3600) });
+  return tr("ago.d", { n: Math.floor(d / 86400) });
 }
 function clock(iso) { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); }
 function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" : text; }
@@ -294,18 +305,18 @@ async function openFile(path) {
   const wrap = document.getElementById("sheet");
   const close = () => wrap.classList.remove("open");
   const show = (body, note) => wrap.replaceChildren(h("div", { class: "sheet" },
-    h("div", { class: "side-head" }, h("h2", { class: "mono", style: "font-size:13px" }, path), h("button", { class: "x", "aria-label": "Close file", onclick: close }, "×")),
+    h("div", { class: "side-head" }, h("h2", { class: "mono", style: "font-size:13px" }, path), h("button", { class: "x", "aria-label": tr("closeFile"), onclick: close }, "×")),
     h("pre", {}, body), note ? h("div", { class: "note" }, note) : null));
   wrap.onclick = (e) => { if (e.target === wrap) close(); };
-  show("Loading…");
+  show(tr("loading"));
   wrap.classList.add("open");
   try {
     const res = await fetch("/api/runs/" + encodeURIComponent(ui.run) + "/file?path=" + encodeURIComponent(path));
     const data = await res.json();
-    if (!res.ok) { show(data.error || "The file could not be opened."); return; }
-    show(data.content, data.truncated ? "first " + data.content.length + " characters of " + data.size + " bytes" : null);
+    if (!res.ok) { show(data.error || tr("fileError")); return; }
+    show(data.content, data.truncated ? tr("fileTruncated", { n: data.content.length, size: data.size }) : null);
   } catch (err) {
-    show("The file could not be opened: " + err.message);
+    show(tr("fileErrorWith", { msg: err.message }));
   }
 }
 
@@ -313,16 +324,16 @@ async function openFile(path) {
 function caption(d) {
   const sum = d.summary, idx = sum.phase ? PHASES.indexOf(sum.phase) : -1;
   const step = idx >= 0 ? String(idx + 1).padStart(2, "0") + " " + PHASE_LABEL[sum.phase] : "";
-  if (sum.waiting.length) return { step, text: "Waiting for you: " + sum.waiting.map((t) => t.title).join(" · ") };
+  if (sum.waiting.length) return { step, text: tr("cap.waiting", { list: sum.waiting.map((w) => w.title).join(" · ") }) };
   const live = d.lanes.filter((l) => l.status === "running" || l.status === "starting");
   if (live.length) {
     const lane = live[live.length - 1], a = lane.activities[lane.activities.length - 1];
-    return { step, text: a ? lane.role + " (" + lane.kind + ") " + VERB[a.kind] + " " + short(a.summary, 90) : lane.role + " (" + lane.kind + ") started" };
+    return { step, text: a ? tr("cap.activity", { role: lane.role, kind: lane.kind, verb: VERB[a.kind], what: short(a.summary, 90) }) : tr("cap.started", { role: lane.role, kind: lane.kind }) };
   }
   const running = d.tasks.find((t) => t.status === "running");
-  if (running) return { step, text: running.owner + " is working on " + running.title };
-  if (sum.status === "done") return { step, text: sum.counts.total ? "All " + sum.counts.total + " tasks done" : sum.lanes + " agents finished" };
-  return { step, text: sum.updated_at ? "Last change " + ago(sum.updated_at, nowFor(d)) : "Nothing recorded yet" };
+  if (running) return { step, text: tr("cap.working", { owner: running.owner, title: running.title }) };
+  if (sum.status === "done") return { step, text: sum.counts.total ? tr("cap.allDone", { n: sum.counts.total }) : tr("cap.agentsDone", { n: sum.lanes }) };
+  return { step, text: sum.updated_at ? tr("cap.last", { when: ago(sum.updated_at, nowFor(d)) }) : tr("cap.nothing") };
 }
 function nowFor(d) { return d && d.as_of ? Date.parse(d.as_of) : Date.now(); }
 
@@ -334,10 +345,10 @@ function render() {
   const d = ui.replay ? ui.replay.detail : ui.detail;
   if (!ui.overview) { main.replaceChildren(); return; }
   if (!ui.overview.runs.length) {
-    main.replaceChildren(h("div", { class: "panel empty" }, h("div", {}, h("p", {}, "No runs in this project yet"), h("code", {}, "fenrir mark --run <id> plan"))));
+    main.replaceChildren(h("div", { class: "panel empty" }, h("div", {}, h("p", {}, tr("noRuns")), h("code", {}, "fenrir mark --run <id> plan"))));
     return;
   }
-  if (!d) { main.replaceChildren(h("div", { class: "panel empty" }, h("p", {}, "Loading…"))); return; }
+  if (!d) { main.replaceChildren(h("div", { class: "panel empty" }, h("p", {}, tr("loading")))); return; }
   if (ui.task && !d.tasks.some((t) => t.id === ui.task)) ui.task = null;
   main.replaceChildren(renderTop(d), d.tasks.length ? renderFlow(d) : null, renderLower(d));
 }
@@ -345,17 +356,17 @@ function renderRail() {
   document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
   const box = document.getElementById("runs");
   const runs = ui.overview ? ui.overview.runs : [];
-  box.replaceChildren(h("h2", { class: "label" }, "Runs"), ...runs.map((r) => {
+  box.replaceChildren(h("h2", { class: "label" }, tr("runs")), ...runs.map((r) => {
     const st = runStatusKey(r.status), c = r.counts;
     const pct = c.total ? Math.round(c.done / c.total * 100) : r.status === "done" ? 100 : 0;
     return h("button", { class: "run-item", "aria-current": r.id === ui.run ? "true" : "false", onclick: () => selectRun(r.id) },
       h("div", { class: "row" }, h("span", { class: "name", title: r.id }, r.id), h("span", { class: "tok bare s-" + st, title: RUN_LABEL[r.status] }, icon(st, RUN_LABEL[r.status]))),
-      h("div", { class: "meter", role: "img", "aria-label": c.done + " of " + c.total + " tasks done" }, h("i", { style: "width:" + pct + "%" })),
-      h("div", { class: "meta" }, h("span", {}, r.phase ? PHASE_LABEL[r.phase] : "—"), h("span", {}, c.total ? c.done + "/" + c.total : r.lanes + " agents")));
+      h("div", { class: "meter", role: "img", "aria-label": tr("tasksDoneAria", { done: c.done, total: c.total }) }, h("i", { style: "width:" + pct + "%" })),
+      h("div", { class: "meta" }, h("span", {}, r.phase ? PHASE_LABEL[r.phase] : "—"), h("span", {}, c.total ? c.done + "/" + c.total : tr("agentsCount", { n: r.lanes }))));
   }));
 }
 function renderConn() {
-  document.getElementById("conn").replaceChildren(h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? "live" : "reconnecting…");
+  document.getElementById("conn").replaceChildren(h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));
 }
 function renderTop(d) {
   const sum = d.summary, idx = sum.phase ? PHASES.indexOf(sum.phase) : -1, c = sum.counts;
@@ -365,14 +376,15 @@ function renderTop(d) {
     h("div", { class: "top-row" }, h("h1", {}, sum.id), tok(runStatusKey(sum.status), RUN_LABEL[sum.status]),
       c.total ? h("span", { class: "progress" }, h("span", {}, c.done + " / " + c.total), h("span", { class: "meter" }, h("i", { style: "width:" + pct + "%" }))) : null,
       h("div", { class: "tools" },
-        h("button", { class: "tool", "aria-pressed": live ? "true" : "false", title: "Animate live work", onclick: toggleMotion }, icon("wave"), live ? "Live" : "Still"),
-        h("button", { class: "tool", title: "Theme", onclick: toggleTheme }, icon("sun"), isDark() ? "Dark" : "Light"))),
-    d.phases.length ? h("ol", { class: "phases", "aria-label": "Workflow phase" }, PHASES.map((p, i) => {
+        h("button", { class: "tool", "aria-pressed": live ? "true" : "false", title: tr("motionTitle"), onclick: toggleMotion }, icon("wave"), live ? tr("motionLive") : tr("motionStill")),
+        h("button", { class: "tool", title: tr("themeTitle"), onclick: toggleTheme }, icon("sun"), isDark() ? tr("dark") : tr("light")),
+        h("button", { class: "tool", title: tr("langTitle"), lang: LANG.value === "zh" ? "en" : "zh", onclick: toggleLang }, tr("langSwitch")))),
+    d.phases.length ? h("ol", { class: "phases", "aria-label": tr("phaseAria") }, PHASES.map((p, i) => {
       const mark = d.phases.filter((m) => m.phase === p).at(-1);
       return h("li", { class: i < idx ? "past" : i === idx ? "now" : "", "aria-current": i === idx ? "step" : null, title: mark ? clock(mark.at) + (mark.note ? " · " + mark.note : "") : null },
         h("span", { class: "n" }, String(i + 1).padStart(2, "0")), PHASE_LABEL[p]);
     })) : null,
-    sum.waiting.length ? h("div", { class: "ask", role: "status" }, tok("waiting-user", "Waiting for you"),
+    sum.waiting.length ? h("div", { class: "ask", role: "status" }, tok("waiting-user", TASK_LABEL["waiting-user"]),
       sum.waiting.map((t) => h("button", { onclick: () => { ui.task = t.id; render(); } }, t.title))) : null,
     sum.warnings.map((w) => h("div", { class: "warn", role: "status" }, h("span", { class: "tok bare s-rework" }, icon("rework")), w)));
 }
@@ -416,7 +428,7 @@ function renderFlow(d) {
     y += PAD + rows.get(o) * (H + RY) + 10;
   }
   const width = LEFT * 2 + 32 + cols * (W + CX) - CX, height = y + 8;
-  const svg = s("svg", { width, height, viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": "Tasks by owner and dependency" },
+  const svg = s("svg", { width, height, viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": tr("graphAria") },
     s("defs", {},
       s("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0,1 L9,5 L0,9 z", fill: "var(--edge)" })),
       s("marker", { id: "arrow-live", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0,1 L9,5 L0,9 z", fill: "var(--accent)" }))));
@@ -457,21 +469,21 @@ function renderFlow(d) {
   const focus = () => { canvas.scrollLeft = open.length ? Math.max(0, Math.min(...open) - W - CX) : canvas.scrollWidth; };
   requestAnimationFrame(focus);
   const cap = caption(d);
-  return h("section", { class: "panel", "aria-label": "Workflow" },
-    h("div", { class: "flow-head" }, h("h2", { class: "label" }, "Workflow"),
-      d.event_count ? h("button", { class: "tool", style: "margin-left:8px", "aria-pressed": ui.playing ? "true" : "false", onclick: togglePlay }, icon(ui.playing ? "pause" : "play"), ui.playing ? "Pause" : "Replay") : null,
-      d.decisions.length ? h("aside", { class: "card", "aria-label": "Recent decisions" }, h("h3", {}, "Decisions"),
+  return h("section", { class: "panel", "aria-label": tr("workflow") },
+    h("div", { class: "flow-head" }, h("h2", { class: "label" }, tr("workflow")),
+      d.event_count ? h("button", { class: "tool", style: "margin-left:8px", "aria-pressed": ui.playing ? "true" : "false", onclick: togglePlay }, icon(ui.playing ? "pause" : "play"), ui.playing ? tr("pause") : tr("replay")) : null,
+      d.decisions.length ? h("aside", { class: "card", "aria-label": tr("decisionsAria") }, h("h3", {}, tr("decisions")),
         h("ol", {}, d.decisions.map((x) => h("li", {}, h("span", { class: "id" }, x.ref), h("span", { class: "txt", title: x.note }, x.note))))) : null),
     canvas,
     ui.replay ? h("div", { class: "replay" }, h("span", {}, d.as_of ? clock(d.as_of) : "–"),
-      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": "Replay position", oninput: (e) => seek(Number(e.target.value)) }),
-      h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, "Live")) : null,
+      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => seek(Number(e.target.value)) }),
+      h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, tr("backToLive"))) : null,
     h("div", { class: "caption", "aria-live": "polite" }, cap.step ? h("span", { class: "step" }, cap.step) : null, h("span", { class: "what" }, cap.text)));
 }
 function laneByKey(d, key) { return d.lanes.find((l) => l.key === key) || null; }
 function renderLower(d) {
   const now = nowFor(d);
-  const tasks = d.tasks.length ? h("section", { class: "panel tasks", "aria-label": "Tasks" }, h("h2", { class: "label" }, "Tasks"),
+  const tasks = d.tasks.length ? h("section", { class: "panel tasks", "aria-label": tr("tasks") }, h("h2", { class: "label" }, tr("tasks")),
     d.tasks.map((t) => {
       const lane = t.current_lane ? laneByKey(d, t.current_lane) : null;
       return h("div", { class: "task-row" + (t.status === "done" || t.status === "dropped" ? " closed" : ""), role: "button", tabindex: 0,
@@ -481,7 +493,7 @@ function renderLower(d) {
         h("span", { class: "c" }, t.owner),
         h("span", { class: "c", title: lane ? lane.agent : null }, lane ? lane.role + " · " + lane.kind + (t.attempts.length > 1 ? " ×" + t.attempts.length : "") : "—"),
         h("span", { class: "c", title: new Date(t.last_activity_at).toLocaleString() }, ago(t.last_activity_at, now)));
-    })) : h("section", { class: "panel empty", style: "min-height:200px" }, h("p", {}, "No tasks recorded"));
+    })) : h("section", { class: "panel empty", style: "min-height:200px" }, h("p", {}, tr("noTasks")));
   return h("div", { class: "lower" }, tasks, renderSide(d));
 }
 function renderSide(d) {
@@ -492,18 +504,18 @@ function renderSide(d) {
   const body = h("div", { class: "side-body" });
   if (task) {
     body.append(h("dl", { class: "facts" },
-      h("dt", {}, "status"), h("dd", {}, tok(task.status, TASK_LABEL[task.status])),
-      h("dt", {}, "owner"), h("dd", { class: "mono" }, task.owner),
-      task.after.length ? [h("dt", {}, "after"), h("dd", { class: "mono" }, task.after.join(", "))] : null,
-      task.note ? [h("dt", {}, "note"), h("dd", {}, task.note)] : null));
+      h("dt", {}, tr("fact.status")), h("dd", {}, tok(task.status, TASK_LABEL[task.status])),
+      h("dt", {}, tr("fact.owner")), h("dd", { class: "mono" }, task.owner),
+      task.after.length ? [h("dt", {}, tr("fact.after")), h("dd", { class: "mono" }, task.after.join(", "))] : null,
+      task.note ? [h("dt", {}, tr("fact.note")), h("dd", {}, task.note)] : null));
     if (task.refs.length) body.append(h("div", { class: "files" }, task.refs.map((p) => fileChip(d, p))));
   } else if (d.files.length) {
     body.append(h("div", { class: "files" }, d.files.filter((f) => !f.includes("/prompts/")).map((p) => fileChip(d, p))));
   }
-  if (!ordered.length) body.append(h("div", { class: "muted" }, task ? "No agent worked on this task" : "No agents yet"));
+  if (!ordered.length) body.append(h("div", { class: "muted" }, task ? tr("noAgentForTask") : tr("noAgents")));
   for (const lane of ordered) body.append(renderLane(d, lane, !task));
-  return h("aside", { class: "panel side", "aria-label": task ? "Task" : "Agents" },
-    h("div", { class: "side-head" }, h("h2", {}, task ? task.title : "Agents"), task ? h("button", { class: "x", "aria-label": "Close task", onclick: () => { ui.task = null; render(); } }, "×") : null),
+  return h("aside", { class: "panel side", "aria-label": task ? tr("task") : tr("agents") },
+    h("div", { class: "side-head" }, h("h2", {}, task ? task.title : tr("agents")), task ? h("button", { class: "x", "aria-label": tr("closeTask"), onclick: () => { ui.task = null; render(); } }, "×") : null),
     body);
 }
 function fileChip(d, path) {
@@ -526,12 +538,12 @@ function renderLane(d, lane, showTask) {
   return h("section", { class: "lane" + (live ? " live" : ""), "aria-label": lane.role + " attempt " + lane.attempt },
     h("div", { class: "lane-head" }, h("span", { class: "role" }, lane.role), h("span", { class: "vendor" }, lane.kind),
       tok(LANE_TOKEN[lane.status], LANE_LABEL[lane.status]),
-      lane.attempt > 1 ? h("span", { class: "vendor", title: "resumed session" }, "#" + lane.attempt) : null,
+      lane.attempt > 1 ? h("span", { class: "vendor", title: tr("resumed") }, "#" + lane.attempt) : null,
       h("span", { class: "time", "data-start": lane.ended_at || d.as_of ? null : start }, dur(end - start)),
       showTask && lane.task ? h("span", { class: "task" }, lane.task) : null),
     live ? h("div", { class: "scan", "aria-hidden": "true" }) : null,
-    lane.activities.length ? feed : h("div", { class: "muted" }, lane.from_run_json ? "Recorded before agent activity was captured" : live ? "Waiting for the first action…" : "No activity recorded"),
-    lane.activity_total > lane.activities.length ? h("div", { class: "muted" }, (lane.activity_total - lane.activities.length) + " earlier actions not shown") : null);
+    lane.activities.length ? feed : h("div", { class: "muted" }, lane.from_run_json ? tr("fromRunJson") : live ? tr("waitingFirst") : tr("noActivity")),
+    lane.activity_total > lane.activities.length ? h("div", { class: "muted" }, tr("moreActions", { n: lane.activity_total - lane.activities.length })) : null);
 }
 
 // ---------- motion, theme, replay ----------
@@ -546,6 +558,18 @@ function toggleMotion() {
   const live = document.documentElement.getAttribute("data-motion") === "live";
   document.documentElement.setAttribute("data-motion", live ? "still" : "live");
   render();
+}
+function toggleLang() {
+  LANG.value = LANG.value === "zh" ? "en" : "zh";
+  try { localStorage.setItem("fenrir-board-lang", LANG.value); } catch (e) { /* storage may be unavailable */ }
+  applyLang();
+  render();
+}
+function applyLang() {
+  document.documentElement.lang = LANG.value === "zh" ? "zh-CN" : "en";
+  document.title = tr("title");
+  document.querySelector(".rail").setAttribute("aria-label", tr("runs"));
+  document.getElementById("sheet").setAttribute("aria-label", tr("file"));
 }
 function stopReplay() { if (ui.playing) clearTimeout(ui.playing); ui.playing = null; ui.replay = null; }
 async function seek(until) {
@@ -573,6 +597,7 @@ document.addEventListener("visibilitychange", () => document.documentElement.tog
 setInterval(() => { for (const el of document.querySelectorAll("[data-start]")) el.textContent = dur(Date.now() - Number(el.getAttribute("data-start"))); }, 1000);
 const initial = location.hash.startsWith("#run=") ? decodeURIComponent(location.hash.slice(5)) : null;
 if (initial) ui.run = initial;
+applyLang();
 connect();
 `;
 
@@ -594,7 +619,8 @@ const PAGE = String.raw`<!doctype html>
   <main class="main" id="main"></main>
 </div>
 <div class="sheet-wrap" id="sheet" role="dialog" aria-modal="true" aria-label="File"></div>
-<script>${SCRIPT}</script>
+<script>const STRINGS = ${JSON.stringify(BOARD_STRINGS).replaceAll("<", "\\u003c")};
+${SCRIPT}</script>
 </body>
 </html>
 `;
