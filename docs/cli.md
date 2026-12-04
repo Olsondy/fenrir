@@ -309,8 +309,27 @@ run: the phase strip, anything waiting for the user, the tasks as a graph by
 owner and dependency, the task list (open work first), one lane per agent
 attempt with its live activity, the run's files, the latest decisions (notes
 from `fenrir task set --note` and `fenrir mark --note`) and a caption narrating
-the latest step. Replay steps through a run's events from the start. Runs
-without an event log show their agents from `run.json`.
+the latest step. Runs without an event log show their agents from `run.json`.
+
+- Graph: one lane per owner (`user` and `host` first, then roles in order of
+  first registration, each with the agent kind it ran), one column per
+  dependency depth. Nodes keep their place as their status changes. An edge
+  from a review closed with `--verdict needs_changes` to a task registered
+  after the verdict is drawn as sent back; with `--verdict passed`, as passed.
+  A `rework` recorded with `--by` draws an arc from the judging task back to
+  the reworked one, faded once that task is done. From the second attempt a
+  node shows its attempt count; a node whose latest agent attempt failed is
+  outlined as failed until the host decides. Runs recorded before `--verdict`
+  and `--by` existed show ordinary edges.
+- Transitions: when a live update or a replay step changes the graph, new
+  tasks fade in, finished ones confirm, failed attempts flash, and a dot
+  travels along each edge the work passes and along a new send-back. They are
+  skipped on the first view of a run, run switches, jumps in the replay, with
+  motion set to still, with reduced motion, and while the tab is hidden.
+- Replay: steps through the run's workflow events (tasks, statuses, agent
+  dispatches and exits, phases) from the start, keeping the whole run's
+  layout; play or pause (also Space), step back or forward, drag the position,
+  speed `1×`, `2×` or `4×`. The caption describes each step.
 
 - Port: `4317` by default; if it is taken, a free port is used. An explicit
   `--port` that is taken is an error (exit 1). `--port 0` picks a free port.
