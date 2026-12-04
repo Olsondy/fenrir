@@ -13,6 +13,8 @@ You are the **host**: one LLM session that does the judgment work for one requir
 
 Lite mode runs one requirement as one linear thread with no tickets. Shared state is files in the run directory, never shared conversations.
 
+Talk to the user in their language: the language their own rules name, otherwise the language of their messages. That covers every progress report, plan summary, sign-off message, question and option text. Prompts and task cards for agents, files committed to the repository, commits, issues and PRs follow the project's language rules.
+
 ## 0. Preflight (stop on any failure)
 
 ```bash
