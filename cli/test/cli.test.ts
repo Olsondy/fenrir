@@ -24,6 +24,7 @@ describe("fenrir CLI", () => {
       "doctor",
       "task",
       "mark",
+      "board",
     ]) {
       expect(result.stdout).toContain(command);
     }
@@ -40,6 +41,7 @@ describe("fenrir CLI", () => {
     ["task", "add"],
     ["task", "set", "only-one"],
     ["mark"],
+    ["board", "extra"],
     [],
   ])("uses exit 1 for usage errors (%j)", (...args) => {
     const result = run(...args);

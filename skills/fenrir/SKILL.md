@@ -186,6 +186,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
 - A failed agent: read its log and final message, then either fix the prompt and dispatch again, resume it, or do the work yourself. Never dispatch the same prompt twice without reading why it failed.
 - `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
+- The user follows runs live with `fenrir board`: it shows tasks, phases and agent activity from the event log, so keep tasks and phases recorded (2.1).
 - To watch an agent live, tail its `log`.
 
 ## 8. Hard limits

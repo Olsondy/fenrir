@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
+import { board } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
 import { status } from "./commands/status.js";
@@ -89,6 +90,24 @@ program
   .action(async (phase: string, options) =>
     console.log(await mark(phase, options)),
   );
+
+program
+  .command("board")
+  .description("Serve a local, read-only board of this project's runs")
+  .option("--run <id>", "Run to open first")
+  .option(
+    "--port <n>",
+    "Port on 127.0.0.1 (default 4317, or a free port if taken)",
+  )
+  .action(async (options) => {
+    const { server, url } = await board(options);
+    console.log(url);
+    const stop = () => {
+      void server.close().then(() => process.exit(0));
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
 
 program
   .command("doctor")

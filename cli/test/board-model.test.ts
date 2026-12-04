@@ -1,0 +1,829 @@
+import { describe, expect, it } from "vitest";
+import { buildRunDetail, sortRunSummaries } from "../src/board/model.js";
+import {
+  laneActivityLimit,
+  type RunSnapshot,
+  type RunStatus,
+} from "../src/board/types.js";
+import {
+  eventSchema,
+  type NewEvent,
+  type RunEvent,
+  type TaskStatus,
+} from "../src/events/schema.js";
+import type { AgentRecord, RunRecord } from "../src/run/store.js";
+
+function at(second: number): string {
+  return new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+}
+
+function event(second: number, value: NewEvent): RunEvent {
+  return eventSchema.parse({ ...value, run: "example", at: at(second) });
+}
+
+function added(task: string, second: number, after: string[] = []): RunEvent {
+  return event(second, {
+    source: "host",
+    type: "task.added",
+    task,
+    title: `Task ${task}`,
+    owner: "host",
+    after,
+  });
+}
+
+function status(
+  task: string,
+  value: TaskStatus,
+  second: number,
+  note?: string,
+  ref?: string,
+): RunEvent {
+  return event(second, {
+    source: "host",
+    type: "task.status",
+    task,
+    status: value,
+    ...(note === undefined ? {} : { note }),
+    ...(ref === undefined ? {} : { ref }),
+  });
+}
+
+function dispatched(
+  agent: string,
+  attempt: number,
+  second: number,
+  task: string | null = "work",
+): RunEvent {
+  return event(second, {
+    source: "cli",
+    type: "agent.dispatched",
+    agent,
+    attempt,
+    role: "worker",
+    kind: "codex",
+    branch: "feat/example",
+    task,
+    resumed: attempt > 1,
+  });
+}
+
+function activity(
+  agent: string,
+  attempt: number,
+  second: number,
+  summary = "Read source",
+  item?: string,
+): RunEvent {
+  return event(second, {
+    source: "agent",
+    type: "agent.activity",
+    agent,
+    attempt,
+    kind: "command",
+    summary,
+    ...(item === undefined ? {} : { item }),
+  });
+}
+
+function exited(agent: string, attempt: number, second: number): RunEvent {
+  return event(second, {
+    source: "cli",
+    type: "agent.exited",
+    agent,
+    attempt,
+    status: "succeeded",
+    exit_code: 0,
+    recovered: false,
+  });
+}
+
+function agentRecord(overrides: Partial<AgentRecord> = {}): AgentRecord {
+  return {
+    name: "builder",
+    role: "worker",
+    kind: "codex",
+    session_id: "session-1",
+    pid: null,
+    worktree: "/project/.worktree/feat/example",
+    log: "logs/builder.jsonl",
+    status: "succeeded",
+    exit_code: 0,
+    started_at: at(3),
+    ended_at: at(9),
+    final_message_file: "receipts/builder.md",
+    reported_at: null,
+    ...overrides,
+  };
+}
+
+function snapshot(
+  events: RunEvent[] = [],
+  run: RunRecord | null = null,
+): RunSnapshot {
+  return {
+    id: "example",
+    project: "project",
+    events,
+    run,
+    run_error: null,
+    malformed_lines: 0,
+    files: [".fenrir/runs/example/plan.md"],
+  };
+}
+
+function fixture(): RunEvent[] {
+  return [
+    event(0, {
+      source: "host",
+      type: "phase.marked",
+      phase: "plan",
+      note: "Agree on the interface",
+    }),
+    added("plan", 1),
+    added("work", 2, ["plan"]),
+    added("approval", 3, ["work"]),
+    status("plan", "done", 4, "Plan accepted", "plan.md"),
+    dispatched("builder", 1, 5),
+    event(6, {
+      source: "cli",
+      type: "agent.started",
+      agent: "builder",
+      attempt: 1,
+      pid: 42,
+    }),
+    event(7, {
+      source: "cli",
+      type: "agent.session",
+      agent: "builder",
+      attempt: 1,
+      session_id: "session-1",
+    }),
+    event(8, {
+      source: "agent",
+      type: "agent.activity",
+      agent: "builder",
+      attempt: 1,
+      kind: "command",
+      summary: "Run checks",
+      detail: "Checking types",
+      item: "check",
+      state: "started",
+    }),
+    event(9, {
+      source: "agent",
+      type: "agent.activity",
+      agent: "builder",
+      attempt: 1,
+      kind: "command",
+      summary: "Checks passed",
+      item: "check",
+      state: "completed",
+    }),
+    activity("builder", 1, 10, "Read source"),
+    activity("builder", 1, 11, "Read source"),
+    exited("builder", 1, 12),
+    event(13, {
+      source: "cli",
+      type: "agent.reported",
+      agent: "builder",
+      attempt: 1,
+    }),
+    status("work", "rework", 14, "Handle partial lines", "reviews/first.md"),
+    dispatched("builder", 2, 15),
+    event(16, {
+      source: "cli",
+      type: "agent.started",
+      agent: "builder",
+      attempt: 2,
+      pid: null,
+    }),
+    activity("builder", 2, 17, "Apply review"),
+    dispatched("reviewer", 1, 18, "approval"),
+    activity("reviewer", 1, 19, "Read receipt", "check"),
+    status("work", "running", 20, undefined, "reviews/first.md"),
+    status("work", "running", 21, undefined, "receipts/final.md"),
+    status("approval", "waiting-user", 22, "Approve the result"),
+    event(23, {
+      source: "host",
+      type: "phase.marked",
+      phase: "review",
+      note: "Review complete",
+    }),
+  ];
+}
+
+describe("board model", () => {
+  it("projects all nine event types, dependencies, task order and lane metadata", () => {
+    const events = fixture();
+    expect(new Set(events.map((entry) => entry.type)).size).toBe(9);
+    const original = structuredClone(events);
+    const detail = buildRunDetail(snapshot(events));
+    expect(detail.tasks.map((task) => [task.id, task.status])).toEqual([
+      ["approval", "waiting-user"],
+      ["work", "running"],
+      ["plan", "done"],
+    ]);
+    expect(detail.tasks[1]).toMatchObject({
+      after: ["plan"],
+      refs: ["reviews/first.md", "receipts/final.md"],
+      lanes: ["builder#1", "builder#2"],
+      current_lane: "builder#2",
+      last_activity_at: at(17),
+      attempts: [
+        { agent: "builder", attempt: 1, status: "succeeded" },
+        { agent: "builder", attempt: 2, status: "running" },
+      ],
+    });
+    expect(detail.tasks[2]).toMatchObject({
+      refs: ["plan.md"],
+      lanes: [],
+      current_lane: null,
+      last_activity_at: at(4),
+    });
+    expect(detail.tasks[0]).toMatchObject({
+      current_lane: "reviewer#1",
+      last_activity_at: at(19),
+    });
+    expect(detail.lanes.map((lane) => lane.key)).toEqual([
+      "builder#1",
+      "builder#2",
+      "reviewer#1",
+    ]);
+    expect(detail.lanes[0]).toMatchObject({
+      status: "succeeded",
+      role: "worker",
+      kind: "codex",
+      branch: "feat/example",
+      task: "work",
+      resumed: false,
+      dispatched_at: at(5),
+      started_at: at(6),
+      session_id: "session-1",
+      ended_at: at(12),
+      exit_code: 0,
+      recovered: false,
+      activity_total: 3,
+      from_run_json: false,
+    });
+    expect(detail.lanes[1]).toMatchObject({
+      status: "running",
+      attempt: 2,
+      resumed: true,
+      started_at: at(16),
+    });
+    expect(detail.lanes[2]).toMatchObject({
+      status: "starting",
+      started_at: null,
+    });
+    expect(detail.lanes[0]?.activities).toEqual([
+      {
+        at: at(8),
+        updated_at: at(9),
+        kind: "command",
+        summary: "Checks passed",
+        detail: "Checking types",
+        item: "check",
+        state: "completed",
+      },
+      {
+        at: at(10),
+        updated_at: at(10),
+        kind: "command",
+        summary: "Read source",
+        detail: null,
+        item: null,
+        state: null,
+      },
+      {
+        at: at(11),
+        updated_at: at(11),
+        kind: "command",
+        summary: "Read source",
+        detail: null,
+        item: null,
+        state: null,
+      },
+    ]);
+    expect(detail.summary).toMatchObject({
+      status: "waiting-user",
+      phase: "review",
+      active_agents: 2,
+      lanes: 3,
+      updated_at: at(23),
+      warnings: [],
+      waiting: [{ id: "approval", title: "Task approval" }],
+      counts: {
+        total: 3,
+        open: 2,
+        done: 1,
+        waiting_user: 1,
+        running: 1,
+        checking: 0,
+        rework: 0,
+        failed: 0,
+        ready: 0,
+        planned: 0,
+        dropped: 0,
+      },
+    });
+    expect(detail.phases).toEqual([
+      { phase: "plan", at: at(0), note: "Agree on the interface" },
+      { phase: "review", at: at(23), note: "Review complete" },
+    ]);
+    expect(detail.decisions).toEqual([
+      { ref: "review", at: at(23), note: "Review complete" },
+      { ref: "approval", at: at(22), note: "Approve the result" },
+      { ref: "work", at: at(14), note: "Handle partial lines" },
+    ]);
+    expect(detail.files).toEqual([".fenrir/runs/example/plan.md"]);
+    expect(detail.as_of).toBeNull();
+    expect(events).toEqual(original);
+  });
+
+  it("sorts every task status stably and counts dropped work separately", () => {
+    const statuses: TaskStatus[] = [
+      "dropped",
+      "done",
+      "planned",
+      "ready",
+      "failed",
+      "checking",
+      "rework",
+      "running",
+      "waiting-user",
+    ];
+    const events = statuses.flatMap((value, index) => [
+      added(value, index * 2, value === "planned" ? ["missing"] : []),
+      status(value, value, index * 2 + 1),
+    ]);
+    events.push(added("ready-again", 20));
+    const detail = buildRunDetail(snapshot(events));
+    expect(detail.tasks.map((task) => task.id)).toEqual([
+      "waiting-user",
+      "running",
+      "rework",
+      "checking",
+      "failed",
+      "ready",
+      "ready-again",
+      "planned",
+      "done",
+      "dropped",
+    ]);
+    expect(detail.summary.counts).toEqual({
+      total: 9,
+      done: 1,
+      open: 8,
+      waiting_user: 1,
+      running: 1,
+      checking: 1,
+      rework: 1,
+      failed: 1,
+      ready: 2,
+      planned: 1,
+      dropped: 1,
+    });
+    const dependency = buildRunDetail(
+      snapshot([added("plan", 0), added("work", 1, ["plan"])]),
+    );
+    expect(dependency.tasks.map((task) => task.status)).toEqual([
+      "ready",
+      "planned",
+    ]);
+  });
+
+  it.each<[string, RunEvent[], RunStatus]>([
+    ["empty run", [], "idle"],
+    ["ready task", [added("work", 0)], "idle"],
+    [
+      "dropped tasks only",
+      [added("work", 0), status("work", "dropped", 1)],
+      "idle",
+    ],
+    [
+      "host running",
+      [added("work", 0), status("work", "running", 1)],
+      "active",
+    ],
+    ["starting lane", [dispatched("builder", 1, 0, null)], "active"],
+    [
+      "running lane",
+      [
+        dispatched("builder", 1, 0, null),
+        event(1, {
+          source: "cli",
+          type: "agent.started",
+          agent: "builder",
+          attempt: 1,
+          pid: null,
+        }),
+      ],
+      "active",
+    ],
+    ["failed task", [added("work", 0), status("work", "failed", 1)], "failed"],
+    [
+      "accepted tasks",
+      [
+        added("work", 0),
+        status("work", "done", 1),
+        added("unused", 2),
+        status("unused", "dropped", 3),
+      ],
+      "done",
+    ],
+    [
+      "finished lanes without tasks",
+      [dispatched("builder", 1, 0, null), exited("builder", 1, 1)],
+      "done",
+    ],
+    [
+      "failed lane without tasks",
+      [
+        dispatched("builder", 1, 0, null),
+        event(1, {
+          source: "cli",
+          type: "agent.exited",
+          agent: "builder",
+          attempt: 1,
+          status: "failed",
+          exit_code: 1,
+          recovered: true,
+        }),
+      ],
+      "done",
+    ],
+    [
+      "active before failed",
+      [
+        added("work", 0),
+        status("work", "failed", 1),
+        dispatched("builder", 1, 2, null),
+      ],
+      "active",
+    ],
+    [
+      "waiting before active",
+      [
+        added("work", 0),
+        status("work", "waiting-user", 1),
+        dispatched("builder", 1, 2, null),
+      ],
+      "waiting-user",
+    ],
+  ])("derives run status for %s", (_name, events, expected) => {
+    expect(buildRunDetail(snapshot(events)).summary.status).toBe(expected);
+  });
+
+  it("ignores lifecycle and activity for unknown attempts", () => {
+    const detail = buildRunDetail(
+      snapshot([
+        activity("unknown", 1, 0),
+        exited("unknown", 1, 1),
+        event(2, {
+          source: "cli",
+          type: "agent.started",
+          agent: "unknown",
+          attempt: 1,
+          pid: null,
+        }),
+        event(3, {
+          source: "cli",
+          type: "agent.session",
+          agent: "unknown",
+          attempt: 1,
+          session_id: "unknown",
+        }),
+        event(4, {
+          source: "cli",
+          type: "agent.reported",
+          agent: "unknown",
+          attempt: 1,
+        }),
+      ]),
+    );
+    expect(detail.lanes).toEqual([]);
+    expect(detail.tasks).toEqual([]);
+  });
+
+  it("keeps folded activity totals and last activity even outside the visible limit", () => {
+    const events = [
+      added("work", 0),
+      dispatched("builder", 1, 1),
+      activity("builder", 1, 2, "Old", "old"),
+    ];
+    for (let index = 0; index < laneActivityLimit + 1; index++) {
+      events.push(activity("builder", 1, index + 3, `Read ${index}`));
+    }
+    events.push(activity("builder", 1, 1000, "Old completed", "old"));
+    const detail = buildRunDetail(snapshot(events));
+    expect(detail.lanes[0]?.activity_total).toBe(laneActivityLimit + 2);
+    expect(detail.lanes[0]?.activities).toHaveLength(laneActivityLimit);
+    expect(detail.lanes[0]?.activities[0]?.summary).toBe("Read 1");
+    expect(detail.lanes[0]?.activities.at(-1)?.summary).toBe(
+      `Read ${laneActivityLimit}`,
+    );
+    expect(detail.tasks[0]?.last_activity_at).toBe(at(1000));
+  });
+
+  it("folds optional fields without clearing them and scopes items to a lane", () => {
+    const detail = buildRunDetail(
+      snapshot([
+        dispatched("builder", 1, 0),
+        dispatched("reviewer", 1, 1),
+        event(2, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "tool",
+          item: "same",
+          summary: "Start",
+          detail: "Details",
+          state: "started",
+        }),
+        activity("reviewer", 1, 3, "Separate", "same"),
+        activity("builder", 1, 4, "Progress", "same"),
+        event(5, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "tool",
+          item: "same",
+          summary: "Failed",
+          detail: "",
+          state: "failed",
+        }),
+      ]),
+    );
+    expect(detail.lanes[0]?.activities).toEqual([
+      {
+        at: at(2),
+        updated_at: at(5),
+        kind: "tool",
+        item: "same",
+        summary: "Failed",
+        detail: "",
+        state: "failed",
+      },
+    ]);
+    expect(detail.lanes[1]?.activities[0]?.summary).toBe("Separate");
+  });
+
+  it.each([
+    [
+      "C:\\Project\\.worktree\\feat\\example",
+      "Read c:/PROJECT/.worktree/feat/example/src/model.ts",
+      "C:\\PROJECT\\docs\\guide.md",
+      "Read src/model.ts",
+      "docs\\guide.md",
+    ],
+    [
+      "/project/.worktree/feat/example",
+      "Read /project/.worktree/feat/example/src/model.ts",
+      "/project/docs/guide.md",
+      "Read src/model.ts",
+      "docs/guide.md",
+    ],
+    [
+      "/project/.worktree/feat/example",
+      "Read /PROJECT/src/model.ts",
+      "/project-other/source.ts",
+      "Read /PROJECT/src/model.ts",
+      "/project-other/source.ts",
+    ],
+    [
+      "/project[one]/.worktree/feat/example",
+      "Read /project[one]/.worktree/feat/example/src/model.ts",
+      "/project[one]/docs/guide.md",
+      "Read src/model.ts",
+      "docs/guide.md",
+    ],
+  ])(
+    "relativizes paths from %s",
+    (worktree, summary, detail, expectedSummary, expectedDetail) => {
+      const events = [
+        dispatched("builder", 1, 0),
+        event(1, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "file_change",
+          summary,
+          detail,
+        }),
+      ];
+      const result = buildRunDetail(
+        snapshot(events, {
+          id: "example",
+          agents: [agentRecord({ worktree })],
+        }),
+      );
+      expect(result.lanes[0]?.activities[0]).toMatchObject({
+        summary: expectedSummary,
+        detail: expectedDetail,
+      });
+      expect(
+        buildRunDetail(snapshot(events)).lanes[0]?.activities[0],
+      ).toMatchObject({
+        summary,
+        detail,
+      });
+    },
+  );
+
+  it("uses the newest lane when no lane is active", () => {
+    const detail = buildRunDetail(
+      snapshot([
+        added("work", 0),
+        dispatched("builder", 1, 1),
+        exited("builder", 1, 2),
+        dispatched("builder", 2, 3),
+        exited("builder", 2, 4),
+      ]),
+    );
+    expect(detail.tasks[0]).toMatchObject({
+      current_lane: "builder#2",
+      last_activity_at: at(4),
+    });
+  });
+
+  it("recovers a missing exit from the matching run.json attempt and warns", () => {
+    const source = snapshot([dispatched("builder", 1, 0)], {
+      id: "example",
+      agents: [agentRecord()],
+    });
+    const detail = buildRunDetail({
+      ...source,
+      malformed_lines: 2,
+      run_error: "Invalid record",
+    });
+    expect(detail.lanes[0]).toMatchObject({
+      status: "succeeded",
+      exit_code: 0,
+      ended_at: at(9),
+      from_run_json: false,
+    });
+    expect(detail.summary.warnings).toEqual([
+      "2 lines in events.jsonl could not be read and were skipped",
+      "run.json could not be read: Invalid record",
+      "builder finished without an exit event; status from run.json",
+    ]);
+    expect(buildRunDetail(source, { until: 1 }).lanes[0]?.status).toBe(
+      "starting",
+    );
+    expect(buildRunDetail(source, { until: 1 }).summary.warnings).toEqual([]);
+    const differentAttempt = snapshot(source.events, {
+      id: "example",
+      agents: [agentRecord({ attempt: 2 })],
+    });
+    expect(buildRunDetail(differentAttempt).lanes[0]?.status).toBe("starting");
+    const complete = snapshot(
+      [...source.events, exited("builder", 1, 2)],
+      source.run,
+    );
+    expect(buildRunDetail(complete).lanes[0]?.ended_at).toBe(at(2));
+    for (const overrides of [
+      { status: "running", ended_at: null } as const,
+      { ended_at: null },
+    ]) {
+      const incomplete = snapshot(source.events, {
+        id: "example",
+        agents: [agentRecord(overrides)],
+      });
+      expect(buildRunDetail(incomplete).summary.warnings).toEqual([]);
+    }
+  });
+
+  it("builds old runs from run.json alone, including default and resumed attempts", () => {
+    const source = snapshot([], {
+      id: "example",
+      agents: [
+        agentRecord(),
+        agentRecord({
+          name: "reviewer",
+          kind: "claude",
+          attempt: 3,
+          task: "review",
+          status: "failed",
+          exit_code: 1,
+          ended_at: at(12),
+        }),
+      ],
+    });
+    const detail = buildRunDetail(source);
+    expect(detail.summary).toMatchObject({
+      status: "done",
+      updated_at: at(12),
+      lanes: 2,
+      warnings: [],
+    });
+    expect(detail.lanes[0]).toEqual({
+      key: "builder#1",
+      agent: "builder",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: null,
+      task: null,
+      resumed: false,
+      status: "succeeded",
+      session_id: "session-1",
+      exit_code: 0,
+      recovered: false,
+      dispatched_at: at(3),
+      started_at: at(3),
+      ended_at: at(9),
+      activities: [],
+      activity_total: 0,
+      from_run_json: true,
+    });
+    expect(detail.lanes[1]).toMatchObject({
+      key: "reviewer#3",
+      resumed: true,
+      task: "review",
+      status: "failed",
+      from_run_json: true,
+    });
+    const empty = buildRunDetail(source, { until: 0 });
+    expect(empty.lanes).toEqual([]);
+    // A replay before the first event knows no time; run.json is later state.
+    expect(empty.summary.updated_at).toBeNull();
+    const running = snapshot([], {
+      id: "example",
+      agents: [agentRecord({ status: "running", ended_at: null })],
+    });
+    expect(buildRunDetail(running).summary).toMatchObject({
+      status: "active",
+      updated_at: at(3),
+    });
+  });
+
+  it.each([0, 10, 1000, -1])(
+    "limits replay to %s events while retaining total event count",
+    (until) => {
+      const events = fixture();
+      const detail = buildRunDetail(snapshot(events), { until });
+      const included = Math.max(0, Math.min(until, events.length));
+      expect(detail.event_count).toBe(events.length);
+      expect(detail.as_of).toBe(included ? events[included - 1]?.at : null);
+      expect(detail.tasks).toHaveLength(included ? 3 : 0);
+      if (until === 10) {
+        expect(detail.summary.phase).toBe("plan");
+        expect(detail.lanes).toHaveLength(1);
+        expect(detail.lanes[0]?.activities).toHaveLength(1);
+        expect(detail.tasks.find((task) => task.id === "work")?.refs).toEqual(
+          [],
+        );
+      }
+    },
+  );
+
+  it("uses newest timestamps, empty defaults and unannotated phase entries", () => {
+    const empty = buildRunDetail(snapshot());
+    expect(empty.summary).toMatchObject({
+      phase: null,
+      updated_at: null,
+      status: "idle",
+    });
+    expect(empty.decisions).toEqual([]);
+    const detail = buildRunDetail(
+      snapshot([
+        event(9, { source: "host", type: "phase.marked", phase: "build" }),
+        event(2, { source: "host", type: "phase.marked", phase: "review" }),
+      ]),
+    );
+    expect(detail.summary.updated_at).toBe(at(9));
+    expect(detail.summary.phase).toBe("review");
+    expect(detail.phases[0]?.note).toBeNull();
+    expect(detail.decisions).toEqual([]);
+  });
+
+  it("sorts run summaries by status, newest time, null last, then id without mutation", () => {
+    const base = buildRunDetail(snapshot()).summary;
+    const runs = [
+      { ...base, id: "done", status: "done" as const, updated_at: at(99) },
+      { ...base, id: "idle", status: "idle" as const },
+      { ...base, id: "failed", status: "failed" as const },
+      { ...base, id: "z", status: "active" as const, updated_at: at(1) },
+      { ...base, id: "a", status: "active" as const, updated_at: at(1) },
+      { ...base, id: "new", status: "active" as const, updated_at: at(2) },
+      { ...base, id: "no-time", status: "active" as const },
+      { ...base, id: "wait", status: "waiting-user" as const },
+    ];
+    const before = structuredClone(runs);
+    expect(sortRunSummaries(runs).map((run) => run.id)).toEqual([
+      "wait",
+      "new",
+      "a",
+      "z",
+      "no-time",
+      "failed",
+      "idle",
+      "done",
+    ]);
+    expect(runs).toEqual(before);
+  });
+});

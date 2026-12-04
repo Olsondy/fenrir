@@ -1,0 +1,336 @@
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { type AddressInfo, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import { type BoardServer, startBoardServer } from "../src/board/server.js";
+import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import { within } from "./helpers/timing.js";
+
+const exec = promisify(execFile);
+let root: string;
+let board: BoardServer | undefined;
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-board-")));
+  await exec("git", ["init", "-b", "main"], { cwd: root });
+  await mkdir(join(root, ".agents"));
+  await writeFile(join(root, "worker.md"), "Worker.");
+  await writeFile(
+    join(root, ".agents/fenrir.yaml"),
+    stringify({
+      roles: { worker: { kind: "codex", instructions: "worker.md" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    }),
+  );
+  await mark("plan", { run: "r1", note: "start" }, root);
+  await taskAdd(
+    "t1",
+    { run: "r1", title: "First <b>task</b>", owner: "host" },
+    root,
+  );
+  await writeFile(join(root, ".fenrir/runs/r1/plan.md"), "# Plan\n");
+  await mkdir(join(root, ".fenrir/runs/r1/logs"));
+  await writeFile(join(root, ".fenrir/runs/r1/logs/agent.log"), "secret");
+});
+
+afterEach(async () => {
+  await board?.close();
+  board = undefined;
+  await rm(root, { recursive: true, force: true, maxRetries: 20 });
+});
+
+async function start(
+  extra: { port?: number; strictPort?: boolean; keepaliveMs?: number } = {},
+) {
+  board = await startBoardServer({
+    root,
+    port: 0,
+    strictPort: true,
+    pollMs: within(0.005),
+    ...extra,
+  });
+  return board;
+}
+
+function get(path: string, options: { method?: string; host?: string } = {}) {
+  const server = board as BoardServer;
+  return new Promise<{
+    status: number;
+    headers: Record<string, unknown>;
+    body: string;
+  }>((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: server.port,
+        path,
+        method: options.method ?? "GET",
+        headers: { Host: options.host ?? `127.0.0.1:${server.port}` },
+        timeout: within(0.3),
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+        );
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("request timed out")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** Reads SSE events until `predicate` matches one, or the wait runs out. */
+function events(
+  path: string,
+  predicate: (name: string, data: string) => boolean,
+) {
+  const server = board as BoardServer;
+  return new Promise<{ name: string; data: string }[]>((resolve, reject) => {
+    const seen: { name: string; data: string }[] = [];
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: server.port,
+        path,
+        headers: { Host: `127.0.0.1:${server.port}` },
+      },
+      (res) => {
+        let buffer = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          buffer += chunk;
+          for (;;) {
+            const end = buffer.indexOf("\n\n");
+            if (end < 0) break;
+            const block = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const name = /^event: (.*)$/m.exec(block)?.[1];
+            const data = /^data: (.*)$/m.exec(block)?.[1];
+            if (!name || data === undefined) continue;
+            seen.push({ name, data });
+            if (predicate(name, data)) {
+              clearTimeout(timer);
+              req.destroy();
+              resolve(seen);
+            }
+          }
+        });
+      },
+    );
+    const timer = setTimeout(() => {
+      req.destroy();
+      reject(
+        new Error(
+          `no matching event; saw ${seen.map((e) => e.name).join(", ")}`,
+        ),
+      );
+    }, within(0.5));
+    req.on("error", (error) => {
+      if (!req.destroyed) reject(error);
+    });
+    req.end();
+  });
+}
+
+async function listing(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true });
+  return Promise.all(
+    entries.map(async (entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return `${path} ${(await stat(path)).mtimeMs}`;
+    }),
+  ).then((lines) => lines.sort());
+}
+
+describe("board server", () => {
+  it("serves the page with a strict policy and the run data as JSON", async () => {
+    await start();
+    const page = await get("/");
+    expect(page.status).toBe(200);
+    expect(page.headers["content-security-policy"]).toContain(
+      "default-src 'none'",
+    );
+    expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    expect(page.body).toContain("<title>fenrir board</title>");
+    const overview = JSON.parse((await get("/api/overview")).body);
+    expect(overview.runs.map((run: { id: string }) => run.id)).toEqual(["r1"]);
+    const detail = JSON.parse((await get("/api/runs/r1")).body);
+    expect(detail.tasks[0]).toMatchObject({
+      id: "t1",
+      title: "First <b>task</b>",
+    });
+    expect(detail.event_count).toBe(2);
+    const early = JSON.parse((await get("/api/runs/r1?until=1")).body);
+    expect(early.tasks).toEqual([]);
+    expect(early.as_of).not.toBeNull();
+  });
+
+  it.each([
+    ["/api/runs/r1?until=x", 400],
+    ["/api/runs/r1?until=-1", 400],
+    ["/api/runs/..%2Fr1", 400],
+    ["/api/runs/missing", 404],
+    ["/nothing", 404],
+    ["/api/runs/r1/file", 400],
+  ])("answers %s with %i", async (path, status) => {
+    await start();
+    expect((await get(path)).status).toBe(status);
+  });
+
+  it("rejects writes and foreign Host headers", async () => {
+    await start();
+    expect((await get("/", { method: "POST" })).status).toBe(405);
+    expect(
+      (await get("/api/overview", { host: "evil.example:80" })).status,
+    ).toBe(403);
+    expect((await get("/", { host: `localhost:${board?.port}` })).status).toBe(
+      200,
+    );
+  });
+
+  it("serves listed run files and refuses everything else", async () => {
+    await start();
+    const plan = await get("/api/runs/r1/file?path=.fenrir/runs/r1/plan.md");
+    expect(plan.status).toBe(200);
+    expect(JSON.parse(plan.body)).toMatchObject({
+      content: "# Plan\n",
+      truncated: false,
+    });
+    for (const path of [
+      ".fenrir/runs/r1/logs/agent.log",
+      ".fenrir/runs/r1/events.jsonl",
+      "../outside.md",
+      ".agents/fenrir.yaml",
+    ]) {
+      expect(
+        (await get(`/api/runs/r1/file?path=${encodeURIComponent(path)}`))
+          .status,
+      ).toBe(403);
+    }
+  });
+
+  it("pushes overview and run updates over SSE when the log changes", async () => {
+    await start();
+    const first = await events("/api/events?run=r1", (name) => name === "run");
+    expect(first.map((e) => e.name)).toEqual(["overview", "run"]);
+    const update = events(
+      "/api/events?run=r1",
+      (name, data) => name === "run" && data.includes('"status":"done"'),
+    );
+    await taskSet("t1", "done", { run: "r1" }, root);
+    const seen = await update;
+    expect(JSON.parse(seen.at(-1)?.data ?? "{}").summary.counts.done).toBe(1);
+  });
+
+  it("never writes under .fenrir and never takes the state lock", async () => {
+    const before = await listing(join(root, ".fenrir"));
+    await start();
+    await get("/api/overview");
+    await get("/api/runs/r1");
+    await events("/api/events?run=r1", (name) => name === "run");
+    await board?.close();
+    board = undefined;
+    expect(await listing(join(root, ".fenrir"))).toEqual(before);
+  });
+
+  it("falls back to a free port unless the port is strict", async () => {
+    const blocker = createServer();
+    await new Promise<void>((resolve) =>
+      blocker.listen(0, "127.0.0.1", resolve),
+    );
+    const taken = (blocker.address() as AddressInfo).port;
+    try {
+      await expect(
+        start({ port: taken, strictPort: true }),
+      ).rejects.toMatchObject({ code: "EADDRINUSE" });
+      const server = await start({ port: taken, strictPort: false });
+      expect(server.port).not.toBe(taken);
+      expect(server.url).toBe(`http://127.0.0.1:${server.port}/`);
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it("answers HEAD on the event stream with headers only", async () => {
+    await start();
+    const head = await get("/api/events?run=r1", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers["content-type"]).toContain("text/event-stream");
+    expect(head.body).toBe("");
+    expect((await get("/api/events?run=..", { method: "HEAD" })).status).toBe(
+      400,
+    );
+  });
+
+  it("keeps serving after a client vanishes mid-stream", async () => {
+    await start({ keepaliveMs: within(0.005) });
+    const server = board as BoardServer;
+    const socket = connect(server.port, "127.0.0.1");
+    socket.write(
+      `GET /api/events?run=r1 HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n\r\n`,
+    );
+    await new Promise((resolve) => socket.once("data", resolve));
+    socket.destroy();
+    // Several keepalive rounds and a log change while the client is gone.
+    await taskSet("t1", "done", { run: "r1" }, root);
+    await sleep(within(0.05));
+    expect((await get("/api/overview")).status).toBe(200);
+  });
+
+  it("names the project after its directory, also without runs", async () => {
+    await rm(join(root, ".fenrir"), { recursive: true });
+    await start();
+    expect(JSON.parse((await get("/api/overview")).body).project).toBe(
+      basename(root),
+    );
+  });
+
+  it("rejects a malformed request target without crashing", async () => {
+    await start();
+    const server = board as BoardServer;
+    const status = await new Promise<string>((resolve, reject) => {
+      const socket = connect(server.port, "127.0.0.1");
+      let reply = "";
+      socket.on("data", (chunk) => {
+        reply += chunk.toString();
+      });
+      socket.on("end", () => resolve(reply.split("\r\n")[0] ?? ""));
+      socket.on("error", reject);
+      socket.write(
+        `GET http://[invalid HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`,
+      );
+    });
+    expect(status).toMatch(/^HTTP\/1\.1 400/);
+    expect((await get("/api/overview")).status).toBe(200);
+  });
+
+  it("shows an empty project without creating .fenrir", async () => {
+    await rm(join(root, ".fenrir"), { recursive: true });
+    await start();
+    expect(JSON.parse((await get("/api/overview")).body).runs).toEqual([]);
+    await expect(stat(join(root, ".fenrir"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+});

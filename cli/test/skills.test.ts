@@ -33,6 +33,7 @@ const commands = [
   "status",
   "doctor",
   "mark",
+  "board",
   "task add",
   "task set",
 ];

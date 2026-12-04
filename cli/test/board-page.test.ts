@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { renderBoardPage } from "../src/board/page.js";
+import { BOARD_STRINGS } from "../src/board/strings.js";
+import { phaseSchema, taskStatusSchema } from "../src/events/schema.js";
+
+// Run data (agent messages, commands, file names, task titles) is untrusted
+// text. The page must only render it through DOM APIs and textContent, and must
+// not load anything from the network.
+describe("board page", () => {
+  const page = renderBoardPage();
+
+  it("renders run data without HTML parsing sinks", () => {
+    const sinks = [
+      "innerHTML",
+      "outerHTML",
+      "insertAdjacentHTML",
+      "document.write",
+      "eval(",
+      "new Function",
+    ];
+    const found = sinks.filter((sink) => page.includes(sink));
+    expect(
+      found,
+      "Render run data with DOM APIs and textContent (see h() in cli/src/board/page.ts), never with an HTML parser.",
+    ).toEqual([]);
+  });
+
+  it("replaces children only through put(), which never shows null as text", () => {
+    const direct = page
+      .split("\n")
+      .filter((line) => line.includes("replaceChildren(")).length;
+    expect(
+      direct,
+      "Use put(el, ...children) instead of el.replaceChildren(...): a null child would render as the text 'null'.",
+    ).toBe(1);
+  });
+
+  it("loads nothing from the network", () => {
+    const urls = (page.match(/https?:\/\/[^\s"')]+/g) ?? []).filter(
+      (url) => url !== "http://www.w3.org/2000/svg",
+    );
+    expect(
+      urls,
+      "The page is self-contained: no CDN, fonts or external scripts.",
+    ).toEqual([]);
+    expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href=/);
+  });
+
+  it("has every UI text in both languages, including every status and phase", () => {
+    const keys = (lang: "en" | "zh") => Object.keys(BOARD_STRINGS[lang]).sort();
+    expect(
+      keys("zh"),
+      "Add the missing key to both languages in cli/src/board/strings.ts.",
+    ).toEqual(keys("en"));
+    const used = [...page.matchAll(/\btr\("([^"]+)"/g)].map(
+      (match) => match[1] ?? "",
+    );
+    const labelled = [
+      ...phaseSchema.options.map((phase) => `phase.${phase}`),
+      ...taskStatusSchema.options.map((status) => `task.${status}`),
+      ...["waiting-user", "active", "failed", "done", "idle"].map(
+        (status) => `run.${status}`,
+      ),
+      ...["starting", "running", "succeeded", "failed"].map(
+        (status) => `lane.${status}`,
+      ),
+      ...["command", "file_change", "tool", "message"].map(
+        (kind) => `verb.${kind}`,
+      ),
+      ...["command", "file_change", "tool", "message"].map(
+        (kind) => `kind.${kind}`,
+      ),
+      ...["started", "completed", "failed"].map((state) => `state.${state}`),
+    ];
+    const missing = [...used, ...labelled].filter(
+      (key) => !(key in BOARD_STRINGS.en),
+    );
+    expect(
+      missing,
+      "Add the key to both languages in cli/src/board/strings.ts.",
+    ).toEqual([]);
+  });
+
+  it("is one complete document with its style and script inline", () => {
+    expect(page.startsWith("<!doctype html>")).toBe(true);
+    expect(page).toContain("<style>");
+    expect(page).toContain("<script>");
+    expect(page.trimEnd().endsWith("</html>")).toBe(true);
+  });
+});
