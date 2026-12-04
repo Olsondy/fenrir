@@ -265,7 +265,7 @@ function connect() {
   });
 }
 function selectRun(id) {
-  ui.run = id; ui.detail = null; ui.task = null; stopReplay();
+  ui.run = id; ui.detail = null; ui.task = null; stopReplay(); resetEffects();
   history.replaceState(null, "", "#run=" + encodeURIComponent(id));
   connect();
   render();

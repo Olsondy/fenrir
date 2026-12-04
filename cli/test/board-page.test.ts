@@ -88,6 +88,19 @@ describe("board page", () => {
     ).toEqual([]);
   });
 
+  it("starts every transition at its age, also on the children it animates", () => {
+    // fxAttrs() puts an effect's age in --fx-delay on the element carrying the
+    // fx- class; a rebuilt view must continue the animation, not restart it.
+    const rules =
+      page.match(/[^{}\n]*\.fx-[\w-]+[^{}]*\{[^}]*animation:[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    const restarting = rules.filter((rule) => !rule.includes("var(--fx-delay"));
+    expect(
+      restarting,
+      "Give every .fx-* animation the delay var(--fx-delay, 0s): animation-delay does not inherit, so a child animated by an effect would restart on every re-render.",
+    ).toEqual([]);
+  });
+
   it("is one complete document with its style and script inline", () => {
     expect(page.startsWith("<!doctype html>")).toBe(true);
     expect(page).toContain("<style>");

@@ -44,11 +44,11 @@ html[data-motion="live"] .node.waiting-user .ring, html[data-motion="live"] .nod
 @keyframes breathe { 0%, 100% { opacity: 0; } 50% { opacity: .55; } }
 .node:focus-visible .box { stroke-width: 3; }
 .body, .icw, .tag { transform-box: fill-box; transform-origin: center; }
-html[data-motion="live"] .body.fx-enter { animation: fx-enter .4s cubic-bezier(.2, .9, .3, 1.2) both; }
-html[data-motion="live"] .body.fx-done .icw { animation: fx-pop .45s cubic-bezier(.2, .9, .3, 1.6) both; }
-html[data-motion="live"] .body.fx-fail .box { animation: fx-flash .9s ease-out; }
-html[data-motion="live"] .tag.fx-tag { animation: fx-pop .38s cubic-bezier(.2, .9, .3, 1.4) both; }
-html[data-motion="live"] .arc.fx-arc { animation: fx-draw .7s ease-out; }
+html[data-motion="live"] .body.fx-enter { animation: fx-enter .4s cubic-bezier(.2, .9, .3, 1.2) var(--fx-delay, 0s) both; }
+html[data-motion="live"] .body.fx-done .icw { animation: fx-pop .45s cubic-bezier(.2, .9, .3, 1.6) var(--fx-delay, 0s) both; }
+html[data-motion="live"] .body.fx-fail .box { animation: fx-flash .9s ease-out var(--fx-delay, 0s); }
+html[data-motion="live"] .tag.fx-tag { animation: fx-pop .38s cubic-bezier(.2, .9, .3, 1.4) var(--fx-delay, 0s) both; }
+html[data-motion="live"] .arc.fx-arc { animation: fx-draw .7s ease-out var(--fx-delay, 0s); }
 @keyframes fx-enter { from { opacity: 0; transform: translateY(6px) scale(.94); } }
 @keyframes fx-pop { from { opacity: 0; transform: scale(.3); } }
 @keyframes fx-flash { 0%, 40% { fill: var(--fail-fill); stroke: var(--fail); stroke-width: 2.6; } }
@@ -85,8 +85,13 @@ const FX = { enter: 400, done: 450, fail: 900, tag: 380, arc: 700, dot: 650 };
 const MAX_DOTS = 6;
 const SPEEDS = [1, 2, 4];
 /** Graph state last shown, running effects, the dot overlay kept across renders, the canvas scroll. */
-const fx = { run: null, shown: null, items: [], overlay: null, scroll: null };
+const fx = { run: null, shown: null, items: [], overlay: null, scroll: null, follow: null };
 
+/** Forgets the state shown and its effects, so switching runs never animates. */
+function resetEffects() {
+  fx.run = null; fx.shown = null; fx.items = []; fx.follow = null;
+  if (fx.overlay) put(fx.overlay);
+}
 function motionOn() {
   return document.documentElement.getAttribute("data-motion") === "live" && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -220,11 +225,14 @@ function updateEffects(d, arm) {
   fx.shown = next;
   return dots;
 }
-/** Class and delay for an element with a running effect: a rebuilt element continues where the old one was. */
+/**
+ * Class and age for an element with a running effect: a rebuilt element continues where the old one was.
+ * The age goes into --fx-delay, which inherits, because an effect may animate a child of the element.
+ */
 function fxAttrs(base, kinds, key) {
   const now = performance.now();
   const item = fx.items.filter((i) => i.key === key && kinds.includes(i.kind)).at(-1);
-  return item ? { class: base + " fx-" + item.kind, style: "animation-delay:-" + Math.round(now - item.start) + "ms" } : { class: base };
+  return item ? { class: base + " fx-" + item.kind, style: "--fx-delay:-" + Math.round(now - item.start) + "ms" } : { class: base };
 }
 function travel(pathData, cls) {
   const path = s("path", { d: pathData, fill: "none", stroke: "none" });
@@ -232,7 +240,7 @@ function travel(pathData, cls) {
   fx.overlay.append(g);
   const start = performance.now();
   const frame = (now) => {
-    if (!g.isConnected) return;
+    if (!g.isConnected) { g.remove(); return; }
     const k = Math.min(1, (now - start) / FX.dot), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
     const p = path.getPointAtLength(e * path.getTotalLength());
     g.setAttribute("transform", "translate(" + p.x + "," + p.y + ")");
@@ -294,17 +302,21 @@ function renderGraph(d, arm) {
     labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)");
     fx.scroll = { run: d.summary.id, left: canvas.scrollLeft };
   });
+  const step = ui.replay && arm ? flowSteps()[ui.replay.step - 1] : null;
+  if (step && step.task) fx.follow = { run: d.summary.id, task: step.task };
   requestAnimationFrame(() => {
-    placeCanvas(canvas, labels, d, L, arm);
-    for (const dot of dots) { const pd = paths.get(dot.edge || "arc:" + dot.arc); if (pd) travel(pd, dot.cls); }
+    // A newer render may have replaced this canvas already; the overlay moves with the newest one.
+    if (fx.overlay.isConnected) for (const dot of dots) { const pd = paths.get(dot.edge || "arc:" + dot.arc); if (pd) travel(pd, dot.cls); }
+    placeCanvas(canvas, labels, d, L);
   });
   return canvas;
 }
 function renderNode(t, p) {
   const { W, H } = GEO, failed = lastFailed(t);
-  const look = t.verdict === "passed" ? "done" : t.verdict === "needs_changes" ? "rework" : t.status;
-  const ic = icon(look);
-  for (const [k, v] of Object.entries({ x: W - 26, y: 10, width: 16, height: 16, style: "color: " + (t.verdict === "passed" ? "var(--pass)" : t.verdict ? "var(--rework)" : "var(--c)") })) ic.setAttribute(k, String(v));
+  // A verdict replaces the done icon only while the task is done; later statuses show their own.
+  const verdict = t.status === "done" ? t.verdict : null;
+  const ic = icon(verdict === "passed" ? "done" : verdict === "needs_changes" ? "rework" : t.status);
+  for (const [k, v] of Object.entries({ x: W - 26, y: 10, width: 16, height: 16, style: "color: " + (verdict === "passed" ? "var(--pass)" : verdict ? "var(--rework)" : "var(--c)") })) ic.setAttribute(k, String(v));
   const name = t.title + ", " + TASK_LABEL[t.status] + (t.verdict ? ", " + VERDICT_LABEL[t.verdict] : "") + (failed ? ", " + tr("lastAttemptFailed") : "");
   const n = t.attempts.length;
   return s("g", { class: "node s-" + t.status + " " + t.status + (failed ? " lastfail" : "") + (t.id === ui.task ? " sel" : ""), transform: "translate(" + p.x + "," + p.y + ")",
@@ -321,14 +333,17 @@ function renderNode(t, p) {
         s("rect", { width: 26, height: 15, rx: 7.5 }), s("text", { x: 13, y: 11, "text-anchor": "middle" }, "×" + n)) : null));
 }
 /** Keeps the user's scroll across renders; during replay playback follows the current step. */
-function placeCanvas(canvas, labels, d, L, arm) {
+function placeCanvas(canvas, labels, d, L) {
   const { W, CX } = GEO;
+  // A replaced canvas reads scrollLeft as 0: recording it would reset the user's scroll.
+  if (!canvas.isConnected) return;
   if (fx.scroll && fx.scroll.run === d.summary.id) canvas.scrollLeft = fx.scroll.left;
   else {
     const open = d.tasks.filter((t) => t.status !== "done" && t.status !== "dropped").map((t) => L.pos.get(t.id)).filter(Boolean).map((p) => p.x);
     canvas.scrollLeft = open.length ? Math.max(0, Math.min(...open) - W - CX) : canvas.scrollWidth;
   }
-  const step = ui.replay && arm ? flowSteps()[ui.replay.step - 1] : null, p = step && step.task ? L.pos.get(step.task) : null;
+  const p = fx.follow && fx.follow.run === d.summary.id ? L.pos.get(fx.follow.task) : null;
+  fx.follow = null;
   if (p && (p.x < canvas.scrollLeft + 60 || p.x + W > canvas.scrollLeft + canvas.clientWidth - 60)) {
     canvas.scrollTo({ left: Math.max(0, p.x - canvas.clientWidth / 2 + W / 2), behavior: motionOn() ? "smooth" : "auto" });
   }
