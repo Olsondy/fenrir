@@ -5,6 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { basename } from "node:path";
 import { currentRun, validateId } from "../run/store.js";
 import { buildRunDetail, sortRunSummaries } from "./model.js";
 import { renderBoardPage } from "./page.js";
@@ -122,7 +123,7 @@ class BoardState {
     const runs = sortRunSummaries(
       [...this.runs.values()].map((state) => state.detail.summary),
     );
-    const project = this.runs.values().next().value?.snapshot.project ?? "";
+    const project = basename(this.root);
     const comparable = JSON.stringify({ current, runs, project });
     const overviewChanged = comparable !== this.overviewJson;
     if (overviewChanged || !this.overview) {
@@ -192,9 +193,20 @@ export async function startBoardServer(
   const page = renderBoardPage();
   let port = 0;
 
-  const event = (res: ServerResponse, name: string, data: string) => {
-    res.write(`event: ${name}\ndata: ${data}\n\n`);
+  /** Every SSE write goes through here; a client that cannot be written to is dropped. */
+  const write = (client: Client, text: string) => {
+    if (client.res.destroyed || client.res.writableEnded) {
+      clients.delete(client);
+      return;
+    }
+    try {
+      client.res.write(text);
+    } catch {
+      clients.delete(client);
+    }
   };
+  const event = (client: Client, name: string, data: string) =>
+    write(client, `event: ${name}\ndata: ${data}\n\n`);
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const head = req.method === "HEAD";
@@ -208,7 +220,12 @@ export async function startBoardServer(
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
       return error(res, 403, "Unexpected Host header.", head);
     }
-    const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    } catch {
+      return error(res, 400, "Malformed request target.", head);
+    }
     const parts = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/") {
       res.writeHead(200, pageHeaders);
@@ -218,7 +235,7 @@ export async function startBoardServer(
       return send(res, 200, JSON.stringify(state.overview), head);
     }
     if (url.pathname === "/api/events") {
-      return stream(req, res, url.searchParams.get("run"));
+      return stream(req, res, url.searchParams.get("run"), head);
     }
     if (parts[0] === "api" && parts[1] === "runs" && parts[2]) {
       let id: string;
@@ -283,13 +300,14 @@ export async function startBoardServer(
     req: IncomingMessage,
     res: ServerResponse,
     run: string | null,
+    head: boolean,
   ) => {
     let selected: string | null = null;
-    if (run) {
+    if (run !== null) {
       try {
         selected = validateId(run);
       } catch {
-        return error(res, 400, "Invalid run id.", false);
+        return error(res, 400, "Invalid run id.", head);
       }
     }
     res.writeHead(200, {
@@ -298,13 +316,18 @@ export async function startBoardServer(
       Connection: "keep-alive",
       "X-Content-Type-Options": "nosniff",
     });
-    res.write("retry: 2000\n\n");
+    // HEAD gets the headers only, never a stream.
+    if (head) return res.end();
     const client: Client = { res, run: selected };
     clients.add(client);
-    event(res, "overview", JSON.stringify(state.overview));
+    const drop = () => clients.delete(client);
+    req.on("close", drop);
+    res.on("close", drop);
+    res.on("error", drop);
+    write(client, "retry: 2000\n\n");
+    event(client, "overview", JSON.stringify(state.overview));
     const json = selected ? state.json(selected) : null;
-    if (json) event(res, "run", json);
-    req.on("close", () => clients.delete(client));
+    if (json) event(client, "run", json);
   };
 
   const server = createServer(handle);
@@ -327,10 +350,10 @@ export async function startBoardServer(
       const changed = await state.poll();
       for (const client of clients) {
         if (changed.overview)
-          event(client.res, "overview", JSON.stringify(state.overview));
+          event(client, "overview", JSON.stringify(state.overview));
         if (client.run && changed.runs.includes(client.run)) {
           const json = state.json(client.run);
-          if (json) event(client.res, "run", json);
+          if (json) event(client, "run", json);
         }
       }
     } catch (cause) {
@@ -342,7 +365,7 @@ export async function startBoardServer(
   };
   timer = setTimeout(tick, pollMs);
   const keepalive = setInterval(() => {
-    for (const client of clients) client.res.write(": keepalive\n\n");
+    for (const client of clients) write(client, ": keepalive\n\n");
   }, keepaliveMs);
 
   return {

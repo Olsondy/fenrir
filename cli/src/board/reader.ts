@@ -1,5 +1,5 @@
 import { open, readdir, readFile, realpath } from "node:fs/promises";
-import { basename, join, posix, win32 } from "node:path";
+import { basename, join, posix, relative, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { eventSchema, type RunEvent } from "../events/schema.js";
 import { isInside } from "../run/paths.js";
@@ -209,7 +209,7 @@ function normalizeFile(value: string): string {
     parts.at(-1) === "events.jsonl" ||
     (parts[0] === ".fenrir" &&
       parts[1] === "runs" &&
-      parts.some((part) => part === "logs" || part === "messages"))
+      parts.slice(3).some((part) => part === "logs" || part === "messages"))
   ) {
     throw new BoardFileError(403);
   }
@@ -240,6 +240,9 @@ export async function readRunFile(
       const realRoot = await realpath(root);
       const target = await realpath(join(root, normalized));
       if (!isInside(realRoot, target)) throw new BoardFileError(403);
+      // A listed path may lead through a link to a forbidden file inside the
+      // project; check the resolved path against the same rules.
+      normalizeFile(relative(realRoot, target));
       const handle = await open(target, "r");
       try {
         const stat = await handle.stat();

@@ -206,7 +206,7 @@ function tr(key, vars) {
   return text;
 }
 const labels = (prefix) => new Proxy({}, { get: (_, key) => tr(prefix + "." + String(key)) });
-const PHASE_LABEL = labels("phase"), TASK_LABEL = labels("task"), RUN_LABEL = labels("run"), LANE_LABEL = labels("lane"), VERB = labels("verb");
+const PHASE_LABEL = labels("phase"), TASK_LABEL = labels("task"), RUN_LABEL = labels("run"), LANE_LABEL = labels("lane"), VERB = labels("verb"), KIND_LABEL = labels("kind"), STATE_LABEL = labels("state");
 const LANE_TOKEN = { starting: "running", running: "running", succeeded: "done", failed: "failed" };
 const ICONS = {
   done: "M4 8.5l2.5 2.5L12 5.5", running: "M5.5 4.5v7l6-3.5z", checking: "M7 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM9.6 9.6L12.5 12.5",
@@ -276,7 +276,7 @@ function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" 
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------
-const ui = { overview: null, run: null, detail: null, task: null, online: false, replay: null, playing: null, source: null };
+const ui = { overview: null, run: null, detail: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null };
 function connect() {
   if (ui.source) ui.source.close();
   const source = new EventSource("/api/events" + (ui.run ? "?run=" + encodeURIComponent(ui.run) : ""));
@@ -355,7 +355,7 @@ function render() {
   }
   if (!d) { put(main, h("div", { class: "panel empty" }, h("p", {}, tr("loading")))); return; }
   if (ui.task && !d.tasks.some((t) => t.id === ui.task)) ui.task = null;
-  put(main, renderTop(d), d.tasks.length ? renderFlow(d) : null, renderLower(d));
+  put(main, renderTop(d), d.tasks.length || d.event_count || ui.replay ? renderFlow(d) : null, renderLower(d));
 }
 function renderRail() {
   document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
@@ -413,6 +413,9 @@ function depthOf(tasks) {
   return depth;
 }
 function renderFlow(d) {
+  return flowPanel(d, d.tasks.length ? renderGraph(d) : h("div", { class: "muted" }, tr("noTasks")));
+}
+function renderGraph(d) {
   const W = 212, H = 60, CX = 64, RY = 14, PAD = 34, LEFT = 24, TOP = 8;
   const depth = depthOf(d.tasks), laneOwners = owners(d.tasks), cell = new Map();
   for (const t of d.tasks.slice().sort((a, b) => a.updated_at.localeCompare(b.updated_at))) {
@@ -476,6 +479,9 @@ function renderFlow(d) {
     labels.setAttribute("transform", "translate(" + canvas.scrollLeft + ",0)");
   };
   requestAnimationFrame(focus);
+  return canvas;
+}
+function flowPanel(d, canvas) {
   const cap = caption(d);
   return h("section", { class: "panel", "aria-label": tr("workflow") },
     h("div", { class: "flow-head" }, h("h2", { class: "label" }, tr("workflow")),
@@ -484,7 +490,7 @@ function renderFlow(d) {
         h("ol", {}, d.decisions.map((x) => h("li", {}, h("span", { class: "id" }, x.ref), h("span", { class: "txt", title: x.note }, x.note))))) : null),
     canvas,
     ui.replay ? h("div", { class: "replay" }, h("span", {}, d.as_of ? clock(d.as_of) : "–"),
-      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => seek(Number(e.target.value)) }),
+      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { pausePlay(); e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seek(Number(e.target.value)) }),
       h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, tr("backToLive"))) : null,
     h("div", { class: "caption", "aria-live": "polite" }, cap.step ? h("span", { class: "step" }, cap.step) : null, h("span", { class: "what" }, cap.text)));
 }
@@ -518,7 +524,7 @@ function renderSide(d) {
       task.note ? [h("dt", {}, tr("fact.note")), h("dd", {}, task.note)] : null));
     if (task.refs.length) body.append(h("div", { class: "files" }, task.refs.map((p) => fileChip(d, p))));
   } else if (d.files.length) {
-    body.append(h("div", { class: "files" }, d.files.filter((f) => !f.includes("/prompts/")).map((p) => fileChip(d, p))));
+    body.append(h("div", { class: "files" }, d.files.filter((f) => !f.startsWith(".fenrir/runs/" + d.summary.id + "/prompts/")).map((p) => fileChip(d, p))));
   }
   if (!ordered.length) body.append(h("div", { class: "muted" }, task ? tr("noAgentForTask") : tr("noAgents")));
   for (const lane of ordered) body.append(renderLane(d, lane, !task));
@@ -532,18 +538,18 @@ function fileChip(d, path) {
 function renderLane(d, lane, showTask) {
   const now = nowFor(d), live = lane.status === "running" || lane.status === "starting";
   const start = Date.parse(lane.started_at || lane.dispatched_at), end = lane.ended_at ? Date.parse(lane.ended_at) : now;
-  const feed = h("ol", { class: "feed", "aria-label": lane.role + " activity" });
+  const feed = h("ol", { class: "feed", "aria-label": tr("laneActivityAria", { role: lane.role }) });
   for (const a of lane.activities) {
     const st = a.state === "failed" ? "failed" : a.state === "completed" ? "done" : "running";
-    const li = h("li", { class: a.detail ? "d" : null, title: a.kind },
-      h("span", { class: "at" }, clock(a.at)), h("span", { class: "k" }, icon(a.kind, a.kind)),
+    const li = h("li", { class: a.detail ? "d" : null, title: KIND_LABEL[a.kind] },
+      h("span", { class: "at" }, clock(a.at)), h("span", { class: "k" }, icon(a.kind, KIND_LABEL[a.kind])),
       h("span", { class: "s" + (a.kind === "message" ? "" : " code"), title: a.summary }, a.summary),
-      h("span", { class: "st s-" + st }, a.state ? icon(st, a.state) : null));
+      h("span", { class: "st s-" + st }, a.state ? icon(st, STATE_LABEL[a.state]) : null));
     if (a.detail) li.addEventListener("click", () => { const p = li.querySelector("pre"); if (p) p.remove(); else li.append(h("pre", {}, a.detail)); });
     feed.append(li);
   }
   if (live) requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
-  return h("section", { class: "lane" + (live ? " live" : ""), "aria-label": lane.role + " attempt " + lane.attempt },
+  return h("section", { class: "lane" + (live ? " live" : ""), "aria-label": tr("laneAria", { role: lane.role, n: lane.attempt }) },
     h("div", { class: "lane-head" }, h("span", { class: "role" }, lane.role), h("span", { class: "vendor" }, lane.kind),
       tok(LANE_TOKEN[lane.status], LANE_LABEL[lane.status]),
       lane.attempt > 1 ? h("span", { class: "vendor", title: tr("resumed") }, "#" + lane.attempt) : null,
@@ -579,23 +585,36 @@ function applyLang() {
   document.querySelector(".rail").setAttribute("aria-label", tr("runs"));
   document.getElementById("sheet").setAttribute("aria-label", tr("file"));
 }
-function stopReplay() { if (ui.playing) clearTimeout(ui.playing); ui.playing = null; ui.replay = null; }
+function pausePlay() {
+  if (ui.playTimer) clearTimeout(ui.playTimer);
+  ui.playTimer = null;
+  ui.playing = null;
+}
+function stopReplay() { pausePlay(); ui.seekSeq += 1; ui.replay = null; }
+/** Shows the run as of event until; an answer overtaken by a newer request, a run switch or leaving replay is dropped. */
 async function seek(until) {
+  const seq = ++ui.seekSeq, run = ui.run;
   const detail = await loadAt(until);
+  if (seq !== ui.seekSeq || run !== ui.run) return false;
   ui.replay = { until, detail };
   render();
+  return true;
 }
 async function togglePlay() {
-  if (ui.playing) { clearTimeout(ui.playing); ui.playing = null; render(); return; }
+  if (ui.playing) { pausePlay(); render(); return; }
   const total = (ui.replay ? ui.replay.detail : ui.detail).event_count;
   let until = ui.replay && ui.replay.until < total ? ui.replay.until : 0;
+  const token = {};
+  ui.playing = token;
   const step = async () => {
     until += 1;
-    try { await seek(until); } catch (err) { stopReplay(); render(); return; }
-    ui.playing = until < total ? setTimeout(step, 260) : null;
-    if (!ui.playing) render();
+    let shown = false;
+    try { shown = await seek(until); } catch (err) { if (ui.playing === token) { stopReplay(); render(); } return; }
+    if (ui.playing !== token || !shown) return;
+    if (until < total) ui.playTimer = setTimeout(step, 260);
+    else { ui.playing = null; render(); }
   };
-  ui.playing = setTimeout(step, 0);
+  ui.playTimer = setTimeout(step, 0);
   render();
 }
 const stored = (() => { try { return localStorage.getItem("fenrir-board-theme"); } catch (e) { return null; } })();

@@ -747,7 +747,10 @@ describe("board model", () => {
       status: "failed",
       from_run_json: true,
     });
-    expect(buildRunDetail(source, { until: 0 }).lanes).toEqual([]);
+    const empty = buildRunDetail(source, { until: 0 });
+    expect(empty.lanes).toEqual([]);
+    // A replay before the first event knows no time; run.json is later state.
+    expect(empty.summary.updated_at).toBeNull();
     const running = snapshot([], {
       id: "example",
       agents: [agentRecord({ status: "running", ended_at: null })],

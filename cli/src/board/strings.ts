@@ -54,7 +54,7 @@ const en = {
   workflow: "Workflow",
   replay: "Replay",
   pause: "Pause",
-  backToLive: "Live",
+  backToLive: "Back to live",
   decisions: "Decisions",
   decisionsAria: "Recent decisions",
   replayPosition: "Replay position",
@@ -88,6 +88,15 @@ const en = {
   "cap.agentsDone": "{n} agents finished",
   "cap.last": "Last change {when}",
   "cap.nothing": "Nothing recorded yet",
+  laneActivityAria: "{role} activity",
+  laneAria: "{role}, attempt {n}",
+  "kind.command": "Command",
+  "kind.file_change": "File change",
+  "kind.tool": "Tool",
+  "kind.message": "Message",
+  "state.started": "Started",
+  "state.completed": "Completed",
+  "state.failed": "Failed",
 } as const;
 
 export type BoardStringKey = keyof typeof en;
@@ -179,6 +188,15 @@ const zh: Record<BoardStringKey, string> = {
   "cap.agentsDone": "{n} 个 agent 已结束",
   "cap.last": "最近变化：{when}",
   "cap.nothing": "还没有任何记录",
+  laneActivityAria: "{role} 的活动",
+  laneAria: "{role}，第 {n} 次",
+  "kind.command": "命令",
+  "kind.file_change": "文件修改",
+  "kind.tool": "工具",
+  "kind.message": "消息",
+  "state.started": "进行中",
+  "state.completed": "已完成",
+  "state.failed": "失败",
 };
 
 export const BOARD_STRINGS: Record<

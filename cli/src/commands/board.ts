@@ -20,7 +20,7 @@ export async function board(
   cwd = process.cwd(),
   onWarning: (message: string) => void = (message) => console.error(message),
 ): Promise<{ server: BoardServer; url: string }> {
-  if (options.run) validateId(options.run);
+  if (options.run !== undefined) validateId(options.run);
   const port = options.port === undefined ? undefined : parsePort(options.port);
   const { root } = await projectPaths(cwd);
   const server = await startBoardServer({

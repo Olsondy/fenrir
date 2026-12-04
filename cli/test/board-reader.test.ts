@@ -347,6 +347,36 @@ describe("board file access", () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
+  it("rejects a listed path that leads through a link to a forbidden file inside the project", async (context) => {
+    await put(".fenrir/runs/r1/logs/agent.log", "raw agent output");
+    await mkdir(join(root, ".fenrir/runs/r1/prototype"), { recursive: true });
+    try {
+      // A directory junction needs no privileges on Windows; elsewhere it is a symlink.
+      await symlink(
+        join(root, ".fenrir/runs/r1/logs"),
+        join(root, ".fenrir/runs/r1/prototype/link"),
+        "junction",
+      );
+    } catch {
+      context.skip();
+      return;
+    }
+    const path = ".fenrir/runs/r1/prototype/link/agent.log";
+    await expect(readRunFile(root, [path], path)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
+  it("serves files of runs whose id is logs, messages or prompts", async () => {
+    for (const id of ["logs", "messages", "prompts"]) {
+      const path = `.fenrir/runs/${id}/plan.md`;
+      await put(path, `# ${id}`);
+      await expect(readRunFile(root, [path], path)).resolves.toMatchObject({
+        content: `# ${id}`,
+      });
+    }
+  });
+
   it("caps bytes and drops a multi-byte character cut at the limit", async () => {
     const text = `${"a".repeat(fileReadLimit - 1)}🐺ending`;
     await put("large.md", text);

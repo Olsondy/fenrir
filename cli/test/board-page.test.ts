@@ -67,6 +67,10 @@ describe("board page", () => {
       ...["command", "file_change", "tool", "message"].map(
         (kind) => `verb.${kind}`,
       ),
+      ...["command", "file_change", "tool", "message"].map(
+        (kind) => `kind.${kind}`,
+      ),
+      ...["started", "completed", "failed"].map((state) => `state.${state}`),
     ];
     const missing = [...used, ...labelled].filter(
       (key) => !(key in BOARD_STRINGS.en),

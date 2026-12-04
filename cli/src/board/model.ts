@@ -329,7 +329,10 @@ export function buildRunDetail(
       waiting: tasks
         .filter((task) => task.status === "waiting-user")
         .map(({ id, title }) => ({ id, title })),
-      updated_at: newest(events.map((event) => event.at)) ?? newest(agentTimes),
+      // A replay shows the run as of its events; run.json reflects later times.
+      updated_at:
+        newest(events.map((event) => event.at)) ??
+        (limited ? null : newest(agentTimes)),
       warnings,
     },
     phases,

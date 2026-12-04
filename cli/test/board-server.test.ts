@@ -9,9 +9,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
@@ -53,7 +54,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
 
-async function start(extra: { port?: number; strictPort?: boolean } = {}) {
+async function start(
+  extra: { port?: number; strictPort?: boolean; keepaliveMs?: number } = {},
+) {
   board = await startBoardServer({
     root,
     port: 0,
@@ -267,6 +270,59 @@ describe("board server", () => {
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
+  });
+
+  it("answers HEAD on the event stream with headers only", async () => {
+    await start();
+    const head = await get("/api/events?run=r1", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers["content-type"]).toContain("text/event-stream");
+    expect(head.body).toBe("");
+    expect((await get("/api/events?run=..", { method: "HEAD" })).status).toBe(
+      400,
+    );
+  });
+
+  it("keeps serving after a client vanishes mid-stream", async () => {
+    await start({ keepaliveMs: within(0.005) });
+    const server = board as BoardServer;
+    const socket = connect(server.port, "127.0.0.1");
+    socket.write(
+      `GET /api/events?run=r1 HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n\r\n`,
+    );
+    await new Promise((resolve) => socket.once("data", resolve));
+    socket.destroy();
+    // Several keepalive rounds and a log change while the client is gone.
+    await taskSet("t1", "done", { run: "r1" }, root);
+    await sleep(within(0.05));
+    expect((await get("/api/overview")).status).toBe(200);
+  });
+
+  it("names the project after its directory, also without runs", async () => {
+    await rm(join(root, ".fenrir"), { recursive: true });
+    await start();
+    expect(JSON.parse((await get("/api/overview")).body).project).toBe(
+      basename(root),
+    );
+  });
+
+  it("rejects a malformed request target without crashing", async () => {
+    await start();
+    const server = board as BoardServer;
+    const status = await new Promise<string>((resolve, reject) => {
+      const socket = connect(server.port, "127.0.0.1");
+      let reply = "";
+      socket.on("data", (chunk) => {
+        reply += chunk.toString();
+      });
+      socket.on("end", () => resolve(reply.split("\r\n")[0] ?? ""));
+      socket.on("error", reject);
+      socket.write(
+        `GET http://[invalid HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`,
+      );
+    });
+    expect(status).toMatch(/^HTTP\/1\.1 400/);
+    expect((await get("/api/overview")).status).toBe(200);
   });
 
   it("shows an empty project without creating .fenrir", async () => {
