@@ -285,8 +285,10 @@ function connect() {
   source.addEventListener("error", () => { ui.online = false; renderConn(); });
   source.addEventListener("overview", (e) => {
     ui.overview = JSON.parse(e.data);
-    if (!ui.run && ui.overview.runs.length) { selectRun(ui.overview.current_run || ui.overview.runs[0].id); return; }
-    render();
+    const ids = ui.overview.runs.map((r) => r.id);
+    if (ids.length && !ids.includes(ui.run)) { selectRun(ids.includes(ui.overview.current_run) ? ui.overview.current_run : ids[0]); return; }
+    // During replay only the run list changes; the replayed view stays as it is.
+    if (ui.replay) renderRail(); else render();
   });
   source.addEventListener("run", (e) => {
     const detail = JSON.parse(e.data);
@@ -485,12 +487,12 @@ function flowPanel(d, canvas) {
   const cap = caption(d);
   return h("section", { class: "panel", "aria-label": tr("workflow") },
     h("div", { class: "flow-head" }, h("h2", { class: "label" }, tr("workflow")),
-      d.event_count ? h("button", { class: "tool", style: "margin-left:8px", "aria-pressed": ui.playing ? "true" : "false", onclick: togglePlay }, icon(ui.playing ? "pause" : "play"), ui.playing ? tr("pause") : tr("replay")) : null,
+      d.event_count ? h("button", { class: "tool", style: "margin-left:8px", "data-play": true, "aria-pressed": ui.playing ? "true" : "false", onclick: togglePlay }, icon(ui.playing ? "pause" : "play"), ui.playing ? tr("pause") : tr("replay")) : null,
       d.decisions.length ? h("aside", { class: "card", "aria-label": tr("decisionsAria") }, h("h3", {}, tr("decisions")),
         h("ol", {}, d.decisions.map((x) => h("li", {}, h("span", { class: "id" }, x.ref), h("span", { class: "txt", title: x.note }, x.note))))) : null),
     canvas,
     ui.replay ? h("div", { class: "replay" }, h("span", {}, d.as_of ? clock(d.as_of) : "–"),
-      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { pausePlay(); e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seek(Number(e.target.value)) }),
+      h("input", { type: "range", min: 0, max: d.event_count, value: ui.replay.until, "aria-label": tr("replayPosition"), oninput: (e) => { if (ui.playing) { pausePlay(); showPaused(); } e.target.nextElementSibling.textContent = e.target.value + " / " + d.event_count; }, onchange: (e) => seekFromScrubber(Number(e.target.value)) }),
       h("span", {}, ui.replay.until + " / " + d.event_count), h("button", { class: "tool", onclick: () => { stopReplay(); render(); } }, tr("backToLive"))) : null,
     h("div", { class: "caption", "aria-live": "polite" }, cap.step ? h("span", { class: "step" }, cap.step) : null, h("span", { class: "what" }, cap.text)));
 }
@@ -589,6 +591,18 @@ function pausePlay() {
   if (ui.playTimer) clearTimeout(ui.playTimer);
   ui.playTimer = null;
   ui.playing = null;
+  // An answer still in flight belongs to the playback that was just paused.
+  ui.seekSeq += 1;
+}
+/** Shows the replay button as paused without rebuilding the view (used while the scrubber is dragged). */
+function showPaused() {
+  const button = document.querySelector("[data-play]");
+  if (!button) return;
+  button.setAttribute("aria-pressed", "false");
+  put(button, icon("play"), tr("replay"));
+}
+function seekFromScrubber(until) {
+  seek(until).catch(() => { stopReplay(); render(); });
 }
 function stopReplay() { pausePlay(); ui.seekSeq += 1; ui.replay = null; }
 /** Shows the run as of event until; an answer overtaken by a newer request, a run switch or leaving replay is dropped. */
@@ -622,7 +636,10 @@ document.documentElement.setAttribute("data-theme", stored || (matchMedia("(pref
 document.documentElement.setAttribute("data-motion", matchMedia("(prefers-reduced-motion: reduce)").matches ? "still" : "live");
 document.addEventListener("visibilitychange", () => document.documentElement.toggleAttribute("data-hidden", document.hidden));
 setInterval(() => { for (const el of document.querySelectorAll("[data-start]")) el.textContent = dur(Date.now() - Number(el.getAttribute("data-start"))); }, 1000);
-const initial = location.hash.startsWith("#run=") ? decodeURIComponent(location.hash.slice(5)) : null;
+const initial = (() => {
+  if (!location.hash.startsWith("#run=")) return null;
+  try { return decodeURIComponent(location.hash.slice(5)); } catch (e) { return null; }
+})();
 if (initial) ui.run = initial;
 applyLang();
 connect();
