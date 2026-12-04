@@ -78,6 +78,10 @@ describe("board page", () => {
       ...taskVerdictSchema.options.map((verdict) => `verdict.${verdict}`),
       ...["returned", "passed"].map((edge) => `edge.${edge}`),
       ...["user", "host"].map((owner) => `owner.${owner}`),
+      // Codes of BoardMessage the server sends (model.ts warnings).
+      ...["malformedLines", "runJsonError", "noExitEvent"].map(
+        (code) => `msg.${code}`,
+      ),
     ];
     const missing = [...used, ...labelled].filter(
       (key) => !(key in BOARD_STRINGS.en),

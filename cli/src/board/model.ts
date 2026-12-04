@@ -3,6 +3,7 @@ import { reduceTasks } from "../events/tasks.js";
 import {
   type ActivityEntry,
   type AgentLane,
+  type BoardMessage,
   type Decision,
   type FlowStep,
   laneActivityLimit,
@@ -152,7 +153,7 @@ function eventLanes(
 function fallback(
   lanes: AgentLane[],
   snapshot: RunSnapshot,
-  warnings: string[],
+  warnings: BoardMessage[],
 ): void {
   for (const agent of snapshot.run?.agents ?? []) {
     const attempt = agent.attempt ?? 1;
@@ -189,9 +190,10 @@ function fallback(
         lane.status = agent.status;
         lane.exit_code = agent.exit_code;
         lane.ended_at = agent.ended_at;
-        warnings.push(
-          `${agent.name} finished without an exit event; status from run.json`,
-        );
+        warnings.push({
+          code: "noExitEvent",
+          vars: { agent: agent.name },
+        });
       }
     }
   }
@@ -294,14 +296,18 @@ export function buildRunDetail(
         Math.max(0, Math.min(snapshot.events.length, options?.until ?? 0)),
       )
     : snapshot.events;
-  const warnings: string[] = [];
+  const warnings: BoardMessage[] = [];
   if (snapshot.malformed_lines > 0) {
-    warnings.push(
-      `${snapshot.malformed_lines} lines in events.jsonl could not be read and were skipped`,
-    );
+    warnings.push({
+      code: "malformedLines",
+      vars: { n: snapshot.malformed_lines },
+    });
   }
   if (snapshot.run_error) {
-    warnings.push(`run.json could not be read: ${snapshot.run_error}`);
+    warnings.push({
+      code: "runJsonError",
+      vars: { error: snapshot.run_error },
+    });
   }
   const lanes = eventLanes(events, snapshot);
   if (!limited) fallback(lanes, snapshot, warnings);

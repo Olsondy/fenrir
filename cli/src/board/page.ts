@@ -163,6 +163,8 @@ const LANG = (() => {
   if (stored === "en" || stored === "zh") return { value: stored };
   return { value: (navigator.languages && navigator.languages[0] || navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en" };
 })();
+/** A server message ({ code, vars }) in the current language; unknown codes show the code. */
+function message(m) { const key = "msg." + m.code; return tr(key, m.vars); }
 /** UI text in the current language; {name} placeholders take vars. */
 function tr(key, vars) {
   let text = (STRINGS[LANG.value] && STRINGS[LANG.value][key]) || STRINGS.en[key] || key;
@@ -361,7 +363,7 @@ function renderTop(d) {
     })) : null,
     sum.waiting.length ? h("div", { class: "ask", role: "status" }, tok("waiting-user", TASK_LABEL["waiting-user"]),
       sum.waiting.map((t) => h("button", { onclick: () => { ui.task = t.id; render(); } }, t.title))) : null,
-    sum.warnings.map((w) => h("div", { class: "warn", role: "status" }, h("span", { class: "tok bare s-rework" }, icon("rework")), w)));
+    sum.warnings.map((w) => h("div", { class: "warn", role: "status" }, h("span", { class: "tok bare s-rework" }, icon("rework")), message(w))));
 }
 function laneByKey(d, key) { return d.lanes.find((l) => l.key === key) || null; }
 function renderLower(d) {

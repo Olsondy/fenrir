@@ -133,6 +133,10 @@ class BoardState {
         project,
         current_run: current,
         runs,
+        // Wired to the GitHub tracker in the server task of this delivery.
+        tracker: { state: "loading", repo: null, synced_at: null, error: null },
+        specs: [],
+        loose: [],
       };
     }
     return { runs: changed, overview: overviewChanged };

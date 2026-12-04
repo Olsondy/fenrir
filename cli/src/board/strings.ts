@@ -123,6 +123,11 @@ const en = {
   "step.exitOk": "{kind} finished “{task}”, to check",
   "step.exitFail": "{kind} failed on “{task}”",
   "step.phase": "Phase: {phase}",
+  "msg.malformedLines":
+    "{n} lines in events.jsonl could not be read and were skipped",
+  "msg.runJsonError": "run.json could not be read: {error}",
+  "msg.noExitEvent":
+    "{agent} finished without an exit event; status from run.json",
 } as const;
 
 export type BoardStringKey = keyof typeof en;
@@ -249,6 +254,9 @@ const zh: Record<BoardStringKey, string> = {
   "step.exitOk": "{kind} 完成「{task}」，待验收",
   "step.exitFail": "{kind} 执行「{task}」失败",
   "step.phase": "进入阶段：{phase}",
+  "msg.malformedLines": "events.jsonl 有 {n} 行读不出来，已跳过",
+  "msg.runJsonError": "run.json 读不出来：{error}",
+  "msg.noExitEvent": "{agent} 结束时没有留下退出事件，状态取自 run.json",
 };
 
 export const BOARD_STRINGS: Record<

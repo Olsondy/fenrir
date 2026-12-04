@@ -101,6 +101,8 @@ export interface BoardTask {
   lanes: string[];
   /** The running lane, else the newest lane, else null. */
   current_lane: string | null;
+  /** GitHub facts when the task is a ticket; null or absent for run tasks. */
+  ticket?: TicketInfo | null;
   /** Newest activity of the task's lanes, else its own last update. */
   last_activity_at: string;
   updated_at: string;
@@ -175,7 +177,14 @@ export interface RunSummary {
   waiting: { id: string; title: string }[];
   /** Time of the newest event, else the newest `run.json` agent time, else null. */
   updated_at: string | null;
-  warnings: string[];
+  warnings: BoardMessage[];
+}
+
+/** Text for the page as a code and its values; the page translates it. Never raw tool output. */
+export interface BoardMessage {
+  /** A key under `msg.` in strings.ts, for example `malformedLines`. */
+  code: string;
+  vars: Record<string, string | number>;
 }
 
 export interface RunDetail {
@@ -203,6 +212,100 @@ export interface BoardOverview {
   project: string;
   current_run: string | null;
   runs: RunSummary[];
+  tracker: TrackerStatus;
+  /** Open specs first (waiting-user, active, then the rest), then closed ones. */
+  specs: SpecSummary[];
+  /** Open issues with neither a parent nor sub-issues, newest update first. */
+  loose: LooseIssue[];
+}
+
+// ---------- GitHub tickets ----------
+
+export type TrackerState =
+  | "loading"
+  | "ok"
+  | "not-github"
+  | "gh-missing"
+  | "gh-unauthenticated"
+  | "error";
+
+export interface TrackerStatus {
+  state: TrackerState;
+  /** `owner/name` from the git remote; null when there is none. */
+  repo: string | null;
+  /** Time of the last successful poll. */
+  synced_at: string | null;
+  /** With state `error`: what failed, for the page to translate. Kept data stays shown. */
+  error: BoardMessage | null;
+}
+
+export interface SpecSummary {
+  number: number;
+  title: string;
+  /** `https://github.com/...` only. */
+  url: string;
+  state: "open" | "closed";
+  status: RunStatus;
+  /** Leaf tickets (no sub-issues): done counts done and dropped. */
+  progress: { done: number; total: number };
+  /** Over leaf tickets. */
+  counts: TaskCounts;
+  waiting: { id: string; title: string }[];
+  updated_at: string;
+  closed_at: string | null;
+}
+
+export interface LooseIssue {
+  number: number;
+  title: string;
+  url: string;
+  labels: string[];
+  updated_at: string;
+}
+
+/** One `<!-- sop:<kind> key=value ... -->` comment marker, reduced to the fields shown. */
+export interface TicketMarker {
+  kind: string;
+  at: string;
+  agent: string | null;
+  role: string | null;
+  verdict: TaskVerdict | null;
+  cycle: number | null;
+  /** Short commit (7 characters). */
+  commit: string | null;
+  /** `stage=` of gate and notify markers. */
+  stage: string | null;
+}
+
+/** GitHub facts of a task that is a ticket; null for run tasks. */
+export interface TicketInfo {
+  number: number;
+  url: string;
+  labels: string[];
+  /** Labels not already shown as status or lane (triage, `sop:*`, `role:*` removed). */
+  extra_labels: string[];
+  assignees: string[];
+  /** Task id of the parent issue when it is not the spec itself. */
+  group: string | null;
+  /** For a ticket with its own sub-issues. */
+  children: { done: number; total: number } | null;
+  /** Every blocker, inside the spec's tree or not. Blockers inside the tree also appear in `after`. */
+  blocked_by: { id: string; open: boolean; inside: boolean }[];
+  prs: { number: number; state: "open" | "merged" | "closed" }[];
+  /** Highest `cycle=` in the markers; 0 without markers. */
+  cycle: number;
+  markers: TicketMarker[];
+}
+
+/**
+ * A spec drawn like a run: every issue of its tree except the root is a task with `ticket` set and
+ * `owner` set to its lane key. Run-only fields are empty.
+ */
+export interface SpecDetail extends RunDetail {
+  spec: SpecSummary;
+  lanes_by: "role" | "assignee" | "group";
+  /** Display name per lane key (owner): a role, an assignee, or a group's `#n title`. Empty key: no role / unassigned / the spec's direct tickets. */
+  lane_labels: Record<string, string>;
 }
 
 export const laneActivityLimit = 500;
