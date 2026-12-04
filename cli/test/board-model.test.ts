@@ -17,22 +17,19 @@ function at(second: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 }
 
-function event(value: NewEvent, second: number): RunEvent {
+function event(second: number, value: NewEvent): RunEvent {
   return eventSchema.parse({ ...value, run: "example", at: at(second) });
 }
 
 function added(task: string, second: number, after: string[] = []): RunEvent {
-  return event(
-    {
-      source: "host",
-      type: "task.added",
-      task,
-      title: `Task ${task}`,
-      owner: "host",
-      after,
-    },
-    second,
-  );
+  return event(second, {
+    source: "host",
+    type: "task.added",
+    task,
+    title: `Task ${task}`,
+    owner: "host",
+    after,
+  });
 }
 
 function status(
@@ -42,17 +39,14 @@ function status(
   note?: string,
   ref?: string,
 ): RunEvent {
-  return event(
-    {
-      source: "host",
-      type: "task.status",
-      task,
-      status: value,
-      ...(note === undefined ? {} : { note }),
-      ...(ref === undefined ? {} : { ref }),
-    },
-    second,
-  );
+  return event(second, {
+    source: "host",
+    type: "task.status",
+    task,
+    status: value,
+    ...(note === undefined ? {} : { note }),
+    ...(ref === undefined ? {} : { ref }),
+  });
 }
 
 function dispatched(
@@ -61,20 +55,17 @@ function dispatched(
   second: number,
   task: string | null = "work",
 ): RunEvent {
-  return event(
-    {
-      source: "cli",
-      type: "agent.dispatched",
-      agent,
-      attempt,
-      role: "worker",
-      kind: "codex",
-      branch: "feat/example",
-      task,
-      resumed: attempt > 1,
-    },
-    second,
-  );
+  return event(second, {
+    source: "cli",
+    type: "agent.dispatched",
+    agent,
+    attempt,
+    role: "worker",
+    kind: "codex",
+    branch: "feat/example",
+    task,
+    resumed: attempt > 1,
+  });
 }
 
 function activity(
@@ -84,33 +75,27 @@ function activity(
   summary = "Read source",
   item?: string,
 ): RunEvent {
-  return event(
-    {
-      source: "agent",
-      type: "agent.activity",
-      agent,
-      attempt,
-      kind: "command",
-      summary,
-      ...(item === undefined ? {} : { item }),
-    },
-    second,
-  );
+  return event(second, {
+    source: "agent",
+    type: "agent.activity",
+    agent,
+    attempt,
+    kind: "command",
+    summary,
+    ...(item === undefined ? {} : { item }),
+  });
 }
 
 function exited(agent: string, attempt: number, second: number): RunEvent {
-  return event(
-    {
-      source: "cli",
-      type: "agent.exited",
-      agent,
-      attempt,
-      status: "succeeded",
-      exit_code: 0,
-      recovered: false,
-    },
-    second,
-  );
+  return event(second, {
+    source: "cli",
+    type: "agent.exited",
+    agent,
+    attempt,
+    status: "succeeded",
+    exit_code: 0,
+    recovered: false,
+  });
 }
 
 function agentRecord(overrides: Partial<AgentRecord> = {}): AgentRecord {
@@ -149,101 +134,82 @@ function snapshot(
 
 function fixture(): RunEvent[] {
   return [
-    event(
-      {
-        source: "host",
-        type: "phase.marked",
-        phase: "plan",
-        note: "Agree on the interface",
-      },
-      0,
-    ),
+    event(0, {
+      source: "host",
+      type: "phase.marked",
+      phase: "plan",
+      note: "Agree on the interface",
+    }),
     added("plan", 1),
     added("work", 2, ["plan"]),
     added("approval", 3, ["work"]),
     status("plan", "done", 4, "Plan accepted", "plan.md"),
     dispatched("builder", 1, 5),
-    event(
-      {
-        source: "cli",
-        type: "agent.started",
-        agent: "builder",
-        attempt: 1,
-        pid: 42,
-      },
-      6,
-    ),
-    event(
-      {
-        source: "cli",
-        type: "agent.session",
-        agent: "builder",
-        attempt: 1,
-        session_id: "session-1",
-      },
-      7,
-    ),
-    event(
-      {
-        source: "agent",
-        type: "agent.activity",
-        agent: "builder",
-        attempt: 1,
-        kind: "command",
-        summary: "Run checks",
-        detail: "Checking types",
-        item: "check",
-        state: "started",
-      },
-      8,
-    ),
-    event(
-      {
-        source: "agent",
-        type: "agent.activity",
-        agent: "builder",
-        attempt: 1,
-        kind: "command",
-        summary: "Checks passed",
-        item: "check",
-        state: "completed",
-      },
-      9,
-    ),
+    event(6, {
+      source: "cli",
+      type: "agent.started",
+      agent: "builder",
+      attempt: 1,
+      pid: 42,
+    }),
+    event(7, {
+      source: "cli",
+      type: "agent.session",
+      agent: "builder",
+      attempt: 1,
+      session_id: "session-1",
+    }),
+    event(8, {
+      source: "agent",
+      type: "agent.activity",
+      agent: "builder",
+      attempt: 1,
+      kind: "command",
+      summary: "Run checks",
+      detail: "Checking types",
+      item: "check",
+      state: "started",
+    }),
+    event(9, {
+      source: "agent",
+      type: "agent.activity",
+      agent: "builder",
+      attempt: 1,
+      kind: "command",
+      summary: "Checks passed",
+      item: "check",
+      state: "completed",
+    }),
     activity("builder", 1, 10, "Read source"),
     activity("builder", 1, 11, "Read source"),
     exited("builder", 1, 12),
-    event(
-      { source: "cli", type: "agent.reported", agent: "builder", attempt: 1 },
-      13,
-    ),
+    event(13, {
+      source: "cli",
+      type: "agent.reported",
+      agent: "builder",
+      attempt: 1,
+    }),
     status("work", "rework", 14, "Handle partial lines", "reviews/first.md"),
     dispatched("builder", 2, 15),
-    event(
-      {
-        source: "cli",
-        type: "agent.started",
-        agent: "builder",
-        attempt: 2,
-        pid: null,
-      },
-      16,
-    ),
+    event(16, {
+      source: "cli",
+      type: "agent.started",
+      agent: "builder",
+      attempt: 2,
+      pid: null,
+    }),
     activity("builder", 2, 17, "Apply review"),
     dispatched("reviewer", 1, 18, "approval"),
     activity("reviewer", 1, 19, "Read receipt", "check"),
     status("work", "running", 20, undefined, "reviews/first.md"),
     status("work", "running", 21, undefined, "receipts/final.md"),
     status("approval", "waiting-user", 22, "Approve the result"),
-    event(
-      {
-        source: "host",
-        type: "phase.marked",
-        phase: "review",
-        note: "Review complete",
-      },
-      23,
-    ),
+    event(23, {
+      source: "host",
+      type: "phase.marked",
+      phase: "review",
+      note: "Review complete",
+    }),
   ];
 }
 
@@ -445,16 +411,13 @@ describe("board model", () => {
       "running lane",
       [
         dispatched("builder", 1, 0, null),
-        event(
-          {
-            source: "cli",
-            type: "agent.started",
-            agent: "builder",
-            attempt: 1,
-            pid: null,
-          },
-          1,
-        ),
+        event(1, {
+          source: "cli",
+          type: "agent.started",
+          agent: "builder",
+          attempt: 1,
+          pid: null,
+        }),
       ],
       "active",
     ],
@@ -478,18 +441,15 @@ describe("board model", () => {
       "failed lane without tasks",
       [
         dispatched("builder", 1, 0, null),
-        event(
-          {
-            source: "cli",
-            type: "agent.exited",
-            agent: "builder",
-            attempt: 1,
-            status: "failed",
-            exit_code: 1,
-            recovered: true,
-          },
-          1,
-        ),
+        event(1, {
+          source: "cli",
+          type: "agent.exited",
+          agent: "builder",
+          attempt: 1,
+          status: "failed",
+          exit_code: 1,
+          recovered: true,
+        }),
       ],
       "done",
     ],
@@ -520,35 +480,26 @@ describe("board model", () => {
       snapshot([
         activity("unknown", 1, 0),
         exited("unknown", 1, 1),
-        event(
-          {
-            source: "cli",
-            type: "agent.started",
-            agent: "unknown",
-            attempt: 1,
-            pid: null,
-          },
-          2,
-        ),
-        event(
-          {
-            source: "cli",
-            type: "agent.session",
-            agent: "unknown",
-            attempt: 1,
-            session_id: "unknown",
-          },
-          3,
-        ),
-        event(
-          {
-            source: "cli",
-            type: "agent.reported",
-            agent: "unknown",
-            attempt: 1,
-          },
-          4,
-        ),
+        event(2, {
+          source: "cli",
+          type: "agent.started",
+          agent: "unknown",
+          attempt: 1,
+          pid: null,
+        }),
+        event(3, {
+          source: "cli",
+          type: "agent.session",
+          agent: "unknown",
+          attempt: 1,
+          session_id: "unknown",
+        }),
+        event(4, {
+          source: "cli",
+          type: "agent.reported",
+          agent: "unknown",
+          attempt: 1,
+        }),
       ]),
     );
     expect(detail.lanes).toEqual([]);
@@ -580,36 +531,30 @@ describe("board model", () => {
       snapshot([
         dispatched("builder", 1, 0),
         dispatched("reviewer", 1, 1),
-        event(
-          {
-            source: "agent",
-            type: "agent.activity",
-            agent: "builder",
-            attempt: 1,
-            kind: "tool",
-            item: "same",
-            summary: "Start",
-            detail: "Details",
-            state: "started",
-          },
-          2,
-        ),
+        event(2, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "tool",
+          item: "same",
+          summary: "Start",
+          detail: "Details",
+          state: "started",
+        }),
         activity("reviewer", 1, 3, "Separate", "same"),
         activity("builder", 1, 4, "Progress", "same"),
-        event(
-          {
-            source: "agent",
-            type: "agent.activity",
-            agent: "builder",
-            attempt: 1,
-            kind: "tool",
-            item: "same",
-            summary: "Failed",
-            detail: "",
-            state: "failed",
-          },
-          5,
-        ),
+        event(5, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "tool",
+          item: "same",
+          summary: "Failed",
+          detail: "",
+          state: "failed",
+        }),
       ]),
     );
     expect(detail.lanes[0]?.activities).toEqual([
@@ -660,18 +605,15 @@ describe("board model", () => {
     (worktree, summary, detail, expectedSummary, expectedDetail) => {
       const events = [
         dispatched("builder", 1, 0),
-        event(
-          {
-            source: "agent",
-            type: "agent.activity",
-            agent: "builder",
-            attempt: 1,
-            kind: "file_change",
-            summary,
-            detail,
-          },
-          1,
-        ),
+        event(1, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 1,
+          kind: "file_change",
+          summary,
+          detail,
+        }),
       ];
       const result = buildRunDetail(
         snapshot(events, {
@@ -846,8 +788,8 @@ describe("board model", () => {
     expect(empty.decisions).toEqual([]);
     const detail = buildRunDetail(
       snapshot([
-        event({ source: "host", type: "phase.marked", phase: "build" }, 9),
-        event({ source: "host", type: "phase.marked", phase: "review" }, 2),
+        event(9, { source: "host", type: "phase.marked", phase: "build" }),
+        event(2, { source: "host", type: "phase.marked", phase: "review" }),
       ]),
     );
     expect(detail.summary.updated_at).toBe(at(9));
