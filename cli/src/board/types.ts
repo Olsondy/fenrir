@@ -1,6 +1,11 @@
 import type { ActivityKind } from "../adapters/index.js";
 import type { AgentKind } from "../config/index.js";
-import type { Phase, RunEvent, TaskStatus } from "../events/schema.js";
+import type {
+  Phase,
+  RunEvent,
+  TaskStatus,
+  TaskVerdict,
+} from "../events/schema.js";
 import type { TaskAttempt } from "../events/tasks.js";
 import type { RunRecord } from "../run/store.js";
 
@@ -99,6 +104,58 @@ export interface BoardTask {
   /** Newest activity of the task's lanes, else its own last update. */
   last_activity_at: string;
   updated_at: string;
+  /** Latest `--verdict` of the task; reset by a new dispatch. */
+  verdict: TaskVerdict | null;
+  /** Time of the event that set `verdict`; null when `verdict` is null. */
+  verdict_at: string | null;
+  /** `--by` of the task's latest rework that named one. */
+  sent_back_by: string | null;
+  /** Time of `task.added`. */
+  created_at: string;
+  /** 0-based registration order within the run; stable for layout. */
+  order: number;
+}
+
+/** A send-back recorded with `task set <to> rework --by <from>`. */
+export interface ReworkRecord {
+  /** 1-based position of the event in `events.jsonl`. */
+  index: number;
+  at: string;
+  /** The task whose check sent the work back. */
+  from: string;
+  /** The task sent back. */
+  to: string;
+  note: string | null;
+}
+
+/** One workflow-level event, for stepping through a replay. */
+export interface FlowStep {
+  /** 1-based position in `events.jsonl`; pass it as `?until=`. */
+  index: number;
+  at: string;
+  type:
+    | "task.added"
+    | "task.status"
+    | "agent.dispatched"
+    | "agent.exited"
+    | "phase.marked";
+  /** Task of the event; for `agent.exited`, resolved from its dispatch. */
+  task?: string;
+  /** `task.added` only. */
+  title?: string;
+  /** `task.added` only. */
+  owner?: string;
+  /** `task.status`: the task status; `agent.exited`: the exit status. */
+  status?: TaskStatus | "succeeded" | "failed";
+  verdict?: TaskVerdict;
+  by?: string;
+  /** `agent.dispatched`, and `agent.exited` resolved from its dispatch. */
+  kind?: AgentKind;
+  /** `agent.dispatched` only. */
+  resumed?: boolean;
+  /** `phase.marked` only. */
+  phase?: Phase;
+  note?: string;
 }
 
 export interface Decision {
@@ -135,6 +192,10 @@ export interface RunDetail {
   event_count: number;
   /** With `until`: time of the last included event; otherwise null. */
   as_of: string | null;
+  /** Send-backs with a `by`, in event order; limited by `until`. */
+  reworks: ReworkRecord[];
+  /** Workflow-level events of the whole log, in order; not limited by `until`. */
+  flow_steps: FlowStep[];
 }
 
 export interface BoardOverview {

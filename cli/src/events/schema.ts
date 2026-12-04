@@ -14,6 +14,10 @@ export const taskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
+/** A review task's outcome, recorded with `task set <task> done --verdict`. */
+export const taskVerdictSchema = z.enum(["passed", "needs_changes"]);
+export type TaskVerdict = z.infer<typeof taskVerdictSchema>;
+
 export const phaseSchema = z.enum([
   "plan",
   "signoff",
@@ -87,6 +91,10 @@ export const eventSchema = z.discriminatedUnion("type", [
     status: taskStatusSchema,
     note: z.string().optional(),
     ref: z.string().optional(),
+    /** Only with status `done`. */
+    verdict: taskVerdictSchema.optional(),
+    /** Only with status `rework`: the task whose check sent this one back. */
+    by: z.string().optional(),
   }),
   z.object({
     ...host,
