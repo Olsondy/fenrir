@@ -10,7 +10,7 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`dispatch`, `status`, `watch`, `doctor`, `task` and `mark` are implemented. Help exits 0; usage and
+`dispatch`, `status`, `watch`, `doctor`, `task`, `mark` and `board` are implemented. Help exits 0; usage and
 configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
 
 ## Doctor
@@ -280,6 +280,48 @@ earlier dispatch: on a new run they create the run directory and event log but
 no `run.json`, and do not change `current-run`. `task add` and `task set`
 validate against the log under the state lock; `mark` only appends. `task add` reads `.agents/fenrir.yaml` for role names; `task set` and
 `mark` need no configuration.
+
+## Board
+
+```sh
+fenrir board
+fenrir board --run example --port 4400
+```
+
+`board` serves a read-only page of this project's runs on `127.0.0.1` and
+prints its URL (with `#run=<id>` when `--run` is given). It runs until
+interrupted (Ctrl+C) and needs no configuration: it works in any Git
+repository, from the main checkout, a linked worktree or a subdirectory, and
+shows an empty state when there are no runs.
+
+The page shows every run with its status and progress, and for the selected
+run: the phase strip, anything waiting for the user, the tasks as a graph by
+owner and dependency, the task list (open work first), one lane per agent
+attempt with its live activity, the run's files, the latest decisions (notes
+from `fenrir task set --note` and `fenrir mark --note`) and a caption narrating
+the latest step. Replay steps through a run's events from the start. Runs
+without an event log show their agents from `run.json`.
+
+- Port: `4317` by default; if it is taken, a free port is used. An explicit
+  `--port` that is taken is an error (exit 1). `--port 0` picks a free port.
+- Updates: the board reads each run's `events.jsonl` incrementally about once a
+  second and pushes changes to the page over Server-Sent Events. A line still
+  being written is picked up once complete; unreadable lines are counted and
+  shown as a warning.
+- Read-only: the board never writes under `.fenrir/`, never takes the state
+  lock, and has no actions. Only `GET` and `HEAD` are accepted.
+- Local only: it listens on `127.0.0.1` and rejects requests whose `Host` is not
+  `127.0.0.1:<port>` or `localhost:<port>`. The page loads nothing from the
+  network.
+- Files: the page can open the run's host-written files (`*.md` at the run
+  root and in `cards/`, `receipts/`, `reviews/`, `prompts/`, files under
+  `prototype/`) and every `--ref` recorded for a task, up to 256 KiB each.
+  Agent logs, `messages/`, `run.json` and `events.jsonl` are never served.
+
+HTTP API (JSON unless noted): `GET /api/overview`; `GET /api/runs/<id>`
+(`?until=<n>` for the run as of its first `n` events); `GET
+/api/runs/<id>/file?path=<project-relative path>`; `GET /api/events?run=<id>`
+(Server-Sent Events: `overview` and `run`, sent on connect and on change).
 
 ## Configuration
 
