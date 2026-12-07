@@ -9,7 +9,7 @@
 
 A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/Antigravity) to plan, build and review each other's work on the same project. Each vendor does what it is best at, and no agent approves its own work.
 
-> Status: early. `skills/dev-sop-herdr` is the working first version. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) is being built; see [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md).
+> Status: early. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) runs lite mode and `fenrir board`, a local read-only view of runs and GitHub tickets; see [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md). `skills/dev-sop-herdr` is the frozen first version.
 
 [中文说明](README.zh-CN.md)
 

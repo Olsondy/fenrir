@@ -9,7 +9,7 @@
 
 让不同厂商的编程 Agent（Claude Code、Codex、Gemini/Antigravity）在同一个项目里分工、互相审查的协作流程：各家做自己擅长的部分，任何 Agent 都不审批自己的产出。
 
-> 状态：早期。`skills/dev-sop-herdr` 是可用的第一版；不绑定平台的新版（`skills/fenrir` 与 `fenrir` CLI）正在开发，见 [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md)。
+> 状态：早期。不绑定平台的新版（`skills/fenrir` 与 `fenrir` CLI）提供 lite 模式和 `fenrir board`（本地只读看板，展示运行过程和 GitHub 工单），见 [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md)。`skills/dev-sop-herdr` 是已冻结的第一版。
 
 ## 目录
 

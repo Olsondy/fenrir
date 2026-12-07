@@ -31,7 +31,7 @@ fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 ## 1. Mode
 
 - **lite**: one or two non-blocking changes that one host can hold in context. Run it here.
-- **full** (ticket workflow with parallel role agents) is not available on the new runtime yet. If the requirement needs it, say so in the plan and ask the user whether to split it into lite-sized requirements or run it with the first-version ticket workflow.
+- There is no full mode (ticket workflow with parallel role agents) on the new runtime. If the requirement is too large for lite, say so in the plan and ask the user whether to split it into lite-sized requirements or run it with the first-version ticket workflow.
 
 The plan states the chosen mode and the reason. The user may override it.
 
