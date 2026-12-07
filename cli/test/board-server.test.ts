@@ -17,7 +17,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
-import { type BoardServer, startBoardServer } from "../src/board/server.js";
+import type { TrackerSnapshot } from "../src/board/github.js";
+import {
+  type BoardServer,
+  startBoardServer,
+  type TrackerSource,
+} from "../src/board/server.js";
+import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
@@ -58,7 +64,13 @@ afterEach(async () => {
 });
 
 async function start(
-  extra: { port?: number; strictPort?: boolean; keepaliveMs?: number } = {},
+  extra: {
+    port?: number;
+    strictPort?: boolean;
+    keepaliveMs?: number;
+    tracker?: TrackerSource | null;
+    trackerPollMs?: number;
+  } = {},
 ) {
   board = await startBoardServer({
     root,
@@ -165,6 +177,129 @@ async function listing(dir: string): Promise<string[]> {
     }),
   ).then((lines) => lines.sort());
 }
+
+/** A fictitious issue for spec fixtures. */
+function issue(number: number, extra: Partial<RawIssue> = {}): RawIssue {
+  return {
+    number,
+    title: `Garden task ${number}`,
+    state: "OPEN",
+    stateReason: null,
+    url: `https://github.com/acme/garden/issues/${number}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    closedAt: null,
+    labels: [],
+    assignees: [],
+    blockedBy: [],
+    prs: [],
+    subIssuesSummary: { total: 0, completed: 0 },
+    subIssues: [],
+    ...extra,
+  };
+}
+
+/** A tracker that counts its polls and serves one spec. */
+function fakeTracker() {
+  const spec = buildSpecDetail(
+    issue(7, {
+      subIssuesSummary: { total: 2, completed: 1 },
+      subIssues: [
+        issue(8, { state: "CLOSED", closedAt: "2026-01-03T00:00:00.000Z" }),
+        issue(9, { blockedBy: [{ number: 8, state: "CLOSED" }] }),
+      ],
+    }),
+    new Map(),
+  );
+  const tracker = {
+    polls: 0,
+    poll: async (): Promise<TrackerSnapshot> => {
+      tracker.polls += 1;
+      return {
+        status: {
+          state: "ok",
+          repo: "acme/garden",
+          synced_at: "2026-01-04T00:00:00.000Z",
+          error: null,
+        },
+        specs: [spec.spec],
+        loose: [],
+        details: new Map([[7, spec]]),
+      };
+    },
+  };
+  return tracker;
+}
+
+describe("board specs", () => {
+  it("polls the tracker only while a page is connected", async () => {
+    const tracker = fakeTracker();
+    await start({ tracker, trackerPollMs: within(0.02) });
+    await sleep(within(0.05));
+    expect(tracker.polls).toBe(0);
+    const overview = JSON.parse((await get("/api/overview")).body);
+    expect(overview.tracker.state).toBe("loading");
+    expect(overview.specs).toEqual([]);
+    const seen = await events("/api/events?spec=7", (name) => name === "spec");
+    expect(tracker.polls).toBeGreaterThan(0);
+    const synced = seen.filter((e) => e.name === "overview").at(-1);
+    expect(JSON.parse(synced?.data ?? "{}").specs[0].number).toBe(7);
+    const detail = JSON.parse(seen.at(-1)?.data ?? "{}");
+    expect(detail.spec.number).toBe(7);
+    expect(detail.tasks.map((t: { id: string }) => t.id)).toEqual(["#9", "#8"]);
+    // The stream above is closed: polling stops once the last page leaves.
+    await sleep(within(0.05));
+    const settled = tracker.polls;
+    await sleep(within(0.1));
+    expect(tracker.polls).toBe(settled);
+  });
+
+  it("serves a spec detail and rejects bad spec requests", async () => {
+    await start({ tracker: fakeTracker(), trackerPollMs: within(0.02) });
+    await events("/api/events?spec=7", (name) => name === "spec");
+    const detail = await get("/api/specs/7");
+    expect(detail.status).toBe(200);
+    expect(JSON.parse(detail.body).spec.title).toBe("Garden task 7");
+    expect((await get("/api/specs/8")).status).toBe(404);
+    expect((await get("/api/specs/0")).status).toBe(400);
+    expect((await get("/api/specs/x")).status).toBe(400);
+    expect((await get("/api/events?run=r1&spec=7")).status).toBe(400);
+    expect((await get("/api/events?spec=-1")).status).toBe(400);
+  });
+
+  it("stops polling a project without a GitHub remote", async () => {
+    const tracker = {
+      polls: 0,
+      poll: async (): Promise<TrackerSnapshot> => {
+        tracker.polls += 1;
+        return {
+          status: {
+            state: "not-github",
+            repo: null,
+            synced_at: null,
+            error: null,
+          },
+          specs: [],
+          loose: [],
+          details: new Map(),
+        };
+      },
+    };
+    await start({ tracker, trackerPollMs: within(0.01) });
+    const stream = events("/api/events?run=r1", () => false).catch(() => []);
+    await sleep(within(0.15));
+    expect(tracker.polls).toBe(1);
+    await stream;
+  });
+
+  it("keeps runs working without a tracker", async () => {
+    await start({ tracker: null });
+    const seen = await events("/api/events?run=r1", (name) => name === "run");
+    const overview = JSON.parse(seen[0]?.data ?? "{}");
+    expect(overview.runs.map((r: { id: string }) => r.id)).toEqual(["r1"]);
+    expect(overview.specs).toEqual([]);
+  });
+});
 
 describe("board server", () => {
   it("serves the page with a strict policy and the run data as JSON", async () => {

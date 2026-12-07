@@ -908,9 +908,9 @@ describe("board model", () => {
       from_run_json: false,
     });
     expect(detail.summary.warnings).toEqual([
-      "2 lines in events.jsonl could not be read and were skipped",
-      "run.json could not be read: Invalid record",
-      "builder finished without an exit event; status from run.json",
+      { code: "malformedLines", vars: { n: 2 } },
+      { code: "runJsonError", vars: { error: "Invalid record" } },
+      { code: "noExitEvent", vars: { agent: "builder" } },
     ]);
     expect(buildRunDetail(source, { until: 1 }).lanes[0]?.status).toBe(
       "starting",

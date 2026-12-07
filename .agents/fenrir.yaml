@@ -8,7 +8,8 @@ roles:
   worker:                      # task cards: edits only inside its worktree
     instructions: .agents/fenrir/roles/worker.md
     kind: codex
-    launch_args: [--sandbox, workspace-write]
+    # Still sandboxed; Codex's elevated Windows sandbox cannot start commands under `codex exec`.
+    launch_args: [--sandbox, workspace-write, -c, 'windows.sandbox="unelevated"']
   reviewer:                    # read-only; a vendor other than the worker (codex), as recommended
     instructions: .agents/fenrir/roles/reviewer.md
     kind: agy

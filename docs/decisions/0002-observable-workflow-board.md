@@ -45,7 +45,7 @@ Status, the same in every mode:
 | `done` | Accepted |
 | `failed` / `dropped` | Given up, with a reason |
 
-An agent exiting successfully moves its task to `checking`, not `done`: only the host's acceptance makes it `done`. For tickets, status comes from the issue: closed is `done`, an `sop:*` stage label maps to the table above, otherwise open blockers give `planned`, `ready-for-agent` gives `ready`, and `ready-for-human` / `needs-info` give `waiting-user`.
+An agent exiting successfully moves its task to `checking`, not `done`: only the host's acceptance makes it `done`. For tickets, status comes from the issue, first match: closed is `done` (`dropped` when closed as not planned or duplicate); `ready-for-human` / `needs-info` give `waiting-user`, ahead of stage labels so a ticket stuck on a person is never hidden; an `sop:*` stage label maps to the table above; open blockers give `planned`; an open linked pull request gives `running`; anything else is `ready`, with or without `ready-for-agent`. Plain issues are the common case: none of the labels or markers are required.
 
 Lite tasks are registered at sign-off from the plan's split of work, so open work is visible before it starts. New tasks found later (a correction, a review cycle) are added when they appear. CI and merge are registered when a review passes, after the passing review: a task's dependencies cannot change once registered, and registering them at sign-off left them attached to the first review cycle when more cycles followed.
 
@@ -74,7 +74,7 @@ The agy adapter switches to `--output-format stream-json`, so its activity appea
 
 - Bound to `127.0.0.1` only; prints its URL. Pushes updates to the page over Server-Sent Events.
 - One self-contained HTML page shipped in the package: no CDN, no frontend build step, no new runtime dependencies (`node:http`).
-- Reads local run events (checked about every second) and, when the repository is on GitHub, the tracker through `gh` GraphQL (default every 30 s; comment markers fetched only for tickets whose `updatedAt` changed).
+- Reads local run events (checked about every second) and, when the repository is on GitHub, the tracker through `gh` GraphQL: only while a page is connected, every 30 s, each spec's tree refetched only when it changed, comment markers fetched only for tickets whose `updatedAt` changed. Ticket lanes come from `role:*` labels, else from assignees when two or more people are assigned, else from the parent issue.
 - Works in any Git repository: the tracker side needs `gh`, not `.agents/fenrir.yaml`.
 - `fenrir board --out <file>` writes a static snapshot of the same page with its data embedded.
 - No actions in this version: it never dispatches, approves, cancels or writes to GitHub.
