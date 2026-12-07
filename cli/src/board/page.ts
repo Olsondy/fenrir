@@ -250,6 +250,16 @@ function ago(iso, now) {
 }
 function clock(iso) { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); }
 function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" : text; }
+/** Cuts text to about units narrow characters for SVG labels; wide (CJK) characters count as two. */
+function fit(text, units) {
+  let used = 0, out = "";
+  for (const ch of text) {
+    const width = ch.codePointAt(0) > 0x2e7f ? 2 : 1;
+    if (used + width > units - 1) return out + "…";
+    out += ch; used += width;
+  }
+  return out;
+}
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------

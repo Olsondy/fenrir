@@ -338,7 +338,7 @@ function renderNode(t, p) {
     s("g", fxAttrs("body", ["enter", "done", "fail"], t.id),
       s("rect", { class: "ring", x: -5, y: -5, width: W + 10, height: H + 10, rx: 12 }),
       s("rect", { class: "box", width: W, height: H, rx: 8 }),
-      s("text", { class: "title", x: 14, y: 25 }, short(t.title, 21)),
+      s("text", { class: "title", x: 14, y: 25 }, fit(t.title, 22)),
       s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16) + (t.ticket && t.ticket.cycle > 1 ? " · cycle " + t.ticket.cycle : "")),
       // A ticket with its own sub-issues shows how far they are.
       t.ticket && t.ticket.children ? [s("rect", { class: "bar-bg", x: W - 102, y: H - 21, width: 60, height: 4, rx: 2 }),

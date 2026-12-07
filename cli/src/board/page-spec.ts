@@ -44,8 +44,16 @@ function githubLink(url, text, label) {
   const href = githubUrl(url);
   return href ? h("a", { class: "tool", href, target: "_blank", rel: "noopener noreferrer", "aria-label": label, title: label }, icon("ext"), text) : null;
 }
-function specStatusKey(sp) { return sp.state === "closed" ? "done" : runStatusKey(sp.status); }
-function specStatusLabel(sp) { return sp.state === "closed" ? TASK_LABEL.done : RUN_LABEL[sp.status]; }
+/** An idle open spec says what its tickets can do: start (ready) or wait on blockers (planned). */
+function specStatusKey(sp) {
+  if (sp.state === "closed") return "done";
+  if (sp.status === "idle") return sp.counts.ready ? "ready" : sp.counts.planned ? "planned" : "idle";
+  return runStatusKey(sp.status);
+}
+function specStatusLabel(sp) {
+  const key = specStatusKey(sp);
+  return key === "done" || key === "ready" || key === "planned" ? TASK_LABEL[key] : RUN_LABEL[sp.status];
+}
 /** Lane name for a ticket lane key; the empty key is named by how the spec\'s lanes are split. */
 function ticketLaneName(d, key) {
   if (key) return d.lane_labels[key] || key;
