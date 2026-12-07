@@ -16,7 +16,7 @@ import {
   type TaskCounts,
 } from "./types.js";
 
-const taskOrder: TaskStatus[] = [
+export const taskOrder: TaskStatus[] = [
   "waiting-user",
   "running",
   "rework",
@@ -199,7 +199,7 @@ function fallback(
   }
 }
 
-function countTasks(tasks: RunDetail["tasks"]): TaskCounts {
+export function countTasks(tasks: RunDetail["tasks"]): TaskCounts {
   const counts: TaskCounts = {
     total: 0,
     done: 0,
