@@ -47,7 +47,8 @@ describe("board page", () => {
       urls,
       "The page is self-contained: no CDN, fonts or external scripts.",
     ).toEqual([]);
-    expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href=/);
+    // The favicon is the only link, and it is inline.
+    expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
   });
 
   it("has every UI text in both languages, including every status and phase", () => {

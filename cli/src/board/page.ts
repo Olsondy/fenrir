@@ -2,6 +2,7 @@
 // network requests other than this server's own API). Everything rendered from
 // run data goes through DOM APIs and textContent; see cli/test/board-page.test.ts.
 
+import { faviconHref, markInline } from "./brand.js";
 import { FLOW_SCRIPT, FLOW_STYLE } from "./page-flow.js";
 import { SPEC_SCRIPT, SPEC_STYLE } from "./page-spec.js";
 import { BOARD_STRINGS } from "./strings.js";
@@ -38,9 +39,13 @@ button { font: inherit; color: inherit; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .rail { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; height: calc(100vh - 32px); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
-.brand .logo { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.brand .logo { width: 20px; height: 20px; flex: none; color: var(--text); }
 .brand b { font-size: 16px; }
-.brand .project { margin-left: auto; font-size: 11px; color: var(--text-3); }
+.brand .project { margin-left: auto; min-width: 0; max-width: 60%; }
+.brand .project > * { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 6px; border-radius: 6px; font: 11.5px var(--mono); color: var(--text-2); text-decoration: none; }
+.brand .project a:hover { background: var(--idle-fill); color: var(--text); }
+.brand .project svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
+.brand .project span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .label { margin: 0; font: 600 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .runs .label { margin: 6px 8px 4px; }
@@ -191,7 +196,7 @@ const ICONS = {
   sun: "M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1",
   wave: "M1.5 8c1.5-3 3-3 4.5 0s3 3 4.5 0 3-3 4.5 0", play: "M5 3.5v9l7.5-4.5z", pause: "M5.5 4v8M10.5 4v8",
   prev: "M10 3.5L5.5 8l4.5 4.5", next: "M6 3.5L10.5 8 6 12.5",
-  ext: "M9 3.5h3.5V7M12.5 3.5L7.5 8.5M11 9.5v3H3.5V5h3", warn: "M8 3l5.5 9.5h-11zM8 7v2.5M8 11v.3",
+  ext: "M9 3.5h3.5V7M12.5 3.5L7.5 8.5M11 9.5v3H3.5V5h3", folder: "M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z", warn: "M8 3l5.5 9.5h-11zM8 7v2.5M8 11v.3",
   clock: "M8 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM8 5.5V8l1.8 1.2", inbox: "M3 9.5l1.5-5h7l1.5 5v3H3zM3 9.5h3l.7 1.3h2.6l.7-1.3h3",
   gh: "M6 12.5c-2.5.8-2.5-1.3-3.5-1.5M9.5 14v-2a1.7 1.7 0 0 0-.5-1.4c1.7-.2 3.5-.8 3.5-3.7a2.9 2.9 0 0 0-.8-2 2.7 2.7 0 0 0 0-2s-.6-.2-2.1.8a7.2 7.2 0 0 0-3.8 0C4.3 2.7 3.7 2.9 3.7 2.9a2.7 2.7 0 0 0 0 2 2.9 2.9 0 0 0-.8 2c0 2.9 1.8 3.5 3.5 3.7a1.7 1.7 0 0 0-.5 1.4v2",
 };
@@ -383,7 +388,7 @@ function render(arm) {
   put(main, renderTop(d), d.tasks.length || d.event_count || ui.replay ? renderFlow(d, arm === true) : null, renderLower(d));
 }
 function renderRail() {
-  document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
+  renderProject();
   const box = document.getElementById("runs");
   const runs = ui.overview ? ui.overview.runs : [];
   const tab = railTab();
@@ -414,6 +419,19 @@ function railTabs() {
     waiting ? h("span", { class: "wait", title: tr("waitingCount", { n: waiting }), "aria-label": tr("waitingCount", { n: waiting }) }, String(waiting)) : null);
   return h("div", { class: "rail-tabs", role: "tablist", "aria-label": tr("railView") },
     one("runs", tr("runs"), runs.length, waitingRuns), one("specs", tr("specs"), specs.length, waitingSpecs));
+}
+/** The project next to the brand: its GitHub repository when the tracker knows it, else the directory name. */
+function renderProject() {
+  const box = document.getElementById("project"), o = ui.overview;
+  if (!o) { put(box); return; }
+  const repo = o.tracker && o.tracker.repo;
+  if (repo && /^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    const label = tr("projectRepo", { name: repo });
+    put(box, h("a", { href: GITHUB + repo, target: "_blank", rel: "noopener noreferrer", title: label, "aria-label": label }, icon("gh"), h("span", {}, repo)));
+    return;
+  }
+  const label = tr("projectDir", { name: o.project });
+  put(box, h("span", { title: label, "aria-label": label }, icon("folder"), h("span", {}, o.project)));
 }
 function renderConn() {
   put(document.getElementById("conn"), h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));
@@ -557,12 +575,13 @@ const PAGE = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fenrir board</title>
+<link rel="icon" href="${faviconHref()}">
 <style>${STYLE}${FLOW_STYLE}${SPEC_STYLE}</style>
 </head>
 <body>
 <div class="app">
   <nav class="rail" aria-label="Runs">
-    <div class="panel brand"><span class="logo" aria-hidden="true"></span><b>fenrir</b><span class="project" id="project"></span></div>
+    <div class="panel brand">${markInline("logo")}<b>fenrir</b><span class="project" id="project"></span></div>
     <div class="panel runs" id="runs"></div>
     <div class="panel conn" id="conn" role="status"></div>
   </nav>
