@@ -78,10 +78,39 @@ describe("board page", () => {
       ...taskVerdictSchema.options.map((verdict) => `verdict.${verdict}`),
       ...["returned", "passed"].map((edge) => `edge.${edge}`),
       ...["user", "host"].map((owner) => `owner.${owner}`),
-      // Codes of BoardMessage the server sends (model.ts warnings).
-      ...["malformedLines", "runJsonError", "noExitEvent"].map(
-        (code) => `msg.${code}`,
+      // Codes of BoardMessage the server sends (model.ts warnings, tracker errors).
+      ...[
+        "malformedLines",
+        "runJsonError",
+        "noExitEvent",
+        "trackerRateLimited",
+        "trackerNetwork",
+        "trackerApi",
+      ].map((code) => `msg.${code}`),
+      // Tracker states (TrackerState in types.ts) and their fixes, marker kinds, ticket lanes.
+      ...[
+        "loading",
+        "synced",
+        "not-github",
+        "gh-missing",
+        "gh-unauthenticated",
+        "error",
+      ].map((state) => `tracker.${state}`),
+      ...["not-github", "gh-missing", "gh-unauthenticated", "error"].map(
+        (state) => `fix.${state}`,
       ),
+      ...[
+        "dispatch",
+        "report",
+        "review",
+        "gate",
+        "merge",
+        "notify",
+        "consolidated",
+      ].map((kind) => `marker.${kind}`),
+      ...["noRole", "unassigned", "direct"].map((lane) => `lane.${lane}`),
+      "langName",
+      "langTag",
     ];
     const missing = [...used, ...labelled].filter(
       (key) => !(key in BOARD_STRINGS.en),

@@ -3,6 +3,7 @@
 // run data goes through DOM APIs and textContent; see cli/test/board-page.test.ts.
 
 import { FLOW_SCRIPT, FLOW_STYLE } from "./page-flow.js";
+import { SPEC_SCRIPT, SPEC_STYLE } from "./page-spec.js";
 import { BOARD_STRINGS } from "./strings.js";
 
 const STYLE = String.raw`
@@ -160,8 +161,9 @@ const PHASES = ["plan", "signoff", "build", "review", "ci", "merge"];
 const LANG = (() => {
   let stored = null;
   try { stored = localStorage.getItem("fenrir-board-lang"); } catch (e) { /* storage may be unavailable */ }
-  if (stored === "en" || stored === "zh") return { value: stored };
-  return { value: (navigator.languages && navigator.languages[0] || navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en" };
+  if (stored && STRINGS[stored]) return { value: stored };
+  const wanted = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"]).map((l) => l.toLowerCase().split("-")[0]);
+  return { value: wanted.find((l) => STRINGS[l]) || "en" };
 })();
 /** A server message ({ code, vars }) in the current language; unknown codes show the code. */
 function message(m) { const key = "msg." + m.code; return tr(key, m.vars); }
@@ -184,6 +186,9 @@ const ICONS = {
   sun: "M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1",
   wave: "M1.5 8c1.5-3 3-3 4.5 0s3 3 4.5 0 3-3 4.5 0", play: "M5 3.5v9l7.5-4.5z", pause: "M5.5 4v8M10.5 4v8",
   prev: "M10 3.5L5.5 8l4.5 4.5", next: "M6 3.5L10.5 8 6 12.5",
+  ext: "M9 3.5h3.5V7M12.5 3.5L7.5 8.5M11 9.5v3H3.5V5h3", warn: "M8 3l5.5 9.5h-11zM8 7v2.5M8 11v.3",
+  clock: "M8 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM8 5.5V8l1.8 1.2", inbox: "M3 9.5l1.5-5h7l1.5 5v3H3zM3 9.5h3l.7 1.3h2.6l.7-1.3h3",
+  gh: "M6 12.5c-2.5.8-2.5-1.3-3.5-1.5M9.5 14v-2a1.7 1.7 0 0 0-.5-1.4c1.7-.2 3.5-.8 3.5-3.7a2.9 2.9 0 0 0-.8-2 2.7 2.7 0 0 0 0-2s-.6-.2-2.1.8a7.2 7.2 0 0 0-3.8 0C4.3 2.7 3.7 2.9 3.7 2.9a2.7 2.7 0 0 0 0 2 2.9 2.9 0 0 0-.8 2c0 2.9 1.8 3.5 3.5 3.7a1.7 1.7 0 0 0-.5 1.4v2",
 };
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -243,35 +248,65 @@ function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" 
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------
-const ui = { overview: null, run: null, detail: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
+const ui = { overview: null, view: "run", run: null, spec: null, seen: false, detail: null, specDetail: null, showDone: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
+function streamQuery() {
+  if (ui.view === "spec" && ui.spec !== null) return "?spec=" + ui.spec;
+  return ui.view === "run" && ui.run ? "?run=" + encodeURIComponent(ui.run) : "";
+}
+/** Whether the selected item is in the overview. */
+function selectionExists(o) {
+  if (ui.view === "spec") return o.specs.some((sp) => sp.number === ui.spec);
+  if (ui.view === "loose") return o.loose.length > 0;
+  return ui.run !== null && o.runs.some((r) => r.id === ui.run);
+}
+/** Keeps the selection unless it vanished after being shown or none was made; returns true when it switched. */
+function reconcileSelection(o) {
+  if (selectionExists(o)) { ui.seen = true; return false; }
+  const named = ui.view === "spec" ? ui.spec !== null : ui.view === "run" ? ui.run !== null : true;
+  if (named && !ui.seen) return false;
+  const next = o.runs.find((r) => r.id === o.current_run) || o.runs[0];
+  if (next) { selectRun(next.id); return true; }
+  const spec = o.specs[0];
+  if (spec) { selectSpec(spec.number); return true; }
+  return false;
+}
 function connect() {
   if (ui.source) ui.source.close();
-  const source = new EventSource("/api/events" + (ui.run ? "?run=" + encodeURIComponent(ui.run) : ""));
+  const source = new EventSource("/api/events" + streamQuery());
   ui.source = source;
   source.addEventListener("open", () => { ui.online = true; renderConn(); });
   source.addEventListener("error", () => { ui.online = false; renderConn(); });
   source.addEventListener("overview", (e) => {
     ui.overview = JSON.parse(e.data);
-    const ids = ui.overview.runs.map((r) => r.id);
-    if (ids.length && !ids.includes(ui.run)) { selectRun(ids.includes(ui.overview.current_run) ? ui.overview.current_run : ids[0]); return; }
-    if (!ids.length && ui.replay) stopReplay();
+    if (reconcileSelection(ui.overview)) return;
+    if (ui.replay && !selectionExists(ui.overview)) stopReplay();
     // During replay only the run list changes; the replayed view stays as it is.
     if (ui.replay) renderRail(); else render();
   });
   source.addEventListener("run", (e) => {
     const detail = JSON.parse(e.data);
-    if (detail.summary.id !== ui.run) return;
+    if (ui.view !== "run" || detail.summary.id !== ui.run) return;
     ui.detail = detail;
     // A live update may animate what changed; other renders only redraw.
     if (!ui.replay) render(true);
   });
+  source.addEventListener("spec", (e) => {
+    const detail = JSON.parse(e.data);
+    if (ui.view !== "spec" || detail.spec.number !== ui.spec) return;
+    ui.specDetail = detail;
+    render(true);
+  });
 }
-function selectRun(id) {
-  ui.run = id; ui.detail = null; ui.task = null; stopReplay(); resetEffects();
-  history.replaceState(null, "", "#run=" + encodeURIComponent(id));
+function select(view, hash) {
+  ui.view = view; ui.detail = null; ui.specDetail = null; ui.task = null; ui.showDone = null; stopReplay(); resetEffects();
+  ui.seen = ui.overview ? selectionExists(ui.overview) : false;
+  history.replaceState(null, "", hash);
   connect();
   render();
 }
+function selectRun(id) { ui.run = id; ui.spec = null; select("run", "#run=" + encodeURIComponent(id)); }
+function selectSpec(n) { ui.spec = n; ui.run = null; select("spec", "#spec=" + n); }
+function selectLoose() { ui.run = null; ui.spec = null; select("loose", "#unfiled"); }
 async function loadAt(until) {
   const res = await fetch("/api/runs/" + encodeURIComponent(ui.run) + "?until=" + until);
   if (!res.ok) throw new Error("replay request failed: " + res.status);
@@ -321,7 +356,10 @@ function render(arm) {
   const main = document.getElementById("main");
   const d = ui.replay ? ui.replay.detail : ui.detail;
   if (!ui.overview) { put(main); return; }
-  if (!ui.overview.runs.length) {
+  if (!selectionExists(ui.overview) && !ui.seen && (ui.view === "spec" || ui.run !== null)) { renderWaiting(main); return; }
+  if (ui.view === "spec") { renderSpecView(main, arm === true); return; }
+  if (ui.view === "loose") { renderLoose(main); return; }
+  if (!ui.overview.runs.length && !ui.overview.specs.length) {
     put(main, h("div", { class: "panel empty" }, h("div", {}, h("p", {}, tr("noRuns")), h("code", {}, "fenrir mark --run <id> plan"))));
     return;
   }
@@ -336,11 +374,11 @@ function renderRail() {
   put(box, h("h2", { class: "label" }, tr("runs")), ...runs.map((r) => {
     const st = runStatusKey(r.status), c = r.counts;
     const pct = c.total ? Math.round(c.done / c.total * 100) : r.status === "done" ? 100 : 0;
-    return h("button", { class: "run-item", "aria-current": r.id === ui.run ? "true" : "false", onclick: () => selectRun(r.id) },
+    return h("button", { class: "run-item", "aria-current": ui.view === "run" && r.id === ui.run ? "true" : "false", onclick: () => selectRun(r.id) },
       h("div", { class: "row" }, h("span", { class: "name", title: r.id }, r.id), h("span", { class: "tok bare s-" + st, title: RUN_LABEL[r.status] }, icon(st, RUN_LABEL[r.status]))),
       h("div", { class: "meter", role: "img", "aria-label": tr("tasksDoneAria", { done: c.done, total: c.total }) }, h("i", { style: "width:" + pct + "%" })),
       h("div", { class: "meta" }, h("span", {}, r.phase ? PHASE_LABEL[r.phase] : "—"), h("span", {}, c.total ? c.done + "/" + c.total : tr("agentsCount", { n: r.lanes }))));
-  }));
+  }), ui.overview ? specRail() : null);
 }
 function renderConn() {
   put(document.getElementById("conn"), h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));
@@ -348,14 +386,10 @@ function renderConn() {
 function renderTop(d) {
   const sum = d.summary, idx = sum.phase ? PHASES.indexOf(sum.phase) : -1, c = sum.counts;
   const pct = c.total ? Math.round(c.done / c.total * 100) : 0;
-  const live = document.documentElement.getAttribute("data-motion") === "live";
   return h("header", { class: "panel top" },
     h("div", { class: "top-row" }, h("h1", {}, sum.id), tok(runStatusKey(sum.status), RUN_LABEL[sum.status]),
       c.total ? h("span", { class: "progress" }, h("span", {}, c.done + " / " + c.total), h("span", { class: "meter" }, h("i", { style: "width:" + pct + "%" }))) : null,
-      h("div", { class: "tools" },
-        h("button", { class: "tool", "aria-pressed": live ? "true" : "false", title: tr("motionTitle"), onclick: toggleMotion }, icon("wave"), live ? tr("motionLive") : tr("motionStill")),
-        h("button", { class: "tool", title: tr("themeTitle"), onclick: toggleTheme }, icon("sun"), isDark() ? tr("dark") : tr("light")),
-        h("button", { class: "tool", title: tr("langTitle"), lang: LANG.value === "zh" ? "en" : "zh", onclick: toggleLang }, tr("langSwitch")))),
+      topTools()),
     d.phases.length ? h("ol", { class: "phases", "aria-label": tr("phaseAria") }, PHASES.map((p, i) => {
       const mark = d.phases.filter((m) => m.phase === p).at(-1);
       return h("li", { class: i < idx ? "past" : i === idx ? "now" : "", "aria-current": i === idx ? "step" : null, title: mark ? clock(mark.at) + (mark.note ? " · " + mark.note : "") : null },
@@ -446,14 +480,15 @@ function toggleMotion() {
   document.documentElement.setAttribute("data-motion", live ? "still" : "live");
   render();
 }
-function toggleLang() {
-  LANG.value = LANG.value === "zh" ? "en" : "zh";
+function setLang(value) {
+  if (!STRINGS[value]) return;
+  LANG.value = value;
   try { localStorage.setItem("fenrir-board-lang", LANG.value); } catch (e) { /* storage may be unavailable */ }
   applyLang();
   render();
 }
 function applyLang() {
-  document.documentElement.lang = LANG.value === "zh" ? "zh-CN" : "en";
+  document.documentElement.lang = tr("langTag");
   document.title = tr("title");
   document.querySelector(".rail").setAttribute("aria-label", tr("runs"));
   document.getElementById("sheet").setAttribute("aria-label", tr("file"));
@@ -466,14 +501,17 @@ document.documentElement.setAttribute("data-theme", stored || (matchMedia("(pref
 document.documentElement.setAttribute("data-motion", matchMedia("(prefers-reduced-motion: reduce)").matches ? "still" : "live");
 document.addEventListener("visibilitychange", () => document.documentElement.toggleAttribute("data-hidden", document.hidden));
 setInterval(() => { for (const el of document.querySelectorAll("[data-start]")) el.textContent = dur(Date.now() - Number(el.getAttribute("data-start"))); }, 1000);
-const initial = (() => {
-  if (!location.hash.startsWith("#run=")) return null;
+(() => {
+  const hash = location.hash;
+  if (hash === "#unfiled") { ui.view = "loose"; return; }
+  const spec = /^#spec=([1-9]\d{0,9})$/.exec(hash);
+  if (spec) { ui.view = "spec"; ui.spec = Number(spec[1]); return; }
+  if (!hash.startsWith("#run=")) return;
   let id = null;
-  try { id = decodeURIComponent(location.hash.slice(5)); } catch (e) { return null; }
+  try { id = decodeURIComponent(hash.slice(5)); } catch (e) { return; }
   // Same rule as run ids on the server; anything else would get the stream refused.
-  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id) ? id : null;
+  if (/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) ui.run = id;
 })();
-if (initial) ui.run = initial;
 applyLang();
 connect();
 `;
@@ -484,7 +522,7 @@ const PAGE = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fenrir board</title>
-<style>${STYLE}${FLOW_STYLE}</style>
+<style>${STYLE}${FLOW_STYLE}${SPEC_STYLE}</style>
 </head>
 <body>
 <div class="app">
@@ -497,7 +535,7 @@ const PAGE = String.raw`<!doctype html>
 </div>
 <div class="sheet-wrap" id="sheet" role="dialog" aria-modal="true" aria-label="File"></div>
 <script>const STRINGS = ${JSON.stringify(BOARD_STRINGS).replaceAll("<", "\\u003c")};
-${SCRIPT}${FLOW_SCRIPT}${INIT}</script>
+${SCRIPT}${FLOW_SCRIPT}${SPEC_SCRIPT}${INIT}</script>
 </body>
 </html>
 `;

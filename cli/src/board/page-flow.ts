@@ -117,9 +117,10 @@ function depthOf(tasks) {
   return depth;
 }
 /** Positions by lane (owner) and column (dependency depth); stable because cells are ordered by registration. */
-function layout(tasks) {
+function layout(tasks, d) {
   const { W, H, CX, RY, PAD, LEFT, TOP } = GEO;
-  const depth = depthOf(tasks), laneOwners = owners(tasks), cell = new Map();
+  // Tickets carry their lane key in owner; their lanes follow the spec's split (see ticketLanes).
+  const depth = depthOf(tasks), laneOwners = d && d.lane_labels ? ticketLanes(d, tasks) : owners(tasks), cell = new Map();
   for (const t of byOrder(tasks)) {
     const key = t.owner + "|" + depth.get(t.id);
     cell.set(key, (cell.get(key) || []).concat(t));
@@ -269,17 +270,17 @@ function renderGraph(d, arm) {
   // A replay keeps the layout of the whole run, so nothing moves while it plays.
   const all = ui.replay && ui.detail && ui.detail.tasks.length ? ui.detail.tasks : d.tasks;
   if (!all.length) return h("div", { class: "muted" }, tr("noTasks"));
-  const L = layout(all), byId = new Map(d.tasks.map((t) => [t.id, t])), since = judgedSince(d);
+  const L = layout(all, d), byId = new Map(d.tasks.map((t) => [t.id, t])), since = judgedSince(d);
   const dots = updateEffects(d, arm);
   const svg = s("svg", { width: L.width, height: L.height, viewBox: "0 0 " + L.width + " " + L.height, role: "img", "aria-label": tr("graphAria") },
     s("defs", {}, [["arrow", "var(--edge-done)"], ["arrow-live", "var(--accent)"], ["arrow-rw", "var(--rework)"], ["arrow-pass", "var(--pass)"], ["arrow-fut", "var(--edge)"]].map(([id, fill]) =>
       s("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0,1 L9,5 L0,9 z", fill })))));
-  const kindOf = new Map((ui.detail || d).lanes.map((l) => [l.role, l.kind]));
+  const kindOf = new Map((d.lane_labels ? [] : (ui.detail || d).lanes).map((l) => [l.role, l.kind]));
   const labels = s("g", {});
   L.laneOwners.forEach((o, i) => {
     const ly = L.laneY.get(o);
     svg.append(s("rect", { class: "lane-box", x: LEFT, y: ly, width: L.width - LEFT * 2, height: PAD + L.rows.get(o) * (H + RY) - 4, rx: 10 }));
-    labels.append(s("text", { class: "lane-label", x: LEFT + 16, y: ly + 21 }, s("tspan", { class: "n" }, String(i + 1).padStart(2, "0") + " / "), ownerName(o),
+    labels.append(s("text", { class: "lane-label", x: LEFT + 16, y: ly + 21 }, s("tspan", { class: "n" }, String(i + 1).padStart(2, "0") + " / "), d.lane_labels ? ticketLaneName(d, o) : ownerName(o),
       kindOf.has(o) ? s("tspan", { class: "kind", dx: 8 }, kindOf.get(o)) : null));
   });
   const paths = new Map(), tags = s("g", {});
@@ -338,7 +339,11 @@ function renderNode(t, p) {
       s("rect", { class: "ring", x: -5, y: -5, width: W + 10, height: H + 10, rx: 12 }),
       s("rect", { class: "box", width: W, height: H, rx: 8 }),
       s("text", { class: "title", x: 14, y: 25 }, short(t.title, 21)),
-      s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16)),
+      s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16) + (t.ticket && t.ticket.cycle > 1 ? " · cycle " + t.ticket.cycle : "")),
+      // A ticket with its own sub-issues shows how far they are.
+      t.ticket && t.ticket.children ? [s("rect", { class: "bar-bg", x: W - 102, y: H - 21, width: 60, height: 4, rx: 2 }),
+        s("rect", { class: "bar", x: W - 102, y: H - 21, width: Math.round(60 * t.ticket.children.done / Math.max(1, t.ticket.children.total)), height: 4, rx: 2 }),
+        s("text", { class: "sub", x: W - 36, y: H - 16 }, t.ticket.children.done + "/" + t.ticket.children.total)] : null,
       s("g", { class: "icw" }, ic),
       n > 1 ? s("g", { class: "badge", transform: "translate(" + (W - 36) + "," + (H - 22) + ")" }, s("title", {}, tr("attemptsCount", { n })),
         s("rect", { width: 26, height: 15, rx: 7.5 }), s("text", { x: 13, y: 11, "text-anchor": "middle" }, "×" + n)) : null));

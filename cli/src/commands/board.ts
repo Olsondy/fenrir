@@ -3,6 +3,8 @@ import { projectPaths, validateId } from "../run/store.js";
 
 export interface BoardOptions {
   run?: string;
+  /** GitHub issue number of a spec to open first. */
+  spec?: string;
   port?: string;
 }
 
@@ -20,7 +22,15 @@ export async function board(
   cwd = process.cwd(),
   onWarning: (message: string) => void = (message) => console.error(message),
 ): Promise<{ server: BoardServer; url: string }> {
+  if (options.run !== undefined && options.spec !== undefined) {
+    throw new Error("Pass --run or --spec, not both.");
+  }
   if (options.run !== undefined) validateId(options.run);
+  if (options.spec !== undefined && !/^[1-9]d{0,9}$/.test(options.spec)) {
+    throw new Error(
+      `Invalid spec "${options.spec}". Use the GitHub issue number of the spec, for example --spec 42.`,
+    );
+  }
   const port = options.port === undefined ? undefined : parsePort(options.port);
   const { root } = await projectPaths(cwd);
   const server = await startBoardServer({
@@ -30,6 +40,8 @@ export async function board(
   });
   const url = options.run
     ? `${server.url}#run=${encodeURIComponent(options.run)}`
-    : server.url;
+    : options.spec
+      ? `${server.url}#spec=${options.spec}`
+      : server.url;
   return { server, url };
 }

@@ -7,6 +7,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
 import { currentRun, validateId } from "../run/store.js";
+import { GitHubTracker, type TrackerSnapshot } from "./github.js";
 import { buildRunDetail, sortRunSummaries } from "./model.js";
 import { renderBoardPage } from "./page.js";
 import {
@@ -15,7 +16,26 @@ import {
   RunReader,
   readRunFile,
 } from "./reader.js";
-import type { BoardOverview, RunDetail, RunSnapshot } from "./types.js";
+import type {
+  BoardOverview,
+  RunDetail,
+  RunSnapshot,
+  SpecDetail,
+  TrackerStatus,
+} from "./types.js";
+
+/** Where specs come from; the default reads GitHub through gh. */
+export interface TrackerSource {
+  /** One poll; never throws. */
+  poll(): Promise<TrackerSnapshot>;
+}
+
+const loadingTracker: TrackerStatus = {
+  state: "loading",
+  repo: null,
+  synced_at: null,
+  error: null,
+};
 
 export const defaultBoardPort = 4317;
 
@@ -30,6 +50,10 @@ export interface BoardServerOptions {
   keepaliveMs?: number;
   /** Called with problems that do not stop the board (unreadable run, write errors). */
   onWarning?: (message: string) => void;
+  /** Spec source; default: GitHub through gh. `null` turns specs off. */
+  tracker?: TrackerSource | null;
+  /** Interval between tracker polls while a page is connected; default 30 s. */
+  trackerPollMs?: number;
 }
 
 export interface BoardServer {
@@ -48,6 +72,7 @@ interface RunState {
 interface Client {
   res: ServerResponse;
   run: string | null;
+  spec: number | null;
 }
 
 const pageHeaders = {
@@ -88,6 +113,14 @@ class BoardState {
   private readonly runs = new Map<string, RunState>();
   private overviewJson = "";
   overview: BoardOverview | null = null;
+  private current: string | null = null;
+  private tracker: TrackerSnapshot = {
+    status: loadingTracker,
+    specs: [],
+    loose: [],
+    details: new Map(),
+  };
+  private readonly specJson = new Map<number, string>();
 
   constructor(
     private readonly root: string,
@@ -119,27 +152,69 @@ class BoardState {
         );
       }
     }
-    const current = await currentRun(this.root).catch(() => null);
+    this.current = await currentRun(this.root).catch(() => null);
+    return { runs: changed, overview: this.refreshOverview() };
+  }
+
+  /** Take a tracker poll; returns the specs whose detail changed and whether the overview did. */
+  setTracker(snapshot: TrackerSnapshot): {
+    specs: number[];
+    overview: boolean;
+  } {
+    this.tracker = snapshot;
+    const changed: number[] = [];
+    for (const number of [...this.specJson.keys()]) {
+      if (!snapshot.details.has(number)) {
+        this.specJson.delete(number);
+        changed.push(number);
+      }
+    }
+    for (const [number, detail] of snapshot.details) {
+      const json = JSON.stringify(detail);
+      if (json !== this.specJson.get(number)) {
+        this.specJson.set(number, json);
+        changed.push(number);
+      }
+    }
+    return { specs: changed, overview: this.refreshOverview() };
+  }
+
+  private refreshOverview(): boolean {
     const runs = sortRunSummaries(
       [...this.runs.values()].map((state) => state.detail.summary),
     );
     const project = basename(this.root);
-    const comparable = JSON.stringify({ current, runs, project });
-    const overviewChanged = comparable !== this.overviewJson;
-    if (overviewChanged || !this.overview) {
+    const { status, specs, loose } = this.tracker;
+    const comparable = JSON.stringify({
+      current: this.current,
+      runs,
+      project,
+      status,
+      specs,
+      loose,
+    });
+    const changed = comparable !== this.overviewJson;
+    if (changed || !this.overview) {
       this.overviewJson = comparable;
       this.overview = {
         generated_at: new Date().toISOString(),
         project,
-        current_run: current,
+        current_run: this.current,
         runs,
-        // Wired to the GitHub tracker in the server task of this delivery.
-        tracker: { state: "loading", repo: null, synced_at: null, error: null },
-        specs: [],
-        loose: [],
+        tracker: status,
+        specs,
+        loose,
       };
     }
-    return { runs: changed, overview: overviewChanged };
+    return changed;
+  }
+
+  spec(number: number): SpecDetail | null {
+    return this.tracker.details.get(number) ?? null;
+  }
+
+  specJsonOf(number: number): string | null {
+    return this.specJson.get(number) ?? null;
   }
 
   detail(id: string, until?: number): RunDetail | null {
@@ -162,6 +237,13 @@ class BoardState {
       ...new Set([...detail.files, ...detail.tasks.flatMap((t) => t.refs)]),
     ];
   }
+}
+
+/** A spec number from a path or query value: a positive integer, else null. */
+function specNumber(value: string): number | null {
+  if (!/^[1-9]\d{0,9}$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : null;
 }
 
 function listen(server: Server, port: number): Promise<number> {
@@ -194,6 +276,7 @@ export async function startBoardServer(
   const state = new BoardState(options.root, warn);
   await state.poll();
   const clients = new Set<Client>();
+  let stopped = false;
   const page = renderBoardPage();
   let port = 0;
 
@@ -239,7 +322,20 @@ export async function startBoardServer(
       return send(res, 200, JSON.stringify(state.overview), head);
     }
     if (url.pathname === "/api/events") {
-      return stream(req, res, url.searchParams.get("run"), head);
+      return stream(
+        req,
+        res,
+        url.searchParams.get("run"),
+        url.searchParams.get("spec"),
+        head,
+      );
+    }
+    if (parts[0] === "api" && parts[1] === "specs" && parts.length === 3) {
+      const number = specNumber(parts[2] ?? "");
+      if (number === null) return error(res, 400, "Invalid spec number.", head);
+      const detail = state.spec(number);
+      if (!detail) return error(res, 404, `Unknown spec #${number}.`, head);
+      return send(res, 200, JSON.stringify(detail), head);
     }
     if (parts[0] === "api" && parts[1] === "runs" && parts[2]) {
       let id: string;
@@ -304,8 +400,12 @@ export async function startBoardServer(
     req: IncomingMessage,
     res: ServerResponse,
     run: string | null,
+    spec: string | null,
     head: boolean,
   ) => {
+    if (run !== null && spec !== null) {
+      return error(res, 400, "Pass run or spec, not both.", head);
+    }
     let selected: string | null = null;
     if (run !== null) {
       try {
@@ -313,6 +413,10 @@ export async function startBoardServer(
       } catch {
         return error(res, 400, "Invalid run id.", head);
       }
+    }
+    const specSelected = spec === null ? null : specNumber(spec);
+    if (spec !== null && specSelected === null) {
+      return error(res, 400, "Invalid spec number.", head);
     }
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -322,8 +426,9 @@ export async function startBoardServer(
     });
     // HEAD gets the headers only, never a stream.
     if (head) return res.end();
-    const client: Client = { res, run: selected };
+    const client: Client = { res, run: selected, spec: specSelected };
     clients.add(client);
+    wakeTracker();
     const drop = () => clients.delete(client);
     req.on("close", drop);
     res.on("close", drop);
@@ -332,6 +437,49 @@ export async function startBoardServer(
     event(client, "overview", JSON.stringify(state.overview));
     const json = selected ? state.json(selected) : null;
     if (json) event(client, "run", json);
+    const specJson =
+      specSelected === null ? null : state.specJsonOf(specSelected);
+    if (specJson) event(client, "spec", specJson);
+  };
+
+  // GitHub is polled only while a page is connected: first when one connects,
+  // then every trackerPollMs until the last one leaves.
+  const tracker =
+    options.tracker === undefined
+      ? new GitHubTracker(options.root)
+      : options.tracker;
+  const trackerPollMs = options.trackerPollMs ?? 30_000;
+  let trackerTimer: NodeJS.Timeout | undefined;
+  let trackerBusy = false;
+  const trackerTick = async () => {
+    trackerTimer = undefined;
+    if (!tracker || stopped || clients.size === 0) return;
+    trackerBusy = true;
+    try {
+      const changed = state.setTracker(await tracker.poll());
+      for (const client of clients) {
+        if (changed.overview)
+          event(client, "overview", JSON.stringify(state.overview));
+        if (client.spec !== null && changed.specs.includes(client.spec)) {
+          const json = state.specJsonOf(client.spec);
+          if (json) event(client, "spec", json);
+        }
+      }
+    } catch (cause) {
+      warn(
+        `Spec refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    } finally {
+      trackerBusy = false;
+    }
+    if (!stopped && clients.size > 0) {
+      trackerTimer = setTimeout(trackerTick, trackerPollMs);
+    }
+  };
+  /** Starts polling when the first page connects; a running loop is left alone. */
+  const wakeTracker = () => {
+    if (!tracker || trackerBusy || trackerTimer) return;
+    trackerTimer = setTimeout(trackerTick, 0);
   };
 
   const server = createServer(handle);
@@ -347,7 +495,6 @@ export async function startBoardServer(
     port = await listen(server, 0);
   }
 
-  let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     try {
@@ -378,6 +525,7 @@ export async function startBoardServer(
     close: async () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(trackerTimer);
       clearInterval(keepalive);
       for (const client of clients) client.res.end();
       clients.clear();

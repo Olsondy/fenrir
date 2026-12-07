@@ -49,8 +49,13 @@ Checks include:
   instructions. Antigravity reports `warn` with `not checked` because there
   is no supported non-billing auth probe. An unavailable binary also leaves
   its auth and version checks `not checked`.
-- `gh auth status`, which must succeed. Authentication probe stdout/stderr
-  is discarded; reports contain only a bounded failure reason and repair steps.
+- `github.repo`: the project's GitHub repository from its git remotes
+  (`origin` first, else the only GitHub remote); `warn` when there is none.
+- `gh auth status`, which must succeed when the project has a GitHub remote:
+  lite pushes and opens pull requests through `gh`, and the board reads
+  specs through it. Without a GitHub remote it reports `warn` with
+  `not checked`. Authentication probe stdout/stderr is discarded; reports
+  contain only a bounded failure reason and repair steps.
 - Every declared optional skill's project-relative `source`: either a readable
   file or a directory containing readable `SKILL.md`. Missing, unreadable or
   invalid sources report `warn` with `using built-in fallback` and the
@@ -296,6 +301,7 @@ validate against the log under the state lock; `mark` only appends. `task add` r
 ```sh
 fenrir board
 fenrir board --run example --port 4400
+fenrir board --spec 42
 ```
 
 `board` serves a read-only page of this project's runs on `127.0.0.1` and
@@ -348,10 +354,45 @@ the latest step. Runs without an event log show their agents from `run.json`.
   `prototype/`) and every `--ref` recorded for a task, up to 256 KiB each.
   Agent logs, `messages/`, `run.json` and `events.jsonl` are never served.
 
-HTTP API (JSON unless noted): `GET /api/overview`; `GET /api/runs/<id>`
-(`?until=<n>` for the run as of its first `n` events); `GET
-/api/runs/<id>/file?path=<project-relative path>`; `GET /api/events?run=<id>`
-(Server-Sent Events: `overview` and `run`, sent on connect and on change).
+Specs (GitHub issues with sub-issues) appear next to the runs when the
+project has a GitHub remote and `gh` is installed and logged in:
+
+- Polling: only while a page is open, first when it connects, then every 30 s.
+  Open issues and issues closed in the last 30 days are listed each time; a
+  spec's tree is fetched again only when it or an issue in it changed, and
+  comments only for changed tickets. Nothing is written to disk or GitHub.
+- Specs are root issues with sub-issues; every issue in the tree is a
+  ticket, a ticket with its own sub-issues shows their progress, and
+  progress counts leaf tickets. Open issues with neither a parent nor
+  sub-issues are listed under "Unfiled". Specs closed in the last 30 days
+  follow the open ones.
+- Ticket status, first match: closed (`NOT_PLANNED` or `DUPLICATE` →
+  `dropped`, else `done`); `ready-for-human` or `needs-info` →
+  `waiting-user`; a first-version `sop:*` stage label (`sop:design`,
+  `sop:build`, `sop:review` → `running`; `sop:design-gate` → `checking`;
+  `sop:accept` → `waiting-user`; `sop:rework` → `rework`); an open blocker →
+  `planned`; an open linked pull request → `running`; otherwise `ready`.
+  Plain issues without labels work; labels, assignees and
+  `<!-- sop:... -->` comment markers add detail (verdict, cycle, a timeline).
+- Graph: one column per blocking depth; lanes by `role:*` label when the
+  spec uses them, else by assignee when two or more people are assigned,
+  else by the parent issue. Specs with more than 12 tickets open on the
+  remaining work; "Show done" adds the rest.
+- Without a GitHub remote, without `gh`, or when `gh` is not logged in, the
+  rail says so in one line (the tooltip names the fix) and runs work as
+  before. On GitHub errors the last synced specs stay and polling backs off.
+
+A run or spec named by `--run`, `--spec` or the page address (`#run=<id>`,
+`#spec=<n>`) stays selected until it appears; only one that was shown and then
+disappeared is replaced. The language selector lists the languages the page
+ships; the server sends messages as codes, so they follow it.
+
+HTTP API (JSON unless noted): `GET /api/overview` (runs, specs, unfiled
+issues, tracker state); `GET /api/runs/<id>` (`?until=<n>` for the run as of
+its first `n` events); `GET /api/runs/<id>/file?path=<project-relative
+path>`; `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
+(Server-Sent Events: `overview` and `run` or `spec`, sent on connect and on
+change).
 
 ## Configuration
 
@@ -511,6 +552,12 @@ fenrir runs on Windows with the same commands and state layout. Differences:
   that size.
 - The repository's `.gitattributes` keeps text files LF in every checkout,
   including with `core.autocrlf=true`.
+- Codex's `elevated` Windows sandbox (`[windows] sandbox = "elevated"` in
+  the Codex configuration) cannot start shell commands under `codex exec`:
+  every command fails with `orchestrator_helper_exit_nonzero`, and the agent
+  can still read and patch files but cannot run anything. Give the role
+  `-c, 'windows.sandbox="unelevated"'` in its `launch_args`; it stays inside
+  the sandbox chosen with `--sandbox`. Other platforms ignore the setting.
 
 ## Development checks
 
