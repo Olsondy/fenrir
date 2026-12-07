@@ -403,9 +403,30 @@ export class GitHubTracker {
   ): boolean {
     if (!cached || now - cached.fetchedAt >= refreshMs) return true;
     if (spec.updatedAt !== cached.root.updatedAt) return true;
+    // Moving a sub-issue in or out does not always touch updatedAt; the
+    // root's sub-issue summary does change.
+    const summary = spec.subIssuesSummary;
+    const before = cached.root.subIssuesSummary;
+    if (
+      summary &&
+      (summary.total !== before.total || summary.completed !== before.completed)
+    ) {
+      return true;
+    }
     const members = new Map(
       flatten(cached.root).map((issue) => [issue.number, issue]),
     );
+    const seen = new Set(listed.map((issue) => issue.number));
+    // Every open issue is listed: an open member missing from the list left the tree or closed.
+    for (const member of members.values()) {
+      if (
+        member !== cached.root &&
+        member.state === "OPEN" &&
+        !seen.has(member.number)
+      ) {
+        return true;
+      }
+    }
     return listed.some((issue) => {
       const member = members.get(issue.number);
       return member
@@ -579,7 +600,12 @@ export class GitHubTracker {
               : null,
         },
       };
-      this.retryAt = this.now().getTime() + this.backoff;
+      // A missing or logged-out gh is fixed by the user, not by time: check
+      // again only every maxBackoffMs, so installing or logging in still shows
+      // specs without restarting the board.
+      const wait =
+        state === "error" ? this.backoff : Math.max(this.backoff, maxBackoffMs);
+      this.retryAt = this.now().getTime() + wait;
       this.backoff = Math.min(this.backoff * 2, maxBackoffMs);
     }
     return this.snapshot;

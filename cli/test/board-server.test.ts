@@ -267,6 +267,31 @@ describe("board specs", () => {
     expect((await get("/api/events?spec=-1")).status).toBe(400);
   });
 
+  it("stops polling a project without a GitHub remote", async () => {
+    const tracker = {
+      polls: 0,
+      poll: async (): Promise<TrackerSnapshot> => {
+        tracker.polls += 1;
+        return {
+          status: {
+            state: "not-github",
+            repo: null,
+            synced_at: null,
+            error: null,
+          },
+          specs: [],
+          loose: [],
+          details: new Map(),
+        };
+      },
+    };
+    await start({ tracker, trackerPollMs: within(0.01) });
+    const stream = events("/api/events?run=r1", () => false).catch(() => []);
+    await sleep(within(0.15));
+    expect(tracker.polls).toBe(1);
+    await stream;
+  });
+
   it("keeps runs working without a tracker", async () => {
     await start({ tracker: null });
     const seen = await events("/api/events?run=r1", (name) => name === "run");

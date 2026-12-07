@@ -303,10 +303,12 @@ describe("buildSpecDetail", () => {
       url: "https://github.com/acme/garden/issues/10",
       state: "open",
       status: "waiting-user",
+      // Progress counts the dropped leaf as finished; counts stay one per status,
+      // so the status badges add up to the leaves.
       progress: { done: 2, total: 4 },
       counts: {
-        total: 4,
-        done: 2,
+        total: 3,
+        done: 1,
         open: 2,
         waiting_user: 1,
         running: 0,
@@ -392,6 +394,52 @@ describe("buildSpecDetail", () => {
     expect(detail.lane_labels).toEqual({ "": "", "#20": "#20 Irrigation" });
     expect(detail.tasks.find((task) => task.id === "#20")?.owner).toBe("");
     expect(detail.tasks.find((task) => task.id === "#23")?.owner).toBe("#20");
+  });
+
+  it("ignores the spec's own assignee and second assignees when choosing lanes", () => {
+    const root = nested();
+    root.assignees = ["garden-lead"];
+    for (const child of root.subIssues) {
+      child.assignees = ["garden-one", "garden-two"];
+      for (const leaf of child.subIssues) {
+        leaf.labels = [];
+        leaf.assignees = ["garden-one"];
+      }
+    }
+    expect(buildSpecDetail(root, new Map()).lanes_by).toBe("group");
+  });
+
+  it("counts each leaf under one status, so the status counts add up to the leaves", () => {
+    const detail = buildSpecDetail(nested(), new Map());
+    const { counts, progress } = detail.spec;
+    const perStatus =
+      counts.done +
+      counts.dropped +
+      counts.waiting_user +
+      counts.running +
+      counts.checking +
+      counts.rework +
+      counts.failed +
+      counts.ready +
+      counts.planned;
+    expect(
+      perStatus,
+      "A leaf must be counted under exactly one status; progress.done is where dropped leaves count as finished.",
+    ).toBe(progress.total);
+  });
+
+  it("lists a waiting group issue, not only waiting leaves", () => {
+    const root = nested();
+    for (const child of root.subIssues) {
+      child.labels = [];
+      for (const leaf of child.subIssues) leaf.labels = [];
+    }
+    const group = root.subIssues.find((child) => child.subIssues.length > 0);
+    if (!group) throw new Error("fixture has no group issue");
+    group.labels = ["needs-info"];
+    const detail = buildSpecDetail(root, new Map());
+    expect(detail.spec.status).toBe("waiting-user");
+    expect(detail.spec.waiting.map((w) => w.id)).toContain(`#${group.number}`);
   });
 
   it("orders all open statuses before completed tasks, with numeric ties", () => {

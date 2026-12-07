@@ -340,6 +340,35 @@ describe("GitHubTracker", () => {
     ).toBe("#11");
   });
 
+  it("refetches a spec whose sub-issue summary changed without a newer updatedAt", async () => {
+    const { fake, tracker } = setup();
+    populate(fake);
+    await tracker.poll();
+    fake.open = fake.open.map((entry) =>
+      entry.number === 10
+        ? {
+            ...entry,
+            subIssuesSummary: {
+              total: entry.subIssuesSummary.total + 1,
+              completed: entry.subIssuesSummary.completed,
+            },
+          }
+        : entry,
+    );
+    await tracker.poll();
+    expect(fake.requests("tree")).toHaveLength(2);
+  });
+
+  it("refetches a spec when an open member is no longer listed", async () => {
+    const { fake, tracker } = setup();
+    populate(fake);
+    await tracker.poll();
+    // #11 left the spec or closed long ago: it is gone from the open list.
+    fake.open = fake.open.filter((entry) => entry.number !== 11);
+    await tracker.poll();
+    expect(fake.requests("tree")).toHaveLength(2);
+  });
+
   it("refreshes a changed spec root and forces a full tree refresh after ten minutes", async () => {
     const { fake, tracker, advance } = setup();
     const { root } = populate(fake);
@@ -367,9 +396,10 @@ describe("GitHubTracker", () => {
       parent: { number: 12 },
       subIssuesSummary: { total: 1, completed: 0 },
     });
-    const child = spec(12, [grandchild]);
+    const child = { ...spec(12, [grandchild]), parent: { number: 10 } };
     const root = spec(10, [child]);
-    fake.open = [root];
+    // GitHub lists every open issue, sub-issues included.
+    fake.open = [root, child, grandchild, leaf];
     fake.trees.set(10, root);
     fake.trees.set(13, { ...grandchild, subIssues: { nodes: [leaf] } });
     const result = await tracker.poll();
@@ -502,7 +532,9 @@ describe("GitHubTracker", () => {
       expect(failed.details).toBe(good.details);
       expect(JSON.stringify(failed.status)).not.toContain("private");
       const calls = fake.calls.length;
-      advance(30_000 - 1);
+      // A missing or logged-out gh waits for the user: checked every 5 minutes.
+      const wait = kind === "missing" || kind === "auth" ? 300_000 : 30_000;
+      advance(wait - 1);
       expect(await tracker.poll()).toBe(failed);
       expect(fake.calls).toHaveLength(calls);
       advance(1);

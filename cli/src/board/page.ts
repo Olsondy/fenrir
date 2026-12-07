@@ -263,7 +263,7 @@ function fit(text, units) {
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------
-const ui = { railTab: (() => { try { const t = localStorage.getItem("fenrir-board-rail"); return t === "runs" || t === "specs" ? t : null; } catch (e) { return null; } })(), overview: null, view: "run", run: null, spec: null, seen: false, detail: null, specDetail: null, showDone: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
+const ui = { railTab: null, overview: null, view: "run", run: null, spec: null, seen: false, detail: null, specDetail: null, showDone: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
 function streamQuery() {
   if (ui.view === "spec" && ui.spec !== null) return "?spec=" + ui.spec;
   return ui.view === "run" && ui.run ? "?run=" + encodeURIComponent(ui.run) : "";
@@ -401,7 +401,6 @@ function renderRail() {
 function railTab() { return ui.railTab || (ui.view === "run" ? "runs" : "specs"); }
 function setRailTab(tab) {
   ui.railTab = tab;
-  try { localStorage.setItem("fenrir-board-rail", tab); } catch (e) { /* storage may be unavailable */ }
   renderRail();
 }
 function railTabs() {
@@ -409,7 +408,7 @@ function railTabs() {
   const runs = o ? o.runs : [], specs = o ? o.specs.filter((sp) => sp.state === "open") : [];
   // Work waiting for the user stays visible on the tab that is not shown.
   const waitingRuns = runs.filter((r) => r.status === "waiting-user").length;
-  const waitingSpecs = specs.filter((sp) => sp.counts.waiting_user > 0).length;
+  const waitingSpecs = specs.filter((sp) => sp.waiting.length > 0).length;
   const one = (key, label, count, waiting) => h("button", { class: "rail-tab", role: "tab", "aria-selected": tab === key ? "true" : "false", onclick: () => setRailTab(key) },
     label, h("span", { class: "n" }, String(count)),
     waiting ? h("span", { class: "wait", title: tr("waitingCount", { n: waiting }), "aria-label": tr("waitingCount", { n: waiting }) }, String(waiting)) : null);

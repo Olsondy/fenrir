@@ -455,8 +455,10 @@ export async function startBoardServer(
     trackerTimer = undefined;
     if (!tracker || stopped || clients.size === 0) return;
     trackerBusy = true;
+    let snapshot: TrackerSnapshot | null = null;
     try {
-      const changed = state.setTracker(await tracker.poll());
+      snapshot = await tracker.poll();
+      const changed = state.setTracker(snapshot);
       for (const client of clients) {
         if (changed.overview)
           event(client, "overview", JSON.stringify(state.overview));
@@ -472,6 +474,8 @@ export async function startBoardServer(
     } finally {
       trackerBusy = false;
     }
+    // Without a GitHub remote nothing can change while the board runs.
+    if (snapshot?.status.state === "not-github") return;
     if (!stopped && clients.size > 0) {
       trackerTimer = setTimeout(trackerTick, trackerPollMs);
     }
@@ -479,6 +483,7 @@ export async function startBoardServer(
   /** Starts polling when the first page connects; a running loop is left alone. */
   const wakeTracker = () => {
     if (!tracker || trackerBusy || trackerTimer) return;
+    if (state.overview?.tracker.state === "not-github") return;
     trackerTimer = setTimeout(trackerTick, 0);
   };
 

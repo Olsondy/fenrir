@@ -14,6 +14,9 @@ export const SPEC_STYLE = String.raw`
 .tracker.off svg { color: var(--wait); }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 a.tool { text-decoration: none; color: inherit; }
+.top-row.spec-row { flex-wrap: nowrap; }
+.top-row.spec-row > :not(h1) { flex: none; }
+.top h1.spec-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lang { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 5px 8px; font-size: 12px; }
 .chip { display: inline-block; font: 11.5px var(--mono); padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line); margin: 0 4px 4px 0; color: var(--text-2); }
 .blist { display: flex; flex-direction: column; gap: 4px; }
@@ -39,6 +42,11 @@ export const SPEC_SCRIPT = String.raw`
 /** Issue links are followed only to github.com (the server keeps nothing else either). */
 const GITHUB = "https:" + "//github.com/";
 const TRACKER_LABEL = labels("tracker"), FIX_LABEL = labels("fix"), MARKER_LABEL = labels("marker");
+/** MM-DD HH:MM in local time, for records that span days. */
+function stamp(iso) {
+  const d = new Date(iso), two = (n) => String(n).padStart(2, "0");
+  return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+}
 function githubUrl(url) { return typeof url === "string" && url.startsWith(GITHUB) ? url : null; }
 function githubLink(url, text, label) {
   const href = githubUrl(url);
@@ -67,9 +75,10 @@ function ticketLanes(d, tasks) {
 }
 function specRail() {
   const o = ui.overview, t = o.tracker, items = [];
-  const on = t.state === "ok" || t.state === "error" || (t.state === "loading" && o.specs.length > 0);
+  const on = t.state === "ok" || ((t.state === "error" || t.state === "loading") && (o.specs.length > 0 || o.loose.length > 0));
   if (!on) {
-    const reason = TRACKER_LABEL[t.state], fix = t.state === "loading" ? null : FIX_LABEL[t.state];
+    const reason = TRACKER_LABEL[t.state];
+    const fix = t.state === "loading" ? null : t.state === "error" && t.error ? message(t.error) + ". " + FIX_LABEL.error : FIX_LABEL[t.state];
     items.push(h("div", { class: "tracker" + (t.state === "loading" ? "" : " off"), tabindex: 0, title: fix, "aria-label": fix ? reason + ". " + fix : reason }, icon(t.state === "loading" ? "clock" : "warn"), reason));
     return items;
   }
@@ -93,16 +102,17 @@ function specRail() {
     closed.forEach((sp) => items.push(item(sp)));
   }
   const synced = t.synced_at ? tr("tracker.synced", { repo: t.repo, when: ago(t.synced_at, Date.now()) }) : t.repo;
+  const problem = t.error ? message(t.error) : TRACKER_LABEL.error;
   items.push(t.state === "error"
-    ? h("div", { class: "tracker off", tabindex: 0, title: message(t.error), "aria-label": message(t.error) }, icon("warn"), synced)
+    ? h("div", { class: "tracker off", tabindex: 0, title: problem, "aria-label": problem }, icon("warn"), synced)
     : h("div", { class: "tracker", title: synced }, icon("gh"), synced));
   return items;
 }
 
 // ---------- views ----------
-function topTools() {
+function topTools(...lead) {
   const live = document.documentElement.getAttribute("data-motion") === "live";
-  return h("div", { class: "tools" },
+  return h("div", { class: "tools" }, lead,
     h("button", { class: "tool", "aria-pressed": live ? "true" : "false", title: tr("motionTitle"), onclick: toggleMotion }, icon("wave"), live ? tr("motionLive") : tr("motionStill")),
     h("button", { class: "tool", title: tr("themeTitle"), onclick: toggleTheme }, icon("sun"), isDark() ? tr("dark") : tr("light")),
     h("select", { class: "lang", "aria-label": tr("language"), onchange: (e) => setLang(e.target.value) },
@@ -139,9 +149,9 @@ function specTop(d) {
   const sp = d.spec, st = specStatusKey(sp), pct = sp.progress.total ? Math.round(sp.progress.done / sp.progress.total * 100) : 0;
   const order = ["waiting_user", "running", "rework", "checking", "failed", "ready", "planned", "done", "dropped"];
   return h("header", { class: "panel top" },
-    h("div", { class: "top-row" }, h("h1", { title: sp.title }, sp.title), tok(st, specStatusLabel(sp)),
+    h("div", { class: "top-row spec-row" }, h("h1", { class: "spec-title", title: sp.title }, sp.title), tok(st, specStatusLabel(sp)),
       h("span", { class: "progress" }, h("span", {}, sp.progress.done + " / " + sp.progress.total), h("span", { class: "meter" }, h("i", { style: "width:" + pct + "%" }))),
-      h("div", { class: "tools" }, githubLink(sp.url, "#" + sp.number, tr("openOnGitHub")), topTools())),
+      topTools(githubLink(sp.url, "#" + sp.number, tr("openOnGitHub")))),
     h("div", { class: "counts" }, order.filter((k) => sp.counts[k]).map((k) => tok(k.replace("_", "-"), TASK_LABEL[k.replace("_", "-")] + " " + sp.counts[k]))),
     sp.waiting.length ? h("div", { class: "ask", role: "status" }, tok("waiting-user", TASK_LABEL["waiting-user"]),
       sp.waiting.map((w) => h("button", { onclick: () => { ui.task = w.id; render(); } }, w.title))) : null);
@@ -154,7 +164,7 @@ function ticketList(d) {
         "aria-selected": t.id === ui.task ? "true" : "false", onclick: () => { ui.task = t.id; render(); }, onkeydown: (e) => { if (e.key === "Enter") { ui.task = t.id; render(); } } },
         h("span", {}, tok(t.status, TASK_LABEL[t.status])),
         h("span", { class: "t" }, h("b", { title: t.title }, t.title), h("span", {}, t.id + (t.after.length ? "  ← " + t.after.join(", ") : ""))),
-        h("span", { class: "c" }, ticketLaneName(d, t.owner)),
+        h("span", { class: "c", title: ticketLaneName(d, t.owner) }, d.lanes_by === "group" && t.owner ? t.owner : ticketLaneName(d, t.owner)),
         h("span", { class: "c" }, k && k.children ? k.children.done + "/" + k.children.total : k && k.extra_labels.length ? k.extra_labels.join(", ") : "—"),
         h("span", { class: "c", title: new Date(t.updated_at).toLocaleString() }, ago(t.updated_at, Date.now())));
     }));
@@ -163,7 +173,7 @@ function ticketButtons(d, ids) {
   const byId = new Map(d.tasks.map((t) => [t.id, t]));
   return h("div", { class: "blist" }, ids.map((b) => {
     const t = byId.get(b.id);
-    if (!t) return h("button", { disabled: true }, tok(b.open ? "planned" : "done", b.open ? TASK_LABEL.planned : TASK_LABEL.done), h("span", { class: "n" }, b.id), h("span", { class: "t" }, tr("outsideSpec")));
+    if (!t) return h("button", { disabled: true, title: b.open ? tr("outsideOpen") : tr("outsideClosed") }, tok(b.open ? "idle" : "done", ""), h("span", { class: "n" }, b.id), h("span", { class: "t" }, tr("outsideSpec")));
     return h("button", { onclick: () => { ui.task = t.id; render(); } }, tok(t.status, ""), h("span", { class: "n" }, t.id), h("span", { class: "t" }, t.title));
   }));
 }
@@ -184,7 +194,7 @@ function ticketSide(d) {
     k.prs.length ? [h("dt", {}, tr("fact.prs")), h("dd", { class: "mono" }, k.prs.map((p) => "#" + p.number + " " + p.state).join(", "))] : null));
   if (k.markers.length) {
     body.append(h("h3", { class: "label", style: "padding: 8px 16px 4px" }, tr("timeline")), h("ol", { class: "timeline" }, k.markers.map((m) =>
-      h("li", {}, h("span", { class: "at" }, clock(m.at)), h("span", {}, MARKER_LABEL[m.kind] + (m.cycle ? " · " + m.cycle : ""), " ", h("span", { class: "who" }, m.agent || m.role || "")),
+      h("li", {}, h("span", { class: "at", title: new Date(m.at).toLocaleString() }, stamp(m.at)), h("span", {}, MARKER_LABEL[m.kind] + (m.cycle ? " · " + m.cycle : ""), " ", h("span", { class: "who" }, m.agent || m.role || "")),
         m.verdict ? tok(m.verdict === "passed" ? "done" : "rework", VERDICT_LABEL[m.verdict]) : h("span", { class: "who" }, m.commit || m.stage || "")))));
   }
   return h("aside", { class: "panel side", "aria-label": tr("ticket") },

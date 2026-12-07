@@ -179,7 +179,7 @@ function judgedSince(d) {
 /** returned / passed (a verdict towards a task registered after its judge started), live, future or done. */
 function edgeState(src, dst, since) {
   const from = since.get(src.id) || src.verdict_at;
-  if (src.status === "done" && src.verdict && from && dst.created_at >= from) return src.verdict === "needs_changes" ? "returned" : "passed";
+  if (!src.ticket && src.status === "done" && src.verdict && from && dst.created_at >= from) return src.verdict === "needs_changes" ? "returned" : "passed";
   if (src.status === "done" && ["running", "waiting-user", "checking", "rework"].includes(dst.status)) return "live";
   if (dst.status === "planned" || dst.status === "ready") return "future";
   return "done";
@@ -280,7 +280,7 @@ function renderGraph(d, arm) {
   L.laneOwners.forEach((o, i) => {
     const ly = L.laneY.get(o);
     svg.append(s("rect", { class: "lane-box", x: LEFT, y: ly, width: L.width - LEFT * 2, height: PAD + L.rows.get(o) * (H + RY) - 4, rx: 10 }));
-    labels.append(s("text", { class: "lane-label", x: LEFT + 16, y: ly + 21 }, s("tspan", { class: "n" }, String(i + 1).padStart(2, "0") + " / "), d.lane_labels ? ticketLaneName(d, o) : ownerName(o),
+    labels.append(s("text", { class: "lane-label", x: LEFT + 16, y: ly + 21 }, s("tspan", { class: "n" }, String(i + 1).padStart(2, "0") + " / "), d.lane_labels ? fit(ticketLaneName(d, o), Math.max(24, Math.floor((L.width - LEFT * 2 - 60) / 7))) : ownerName(o),
       kindOf.has(o) ? s("tspan", { class: "kind", dx: 8 }, kindOf.get(o)) : null));
   });
   const paths = new Map(), tags = s("g", {});
@@ -339,7 +339,7 @@ function renderNode(t, p) {
       s("rect", { class: "ring", x: -5, y: -5, width: W + 10, height: H + 10, rx: 12 }),
       s("rect", { class: "box", width: W, height: H, rx: 8 }),
       s("text", { class: "title", x: 14, y: 25 }, fit(t.title, 22)),
-      s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16) + (t.ticket && t.ticket.cycle > 1 ? " · cycle " + t.ticket.cycle : "")),
+      s("text", { class: "sub", x: 14, y: 44 }, short(t.id, 16) + (t.ticket && t.ticket.cycle > 1 ? " · " + tr("node.cycle", { n: t.ticket.cycle }) : "")),
       // A ticket with its own sub-issues shows how far they are.
       t.ticket && t.ticket.children ? [s("rect", { class: "bar-bg", x: W - 102, y: H - 21, width: 60, height: 4, rx: 2 }),
         s("rect", { class: "bar", x: W - 102, y: H - 21, width: Math.round(60 * t.ticket.children.done / Math.max(1, t.ticket.children.total)), height: 4, rx: 2 }),

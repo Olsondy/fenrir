@@ -141,15 +141,12 @@ export function buildSpecDetail(
   const hasRoles = entries.some(({ issue }) =>
     issue.labels.some((label) => label.startsWith("role:")),
   );
-  const assignees = new Set([
-    ...root.assignees,
-    ...entries.flatMap(({ issue }) => issue.assignees),
-  ]);
-  const lanesBy = hasRoles
-    ? "role"
-    : assignees.size >= 2
-      ? "assignee"
-      : "group";
+  // Lanes by assignee only when the tickets would land in two or more people's
+  // lanes: the spec itself is not drawn, and a ticket's lane is its first assignee.
+  const people = new Set(
+    entries.flatMap(({ issue }) => issue.assignees.slice(0, 1)),
+  );
+  const lanesBy = hasRoles ? "role" : people.size >= 2 ? "assignee" : "group";
   const laneLabels: Record<string, string> = { "": "" };
   const tasks = entries.map(({ issue, parent }, order): BoardTask => {
     const history = [...(markers.get(issue.number) ?? [])].sort((a, b) =>
@@ -234,12 +231,14 @@ export function buildSpecDetail(
   const leaves = tasks.filter(
     (_, index) => entries[index]?.issue.subIssuesSummary.total === 0,
   );
+  // Counts are per status (as for runs); progress counts a dropped leaf as finished.
   const counts = countTasks(leaves);
-  // Run counts exclude dropped tasks; a spec's progress includes every leaf.
-  counts.total = leaves.length;
-  counts.done += counts.dropped;
-  counts.open = counts.total - counts.done;
-  const waiting = leaves
+  const progress = {
+    done: counts.done + counts.dropped,
+    total: leaves.length,
+  };
+  // Anything waiting for the user, a group issue included, is listed.
+  const waiting = tasks
     .filter((task) => task.status === "waiting-user")
     .map(({ id, title }) => ({ id, title }));
   const spec: SpecSummary = {
@@ -248,7 +247,7 @@ export function buildSpecDetail(
     url: githubUrl(root.url),
     state: root.state === "OPEN" ? "open" : "closed",
     status: specStatus(root, tasks),
-    progress: { done: counts.done, total: counts.total },
+    progress,
     counts,
     waiting,
     updated_at:
