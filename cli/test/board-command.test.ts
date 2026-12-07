@@ -28,7 +28,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
 
-async function open(options: { run?: string; port?: string }, cwd = root) {
+async function open(
+  options: { run?: string; spec?: string; port?: string },
+  cwd = root,
+) {
   const result = await board(options, cwd, () => {});
   servers.push(result.server);
   return result;
@@ -67,6 +70,24 @@ describe("fenrir board command", () => {
       await expect(open({ port })).rejects.toThrow("Invalid port");
     },
   );
+
+  it("prints a loopback URL that opens the given spec", async () => {
+    const { server, url } = await open({ port: "0", spec: "42" });
+    expect(url).toBe(`http://127.0.0.1:${server.port}/#spec=42`);
+  });
+
+  it.each(["0", "-1", "x", "1.5", "#42", ""])(
+    "rejects --spec %j",
+    async (spec) => {
+      await expect(open({ port: "0", spec })).rejects.toThrow("Invalid spec");
+    },
+  );
+
+  it("rejects --run together with --spec", async () => {
+    await expect(open({ port: "0", run: "r1", spec: "42" })).rejects.toThrow(
+      "not both",
+    );
+  });
 
   it.each(["", "../x", "a b"])("rejects --run %j", async (run) => {
     await expect(open({ port: "0", run })).rejects.toThrow("Invalid run");

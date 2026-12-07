@@ -44,6 +44,11 @@ button { font: inherit; color: inherit; }
 .runs { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .label { margin: 0; font: 600 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .runs .label { margin: 6px 8px 4px; }
+.rail-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 4px; border-radius: 8px; background: var(--idle-fill); }
+.rail-tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: none; border-radius: 6px; padding: 6px 8px; font: 600 12.5px var(--sans); color: var(--text-2); cursor: pointer; }
+.rail-tab[aria-selected="true"] { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.rail-tab .n { font: 500 11px var(--mono); color: var(--text-3); }
+.rail-tab .wait { font: 700 10.5px var(--mono); color: #fff; background: var(--wait); border-radius: 999px; padding: 0 6px; }
 .run-item { text-align: left; border: 1px solid transparent; background: none; border-radius: 8px; padding: 10px 12px; cursor: pointer; }
 .run-item:hover { background: var(--accent-soft); }
 .run-item[aria-current="true"] { border-color: var(--line); background: var(--panel); box-shadow: var(--shadow); }
@@ -248,7 +253,7 @@ function short(text, n) { return text.length > n ? text.slice(0, n - 1) + "…" 
 function runStatusKey(status) { return status === "active" ? "running" : status; }
 
 // ---------- data: live stream, replay and files ----------
-const ui = { overview: null, view: "run", run: null, spec: null, seen: false, detail: null, specDetail: null, showDone: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
+const ui = { railTab: (() => { try { const t = localStorage.getItem("fenrir-board-rail"); return t === "runs" || t === "specs" ? t : null; } catch (e) { return null; } })(), overview: null, view: "run", run: null, spec: null, seen: false, detail: null, specDetail: null, showDone: null, task: null, online: false, replay: null, playing: null, playTimer: null, seekSeq: 0, source: null, speed: 1 };
 function streamQuery() {
   if (ui.view === "spec" && ui.spec !== null) return "?spec=" + ui.spec;
   return ui.view === "run" && ui.run ? "?run=" + encodeURIComponent(ui.run) : "";
@@ -371,14 +376,35 @@ function renderRail() {
   document.getElementById("project").textContent = ui.overview ? ui.overview.project : "";
   const box = document.getElementById("runs");
   const runs = ui.overview ? ui.overview.runs : [];
-  put(box, h("h2", { class: "label" }, tr("runs")), ...runs.map((r) => {
+  const tab = railTab();
+  if (tab === "specs" && ui.overview) { put(box, railTabs(), specRail()); return; }
+  put(box, railTabs(), ...runs.map((r) => {
     const st = runStatusKey(r.status), c = r.counts;
     const pct = c.total ? Math.round(c.done / c.total * 100) : r.status === "done" ? 100 : 0;
     return h("button", { class: "run-item", "aria-current": ui.view === "run" && r.id === ui.run ? "true" : "false", onclick: () => selectRun(r.id) },
       h("div", { class: "row" }, h("span", { class: "name", title: r.id }, r.id), h("span", { class: "tok bare s-" + st, title: RUN_LABEL[r.status] }, icon(st, RUN_LABEL[r.status]))),
       h("div", { class: "meter", role: "img", "aria-label": tr("tasksDoneAria", { done: c.done, total: c.total }) }, h("i", { style: "width:" + pct + "%" })),
       h("div", { class: "meta" }, h("span", {}, r.phase ? PHASE_LABEL[r.phase] : "—"), h("span", {}, c.total ? c.done + "/" + c.total : tr("agentsCount", { n: r.lanes }))));
-  }), ui.overview ? specRail() : null);
+  }));
+}
+/** The rail lists runs or specs; the tab follows the selection until the user picks one. */
+function railTab() { return ui.railTab || (ui.view === "run" ? "runs" : "specs"); }
+function setRailTab(tab) {
+  ui.railTab = tab;
+  try { localStorage.setItem("fenrir-board-rail", tab); } catch (e) { /* storage may be unavailable */ }
+  renderRail();
+}
+function railTabs() {
+  const o = ui.overview, tab = railTab();
+  const runs = o ? o.runs : [], specs = o ? o.specs.filter((sp) => sp.state === "open") : [];
+  // Work waiting for the user stays visible on the tab that is not shown.
+  const waitingRuns = runs.filter((r) => r.status === "waiting-user").length;
+  const waitingSpecs = specs.filter((sp) => sp.counts.waiting_user > 0).length;
+  const one = (key, label, count, waiting) => h("button", { class: "rail-tab", role: "tab", "aria-selected": tab === key ? "true" : "false", onclick: () => setRailTab(key) },
+    label, h("span", { class: "n" }, String(count)),
+    waiting ? h("span", { class: "wait", title: tr("waitingCount", { n: waiting }), "aria-label": tr("waitingCount", { n: waiting }) }, String(waiting)) : null);
+  return h("div", { class: "rail-tabs", role: "tablist", "aria-label": tr("railView") },
+    one("runs", tr("runs"), runs.length, waitingRuns), one("specs", tr("specs"), specs.length, waitingSpecs));
 }
 function renderConn() {
   put(document.getElementById("conn"), h("span", { class: "pulse" + (ui.online ? "" : " off") }), ui.online ? tr("live") : tr("reconnecting"));

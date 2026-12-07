@@ -60,7 +60,6 @@ function ticketLanes(d, tasks) {
 function specRail() {
   const o = ui.overview, t = o.tracker, items = [];
   const on = t.state === "ok" || t.state === "error" || (t.state === "loading" && o.specs.length > 0);
-  items.push(h("div", { class: "sec" }, h("h2", { class: "label" }, tr("specs")), on ? h("span", { class: "count" }, String(o.specs.filter((sp) => sp.state === "open").length)) : null));
   if (!on) {
     const reason = TRACKER_LABEL[t.state], fix = t.state === "loading" ? null : FIX_LABEL[t.state];
     items.push(h("div", { class: "tracker" + (t.state === "loading" ? "" : " off"), tabindex: 0, title: fix, "aria-label": fix ? reason + ". " + fix : reason }, icon(t.state === "loading" ? "clock" : "warn"), reason));

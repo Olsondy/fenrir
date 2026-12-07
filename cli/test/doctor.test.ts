@@ -50,6 +50,12 @@ describe("doctor with non-billing fake executables", () => {
       await chmod(command, 0o755);
     }
     await execute("git", ["init", "-b", "main"], { cwd: root });
+    // A fictitious GitHub remote: doctor checks gh only for GitHub projects.
+    await execute(
+      "git",
+      ["remote", "add", "origin", "https://github.com/acme/garden.git"],
+      { cwd: root },
+    );
     await configure();
   });
 
@@ -141,6 +147,7 @@ describe("doctor with non-billing fake executables", () => {
       "config",
       "git",
       "worktree",
+      "github.repo",
       "gh.auth",
       ...kinds.map((kind) => `${kind}.binary`),
       ...kinds.map((kind) => `${kind}.version`),
@@ -165,6 +172,22 @@ describe("doctor with non-billing fake executables", () => {
     expect(
       (await readdir(root)).filter((name) => !before.includes(name)),
     ).toEqual(["calls.jsonl"]);
+  });
+
+  it("does not check gh without a GitHub remote", async () => {
+    await execute("git", ["remote", "remove", "origin"], { cwd: root });
+    const data = report(await cli(true));
+    expect(check(data, "github.repo")).toMatchObject({
+      status: "warn",
+      message: expect.stringContaining("No GitHub remote"),
+    });
+    expect(check(data, "gh.auth")).toMatchObject({
+      status: "warn",
+      message: expect.stringContaining("not checked"),
+    });
+    expect((await recordedCalls()).map((call) => call.kind)).not.toContain(
+      "gh",
+    );
   });
 
   it.each(["1.5.15", "1.5.18", "1.5.23"])(
@@ -320,7 +343,9 @@ describe("doctor with non-billing fake executables", () => {
     expect(check(data, "git").status).toBe("fail");
     expect(check(data, "worktree").message).toContain("not checked");
     expect(check(data, "config").status).toBe("ok");
-    expect(check(data, "gh.auth").status).toBe("ok");
+    // Without a repository there is no GitHub remote, so gh is not checked.
+    expect(check(data, "github.repo").status).toBe("warn");
+    expect(check(data, "gh.auth").message).toContain("not checked");
   });
 
   it("fails if the worktree root is a file", async () => {
@@ -406,7 +431,8 @@ describe("doctor with non-billing fake executables", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toBe("");
     const lines = result.stdout.trim().split("\n");
-    expect(lines).toHaveLength(4);
+    // config, git, worktree, github.repo, gh.auth
+    expect(lines).toHaveLength(5);
     expect(lines.every((line) => /^(ok|warn|fail) [^:]+: .+$/.test(line))).toBe(
       true,
     );

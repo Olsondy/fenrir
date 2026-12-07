@@ -4,6 +4,7 @@ import { access, lstat, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { getAdapter } from "../adapters/index.js";
+import { detectRepo } from "../board/github.js";
 import { type FenrirConfig, loadConfig } from "../config/index.js";
 import { resolveCommand } from "../run/command.js";
 import { isRelativeCommandPath } from "../run/paths.js";
@@ -236,15 +237,28 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
     }
   }
 
-  try {
-    await probe("gh", ["auth", "status"], root);
-    add("gh.auth", "ok", "gh auth status succeeded.");
-  } catch (error) {
+  // gh is required where the project is on GitHub: lite pushes and opens pull
+  // requests through it, and the board reads specs through it.
+  const repo = await detectRepo(root);
+  if (repo) {
+    add("github.repo", "ok", `GitHub repository ${repo}.`);
+    try {
+      await probe("gh", ["auth", "status"], root);
+      add("gh.auth", "ok", "gh auth status succeeded.");
+    } catch (error) {
+      add(
+        "gh.auth",
+        "fail",
+        `gh auth status failed (${failure(error)}). Install GitHub CLI and run gh auth login, or repair GH_TOKEN/GITHUB_TOKEN.`,
+      );
+    }
+  } else {
     add(
-      "gh.auth",
-      "fail",
-      `gh auth status failed (${failure(error)}). Install GitHub CLI and run gh auth login, or repair GH_TOKEN/GITHUB_TOKEN.`,
+      "github.repo",
+      "warn",
+      "No GitHub remote: the board shows runs only, and pull requests cannot be opened from this project. Add a github.com remote (origin) to use them.",
     );
+    add("gh.auth", "warn", "not checked: the project has no GitHub remote.");
   }
 
   return { checks, ok: !checks.some((check) => check.status === "fail") };

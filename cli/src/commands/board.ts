@@ -26,7 +26,7 @@ export async function board(
     throw new Error("Pass --run or --spec, not both.");
   }
   if (options.run !== undefined) validateId(options.run);
-  if (options.spec !== undefined && !/^[1-9]d{0,9}$/.test(options.spec)) {
+  if (options.spec !== undefined && !/^[1-9]\d{0,9}$/.test(options.spec)) {
     throw new Error(
       `Invalid spec "${options.spec}". Use the GitHub issue number of the spec, for example --spec 42.`,
     );

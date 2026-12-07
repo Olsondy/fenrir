@@ -127,6 +127,8 @@ const en = {
   "msg.noExitEvent":
     "{agent} finished without an exit event; status from run.json",
   langName: "English",
+  railView: "Show",
+  waitingCount: "{n} waiting for you",
   langTag: "en",
   language: "Language",
   specs: "Specs",
@@ -307,6 +309,8 @@ const zh: Record<BoardStringKey, string> = {
   "msg.runJsonError": "run.json 读不出来：{error}",
   "msg.noExitEvent": "{agent} 结束时没有留下退出事件，状态取自 run.json",
   langName: "中文",
+  railView: "显示",
+  waitingCount: "{n} 项等你决定",
   langTag: "zh-CN",
   language: "语言",
   specs: "Spec",
