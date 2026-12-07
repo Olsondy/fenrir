@@ -380,7 +380,10 @@ project has a GitHub remote and `gh` is installed and logged in:
   remaining work; "Show done" adds the rest.
 - Without a GitHub remote, without `gh`, or when `gh` is not logged in, the
   rail says so in one line (the tooltip names the fix) and runs work as
-  before. On GitHub errors the last synced specs stay and polling backs off.
+  before. Without a GitHub remote nothing is polled; a missing or logged-out
+  `gh` is checked again every 5 minutes, so installing or logging in needs
+  no restart. On GitHub errors the last synced specs stay and polling backs
+  off.
 
 A run or spec named by `--run`, `--spec` or the page address (`#run=<id>`,
 `#spec=<n>`) stays selected until it appears; only one that was shown and then
