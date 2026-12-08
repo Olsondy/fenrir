@@ -103,22 +103,23 @@ export async function status(
       ...(tasks.length > 0 ? { tasks } : {}),
     });
   }
+  // One list makes the header and the cells, so they cannot drift apart.
+  const columns: [string, (agent: (typeof agents)[number]) => string][] = [
+    ["AGENT", (agent) => agent.name],
+    ["ROLE", (agent) => agent.role],
+    ["KIND", (agent) => agent.kind],
+    ["MODEL", (agent) => agent.model ?? "vendor default"],
+    ["STATUS", (agent) => agent.status],
+    ["ELAPSED", (agent) => `${agent.elapsed.toFixed(1)}s`],
+    ["TOKENS", (agent) => usageText(agent.usage)],
+    ["EXIT CODE", (agent) => String(agent.exit_code ?? "-")],
+    ["LOG", (agent) => agent.log],
+  ];
   return [
     `Run: ${id}`,
-    "AGENT\tROLE\tKIND\tSTATUS\tELAPSED\tEXIT CODE\tLOG",
-    ...agents.map((agent) =>
-      [
-        agent.name,
-        agent.role,
-        agent.kind,
-        agent.model ?? "vendor default",
-        agent.status,
-        `${agent.elapsed.toFixed(1)}s`,
-        usageText(agent.usage),
-        agent.exit_code ?? "-",
-        agent.log,
-      ].join("\t"),
-    ),
+    columns.map(([title]) => title).join("\t"),
+    ...agents.map((agent) => columns.map(([, cell]) => cell(agent)).join("\t")),
+    ...(total ? [`Usage: ${usageText(total)}`] : []),
     ...taskTable(tasks),
   ].join("\n");
 }

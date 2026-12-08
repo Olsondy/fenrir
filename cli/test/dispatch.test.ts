@@ -490,6 +490,23 @@ describe("dispatch, status and watch with a fake adapter", () => {
       cached_input_tokens: 100,
       output_tokens: 30,
     });
+    const text = (await cli(["status", "--run", "events"])).stdout.split("\n");
+    const [header = "", row = ""] = text.slice(1, 3);
+    expect(header.split("\t")).toEqual([
+      "AGENT",
+      "ROLE",
+      "KIND",
+      "MODEL",
+      "STATUS",
+      "ELAPSED",
+      "TOKENS",
+      "EXIT CODE",
+      "LOG",
+    ]);
+    expect(row.split("\t")).toHaveLength(9);
+    expect(row.split("\t").slice(3, 4)).toEqual(["vendor default"]);
+    expect(row.split("\t")[6]).toBe("in 150 out 20");
+    expect(text).toContain("Usage: in 250 out 30");
     const dispatched = (await readEvents(root, "events")).filter(
       (event) => event.type === "agent.dispatched",
     );
