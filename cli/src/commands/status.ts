@@ -37,6 +37,12 @@ function usageText(usage: TokenUsage | null | undefined): string {
   return parts.join(", ") || "-";
 }
 
+/** The run total line; none when nothing printable was reported. */
+export function usageLine(total: TokenUsage | null): string[] {
+  const text = usageText(total);
+  return text === "-" ? [] : [`Usage: ${text}`];
+}
+
 function taskTable(tasks: Task[]): string[] {
   if (tasks.length === 0) return [];
   return [
@@ -119,7 +125,7 @@ export async function status(
     `Run: ${id}`,
     columns.map(([title]) => title).join("\t"),
     ...agents.map((agent) => columns.map(([, cell]) => cell(agent)).join("\t")),
-    ...(total ? [`Usage: ${usageText(total)}`] : []),
+    ...usageLine(total),
     ...taskTable(tasks),
   ].join("\n");
 }

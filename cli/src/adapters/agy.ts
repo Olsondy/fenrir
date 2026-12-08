@@ -107,8 +107,11 @@ export function createAgyAdapter(command = "agy"): Adapter {
               : undefined;
           const stepUsage = record(step?.usage);
           if (step && stepUsage && typeof step.step_index === "number") {
-            // Finished model steps report this attempt's deltas.
-            steps.set(step.step_index, agyCounts(stepUsage));
+            // Finished model steps report this attempt's deltas. A step
+            // without counts must not block the result fallback.
+            const counts = agyCounts(stepUsage);
+            if (Object.keys(counts).length === 0) return { activities };
+            steps.set(step.step_index, counts);
             const usage = report(sumUsage([...steps.values()]) ?? {});
             return usage ? { activities, usage } : { activities };
           }

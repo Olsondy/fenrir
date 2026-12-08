@@ -158,10 +158,16 @@ export function createClaudeAdapter(command = "claude"): Adapter {
             });
           } else if (event.type === "result") {
             // The result's usage covers this attempt; its cost covers the session.
+            // A result without counts (an error, say) keeps the messages' sum.
+            const counts = claudeCounts(record(event.usage));
+            const tokens =
+              Object.keys(counts).length > 0
+                ? counts
+                : (sumUsage([...messages.values()]) ?? {});
             const cost = nonNegativeNumber(event.total_cost_usd);
             const size = contextWindow(record(event.modelUsage), model);
             usage = report({
-              ...claudeCounts(record(event.usage)),
+              ...tokens,
               ...(context === undefined ? {} : { context_used: context }),
               ...(size === undefined ? {} : { context_size: size }),
               ...(cost === undefined

@@ -1187,6 +1187,64 @@ describe("model flags and stream usage", () => {
     expect(result?.cost?.amount).toBeCloseTo(0.3);
   });
 
+  it("keeps Claude's message sums when the result reports no counts", () => {
+    const parser = getAdapter("claude").createStreamParser();
+    parser.parse(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "m1",
+          content: [],
+          usage: {
+            input_tokens: 7,
+            cache_read_input_tokens: 3,
+            output_tokens: 2,
+          },
+        },
+      }),
+    );
+    expect(
+      parser.parse(
+        JSON.stringify({
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          total_cost_usd: 0.25,
+        }),
+      ).usage,
+    ).toEqual({
+      input_tokens: 10,
+      cached_input_tokens: 3,
+      output_tokens: 2,
+      context_used: 10,
+      cost: { amount: 0.25, currency: "USD" },
+    });
+  });
+
+  it("does not let an agy step without counts block the result fallback", () => {
+    const parser = getAdapter("agy").createStreamParser();
+    expect(
+      parser.parse(
+        JSON.stringify({
+          event: "step_update",
+          step_update: { step_index: 1, state: "DONE", usage: {} },
+        }),
+      ).usage,
+    ).toBeUndefined();
+    expect(
+      parser.parse(
+        JSON.stringify({
+          event: "result",
+          result: {
+            status: "SUCCESS",
+            response: "ok",
+            usage: { output_tokens: 4 },
+          },
+        }),
+      ).usage,
+    ).toEqual({ output_tokens: 4 });
+  });
+
   it("falls back to agy's conversation result minus the baseline when no step reported usage", () => {
     const parser = getAdapter("agy").createStreamParser({
       baseline: { input_tokens: 19033, output_tokens: 1240 },

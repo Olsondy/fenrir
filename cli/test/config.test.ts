@@ -163,6 +163,27 @@ describe("loadConfig", () => {
       },
       "roles.worker.model",
     ],
+    ...[
+      ["-m=other"],
+      ["-mother"],
+      ["--config", "model=other"],
+      ["--config=model=other"],
+      ["-c=model=other"],
+      ["-cmodel=other"],
+    ].map((args): [string, Record<string, unknown>, string] => [
+      `model also in codex launch args ${args.join(" ")}`,
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: args,
+          },
+        },
+      },
+      "Keep it in model",
+    ]),
     [
       "model also in codex launch args -m other",
       {
@@ -239,7 +260,13 @@ describe("loadConfig", () => {
         worker: {
           ...input.roles.worker,
           model: " gpt-example ",
-          launch_args: ["-c", "sandbox=read-only"],
+          // Other model settings are not the model.
+          launch_args: [
+            "-c",
+            "model_reasoning_effort=high",
+            "--sandbox",
+            "read-only",
+          ],
         },
       },
     });

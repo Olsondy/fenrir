@@ -4,17 +4,23 @@ const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
 
+/** Codex config overrides: `-c k=v`, `-ck=v`, `-c=k=v`, `--config k=v`, `--config=k=v`. */
+function codexOverride(args: readonly string[], index: number): string {
+  const arg = args[index] ?? "";
+  if (arg === "-c" || arg === "--config") return args[index + 1] ?? "";
+  return /^(?:--config=|-c=?)(.*)$/.exec(arg)?.[1] ?? "";
+}
+
 /** Launch args that already choose a model; `model` must not be set twice. */
 function setsModel(kind: AgentKind, args: readonly string[]): boolean {
-  return args.some(
-    (arg, index) =>
-      arg === "--model" ||
-      arg.startsWith("--model=") ||
-      (kind === "codex" &&
-        (arg === "-m" ||
-          (arg === "-c" && /^model\s*=/.test(args[index + 1] ?? "")) ||
-          /^-cmodel\s*=/.test(arg))),
-  );
+  return args.some((arg, index) => {
+    const flag = arg.split("=")[0];
+    if (flag === "--model") return true;
+    if (kind !== "codex") return false;
+    // `-m x`, `-m=x` and `-mx` all set the model.
+    const short = flag?.startsWith("-m") === true && !flag.startsWith("--");
+    return short || /^model\s*=/.test(codexOverride(args, index));
+  });
 }
 
 const roleSchema = z
