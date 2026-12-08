@@ -5,8 +5,10 @@ import type {
   RunEvent,
   TaskStatus,
   TaskVerdict,
+  TokenUsage,
 } from "../events/schema.js";
 import type { TaskAttempt } from "../events/tasks.js";
+import type { RunUsage } from "../events/usage.js";
 import type { RunRecord } from "../run/store.js";
 
 /** What the reader returns for one run; the model turns it into a RunDetail. */
@@ -85,6 +87,12 @@ export interface AgentLane {
   activity_total: number;
   /** Built from `run.json` alone (the run has no event log for it). */
   from_run_json: boolean;
+  /** The model the stream named, else the configured one; null means the vendor default. */
+  model: string | null;
+  /** Where `model` came from. */
+  model_source: "agent" | "config" | null;
+  /** The attempt's latest cumulative usage; null until the vendor reports any. */
+  usage: TokenUsage | null;
 }
 
 export interface BoardTask {
@@ -178,6 +186,8 @@ export interface RunSummary {
   /** Time of the newest event, else the newest `run.json` agent time, else null. */
   updated_at: string | null;
   warnings: BoardMessage[];
+  /** Tokens and cost added over all lanes; null when no lane reported usage. */
+  usage: RunUsage | null;
 }
 
 /** Text for the page as a code and its values; the page translates it. Never raw tool output. */

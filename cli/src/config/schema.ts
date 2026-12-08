@@ -4,11 +4,41 @@ const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
 
-const roleSchema = z.strictObject({
-  instructions: nonEmptyString,
-  kind: agentKindSchema,
-  launch_args: z.array(z.string()).default([]),
-});
+/** Launch args that already choose a model; `model` must not be set twice. */
+function setsModel(kind: AgentKind, args: readonly string[]): boolean {
+  return args.some(
+    (arg, index) =>
+      arg === "--model" ||
+      arg.startsWith("--model=") ||
+      (kind === "codex" &&
+        (arg === "-m" ||
+          (arg === "-c" && /^model\s*=/.test(args[index + 1] ?? "")) ||
+          /^-cmodel\s*=/.test(arg))),
+  );
+}
+
+const roleSchema = z
+  .strictObject({
+    instructions: nonEmptyString,
+    kind: agentKindSchema,
+    /** Passed as the vendor's model flag; without it the vendor default applies. */
+    model: nonEmptyString
+      .refine((model) => !model.startsWith("-"), {
+        message: "Set model to a model name; it must not start with '-'.",
+      })
+      .optional(),
+    launch_args: z.array(z.string()).default([]),
+  })
+  .superRefine((role, context) => {
+    if (role.model !== undefined && setsModel(role.kind, role.launch_args)) {
+      context.addIssue({
+        code: "custom",
+        path: ["launch_args"],
+        message:
+          "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
+      });
+    }
+  });
 
 const agentSchema = z.strictObject({ command: nonEmptyString });
 const verificationCommand = z.union([

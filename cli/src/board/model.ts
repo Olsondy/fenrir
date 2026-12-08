@@ -1,5 +1,6 @@
 import type { RunEvent, TaskStatus } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
+import { sumUsage } from "../events/usage.js";
 import {
   type ActivityEntry,
   type AgentLane,
@@ -91,6 +92,9 @@ function eventLanes(
           activities: [],
           activity_total: 0,
           from_run_json: false,
+          model: event.model ?? null,
+          model_source: event.model === undefined ? null : "config",
+          usage: null,
         });
         items.set(key, new Map());
       }
@@ -105,6 +109,13 @@ function eventLanes(
         break;
       case "agent.session":
         lane.session_id = event.session_id;
+        break;
+      case "agent.model":
+        lane.model = event.model;
+        lane.model_source = "agent";
+        break;
+      case "agent.usage":
+        lane.usage = event.usage;
         break;
       case "agent.exited":
         lane.status = event.status;
@@ -178,6 +189,9 @@ function fallback(
         activities: [],
         activity_total: 0,
         from_run_json: true,
+        model: agent.model ?? null,
+        model_source: agent.model ? "config" : null,
+        usage: null,
       });
     } else {
       const lane = lanes.find((entry) => entry.key === key);
@@ -448,6 +462,9 @@ export function buildRunDetail(
         newest(events.map((event) => event.at)) ??
         (limited ? null : newest(agentTimes)),
       warnings,
+      usage: sumUsage(
+        lanes.flatMap((lane) => (lane.usage ? [lane.usage] : [])),
+      ),
     },
     phases,
     tasks,

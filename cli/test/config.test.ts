@@ -156,6 +156,25 @@ describe("loadConfig", () => {
       "cycles",
     ],
     ["inherited role reference", { plan_partner: "toString" }, "plan_partner"],
+    [
+      "option-like model",
+      { roles: { worker: { instructions: "w.md", kind: "codex", model: "-x" } } },
+      "roles.worker.model",
+    ],
+    ...[
+      ["codex", ["-m", "other"]],
+      ["codex", ["-c", "model=other"]],
+      ["claude", ["--model", "other"]],
+      ["agy", ["--model=other"]],
+    ].map(([kind, args]) => [
+      `model also in ${kind} launch args ${String(args)}`,
+      {
+        roles: {
+          worker: { instructions: "w.md", kind, model: "m", launch_args: args },
+        },
+      },
+      "Keep it in model",
+    ]),
   ])(
     "rejects %s with an actionable field path",
     async (_name, override, field) => {
@@ -166,6 +185,24 @@ describe("loadConfig", () => {
       );
     },
   );
+
+  it("keeps an optional role model and leaves other roles on the vendor default", async () => {
+    const input = validConfig();
+    await writeConfig({
+      ...input,
+      roles: {
+        ...input.roles,
+        worker: {
+          ...input.roles.worker,
+          model: " gpt-example ",
+          launch_args: ["-c", "sandbox=read-only"],
+        },
+      },
+    });
+    const config = await loadConfig(projectRoot);
+    expect(config.roles.worker?.model).toBe("gpt-example");
+    expect(config.roles.planner?.model).toBeUndefined();
+  });
 
   it.each(["", "null", "[]"])(
     "rejects an empty or non-object document (%j)",

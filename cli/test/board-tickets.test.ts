@@ -333,6 +333,7 @@ describe("buildSpecDetail", () => {
       active_agents: 0,
       lanes: 0,
       warnings: [],
+      usage: null,
     });
     expect(detail).toMatchObject({
       phases: [],

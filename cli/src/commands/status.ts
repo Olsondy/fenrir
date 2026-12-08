@@ -1,5 +1,7 @@
 import { readEvents } from "../events/log.js";
+import type { TokenUsage } from "../events/schema.js";
 import { reduceTasks, type Task } from "../events/tasks.js";
+import { attemptKey, attemptUsage, sumUsage } from "../events/usage.js";
 import {
   currentRun,
   isMissingRun,
@@ -11,6 +13,28 @@ import {
 export interface StatusOptions {
   run?: string;
   json?: boolean;
+}
+
+function count(value: number | undefined): string {
+  if (value === undefined) return "-";
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e3) return `${Math.round(value / 1e3)}k`;
+  return String(value);
+}
+
+/** Input/output tokens and cost in one cell; "-" when nothing was reported. */
+function usageText(usage: TokenUsage | null | undefined): string {
+  if (!usage) return "-";
+  const parts = [];
+  if (usage.input_tokens !== undefined || usage.output_tokens !== undefined) {
+    parts.push(
+      `in ${count(usage.input_tokens)} out ${count(usage.output_tokens)}`,
+    );
+  }
+  if (usage.cost) {
+    parts.push(`${usage.cost.amount.toFixed(2)} ${usage.cost.currency}`);
+  }
+  return parts.join(", ") || "-";
 }
 
 function taskTable(tasks: Task[]): string[] {
@@ -49,19 +73,33 @@ export async function status(
     throw error;
   });
   const tasks = reduceTasks(events);
-  const agents = run.agents.map((agent) => ({
-    ...agent,
-    elapsed: Math.max(
-      0,
-      (Date.parse(agent.ended_at ?? new Date().toISOString()) -
-        Date.parse(agent.started_at)) /
-        1000,
+  const usageByAttempt = attemptUsage(events);
+  const total = sumUsage(
+    [...usageByAttempt.values()].flatMap((entry) =>
+      entry.usage ? [entry.usage] : [],
     ),
-  }));
+  );
+  const agents = run.agents.map((agent) => {
+    const reported = usageByAttempt.get(
+      attemptKey(agent.name, agent.attempt ?? 1),
+    );
+    return {
+      ...agent,
+      model: reported?.model ?? agent.model ?? null,
+      usage: reported?.usage ?? null,
+      elapsed: Math.max(
+        0,
+        (Date.parse(agent.ended_at ?? new Date().toISOString()) -
+          Date.parse(agent.started_at)) /
+          1000,
+      ),
+    };
+  });
   if (options.json) {
     return JSON.stringify({
       run: id,
       agents,
+      ...(total ? { usage: total } : {}),
       ...(tasks.length > 0 ? { tasks } : {}),
     });
   }
@@ -73,8 +111,10 @@ export async function status(
         agent.name,
         agent.role,
         agent.kind,
+        agent.model ?? "vendor default",
         agent.status,
         `${agent.elapsed.toFixed(1)}s`,
+        usageText(agent.usage),
         agent.exit_code ?? "-",
         agent.log,
       ].join("\t"),
