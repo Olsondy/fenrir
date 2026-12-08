@@ -12,6 +12,10 @@ const kind = args.includes("exec")
     : "agy";
 const session = "fake-session";
 const receipt = { args, kind, cwd: process.cwd() };
+const resumed =
+  args.includes("resume") ||
+  args.includes("--resume") ||
+  args.includes("--conversation");
 fs.writeFileSync(
   path.join(process.cwd(), "receipt.json"),
   JSON.stringify(receipt),
@@ -20,7 +24,14 @@ process.stderr.write("fake stderr\n");
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 if (!args.includes("--fake-no-session")) {
   if (kind === "codex") emit({ type: "thread.started", thread_id: session });
-  if (kind === "claude") emit({ type: "system", session_id: session });
+  if (kind === "claude") {
+    emit({
+      type: "system",
+      subtype: "init",
+      session_id: session,
+      model: "fake-model",
+    });
+  }
   if (kind === "agy") emit({ event: "init", conversation_id: session });
 }
 // One action of each kind, so dispatch tests see agent activity.
@@ -46,6 +57,17 @@ if (kind === "agy") {
         step_type: "tool",
         tool_name: "run_command",
         tool_info: { parameters: { CommandLine: "git status" } },
+        // Usage for this attempt's model step, as agy reports it.
+        ...(state === "DONE"
+          ? {
+              usage: {
+                input_tokens: 50,
+                output_tokens: 5,
+                thinking_tokens: 2,
+                cache_read_tokens: 20,
+              },
+            }
+          : {}),
       },
     });
   }
@@ -54,6 +76,9 @@ if (kind === "claude") {
   emit({
     type: "assistant",
     message: {
+      id: "message_1",
+      model: "fake-model",
+      usage: { input_tokens: 5, cache_read_input_tokens: 15, output_tokens: 4 },
       content: [
         {
           type: "tool_use",
@@ -78,25 +103,28 @@ const interval = setInterval(() => {
     process.stdout.write("not a terminal success record\n");
     return;
   }
-  const message =
-    args.includes("resume") ||
-    args.includes("--resume") ||
-    args.includes("--conversation")
-      ? "resumed"
-      : "completed";
+  const message = resumed ? "resumed" : "completed";
   if (kind === "codex") {
     fs.writeFileSync(args[args.indexOf("-o") + 1], message);
     emit({
       type: "item.completed",
       item: { type: "agent_message", text: message },
     });
-    emit({ type: "turn.completed" });
+    // Codex reports session totals: a resumed turn includes the first one.
+    emit({
+      type: "turn.completed",
+      usage: resumed
+        ? { input_tokens: 250, cached_input_tokens: 100, output_tokens: 30 }
+        : { input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 },
+    });
   } else if (kind === "claude") {
     emit({
       type: "result",
       subtype: "success",
       is_error: false,
       result: message,
+      usage: { input_tokens: 5, cache_read_input_tokens: 15, output_tokens: 4 },
+      total_cost_usd: resumed ? 0.3 : 0.1,
     });
   } else {
     emit({
@@ -105,6 +133,8 @@ const interval = setInterval(() => {
         status: "SUCCESS",
         response: message,
         conversation_id: args.includes("--fake-no-session") ? "" : session,
+        // The conversation's total; fenrir uses the attempt's steps instead.
+        usage: { input_tokens: 999, output_tokens: 99 },
       },
     });
   }

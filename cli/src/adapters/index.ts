@@ -14,6 +14,9 @@ export type {
   Adapter,
   AdapterOptions,
   AdapterResult,
+  StreamParseResult,
+  StreamParser,
+  StreamParserOptions,
 } from "./types.js";
 
 export function getAdapter(

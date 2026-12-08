@@ -62,7 +62,14 @@ async function expectLifecycle(
     "agent.exited",
     "agent.reported",
   ];
-  const ranks = types.map((type) => order.indexOf(type));
+  // Model and usage records interleave with activity.
+  const rank = (type: string) =>
+    order.indexOf(
+      type === "agent.model" || type === "agent.usage"
+        ? "agent.activity"
+        : type,
+    );
+  const ranks = types.map(rank);
   expect(ranks, `out of order: ${types.join(", ")}`).toEqual(
     [...ranks].sort((a, b) => a - b),
   );
@@ -167,7 +174,11 @@ describe("dispatch, status and watch with a fake adapter", () => {
     }
   }
 
-  async function configure(worker = "codex", reviewer = "claude") {
+  async function configure(
+    worker = "codex",
+    reviewer = "claude",
+    model?: string,
+  ) {
     await writeFile(
       join(root, ".agents/fenrir.yaml"),
       stringify({
@@ -176,6 +187,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
             kind: worker,
             instructions: "worker.md",
             launch_args: launchArgs,
+            ...(model ? { model } : {}),
           },
           reviewer: {
             kind: reviewer,
@@ -438,7 +450,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(lifecycle.slice(1, 3)).toEqual(["agent.started", "agent.session"]);
     expect(lifecycle.slice(3, -2)).not.toHaveLength(0);
     expect(new Set(lifecycle.slice(3, -2))).toEqual(
-      new Set(["agent.activity"]),
+      new Set(["agent.activity", "agent.usage"]),
     );
     expect(lifecycle.slice(-2)).toEqual(["agent.exited", "agent.reported"]);
     await expectLifecycle(root, "events", first.name);
@@ -449,6 +461,35 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
     expect(second).toMatchObject({ attempt: 2, task: "card" });
     await expectLifecycle(root, "events", first.name, 2);
+    // Codex reports session totals; each attempt keeps only its own usage.
+    const usage = (attempt: number) =>
+      readEvents(root, "events").then((events) =>
+        events.flatMap((event) =>
+          event.type === "agent.usage" && event.attempt === attempt
+            ? [event.usage]
+            : [],
+        ),
+      );
+    expect((await usage(1)).at(-1)).toEqual({
+      input_tokens: 100,
+      cached_input_tokens: 40,
+      output_tokens: 10,
+    });
+    expect((await usage(2)).at(-1)).toEqual({
+      input_tokens: 150,
+      cached_input_tokens: 60,
+      output_tokens: 20,
+    });
+    const status = JSON.parse(
+      (await cli(["status", "--run", "events", "--json"])).stdout,
+    );
+    expect(status.agents[0]).toMatchObject({ model: null });
+    expect(status.agents[0].usage).toEqual((await usage(2)).at(-1));
+    expect(status.usage).toEqual({
+      input_tokens: 250,
+      cached_input_tokens: 100,
+      output_tokens: 30,
+    });
     const dispatched = (await readEvents(root, "events")).filter(
       (event) => event.type === "agent.dispatched",
     );
@@ -518,6 +559,58 @@ describe("dispatch, status and watch with a fake adapter", () => {
           event.summary.includes("git status"),
       );
       expect(commands.length).toBeGreaterThan(0);
+      const events = await readEvents(root, "kinds");
+      const usage = events.flatMap((event) =>
+        event.type === "agent.usage" ? [event.usage] : [],
+      );
+      expect(usage.at(-1)).toEqual(
+        {
+          codex: {
+            input_tokens: 100,
+            cached_input_tokens: 40,
+            output_tokens: 10,
+          },
+          claude: {
+            input_tokens: 20,
+            cached_input_tokens: 15,
+            output_tokens: 4,
+            context_used: 20,
+            cost: { amount: 0.1, currency: "USD" },
+          },
+          agy: {
+            input_tokens: 70,
+            cached_input_tokens: 20,
+            output_tokens: 5,
+            reasoning_tokens: 2,
+          },
+        }[kind],
+      );
+      expect(
+        events.flatMap((event) =>
+          event.type === "agent.model" ? [event.model] : [],
+        ),
+      ).toEqual(kind === "claude" ? ["fake-model"] : []);
+    },
+  );
+
+  it.each(["codex", "claude", "agy"])(
+    "passes the role's model to %s and records it on dispatch",
+    async (kind) => {
+      await configure(kind, "claude", "model-x");
+      const agent = await completed(
+        "models",
+        await dispatch("feat/task", ["--run", "models"]),
+      );
+      expect(agent.model).toBe("model-x");
+      const receipt = JSON.parse(
+        await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+      );
+      const flag = kind === "codex" ? "-m" : "--model";
+      expect(receipt.args[receipt.args.indexOf(flag) + 1]).toBe("model-x");
+      const dispatched = (await readEvents(root, "models")).find(
+        (event) => event.type === "agent.dispatched",
+      );
+      expect(dispatched).toMatchObject({ model: "model-x" });
     },
   );
 

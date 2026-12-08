@@ -158,23 +158,67 @@ describe("loadConfig", () => {
     ["inherited role reference", { plan_partner: "toString" }, "plan_partner"],
     [
       "option-like model",
-      { roles: { worker: { instructions: "w.md", kind: "codex", model: "-x" } } },
+      {
+        roles: { worker: { instructions: "w.md", kind: "codex", model: "-x" } },
+      },
       "roles.worker.model",
     ],
-    ...[
-      ["codex", ["-m", "other"]],
-      ["codex", ["-c", "model=other"]],
-      ["claude", ["--model", "other"]],
-      ["agy", ["--model=other"]],
-    ].map(([kind, args]) => [
-      `model also in ${kind} launch args ${String(args)}`,
+    [
+      "model also in codex launch args -m other",
       {
         roles: {
-          worker: { instructions: "w.md", kind, model: "m", launch_args: args },
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: ["-m", "other"],
+          },
         },
       },
       "Keep it in model",
-    ]),
+    ],
+    [
+      "model also in codex launch args -c model=other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: ["-c", "model=other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
+    [
+      "model also in claude launch args --model other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "claude",
+            model: "m",
+            launch_args: ["--model", "other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
+    [
+      "model also in agy launch args --model=other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "agy",
+            model: "m",
+            launch_args: ["--model=other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
   ])(
     "rejects %s with an actionable field path",
     async (_name, override, field) => {

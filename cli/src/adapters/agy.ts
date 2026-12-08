@@ -1,18 +1,36 @@
+import type { TokenUsage } from "../events/schema.js";
+import { sumUsage } from "../events/usage.js";
 import {
+  addCounts,
   deniedTools,
   emptyResponseMessage,
   errorText,
   events,
   firstNonEmptyLine,
+  modelArgs,
   nonEmpty,
   parseJsonRecord,
+  type RecordValue,
   readVersion,
   record,
   requireSessionId,
   singleLine,
+  subtractUsage,
   text,
+  tokenCounts,
+  usageReporter,
 } from "./shared.js";
-import type { Adapter, AdapterOptions } from "./types.js";
+import type { Adapter, AdapterOptions, StreamParserOptions } from "./types.js";
+
+/** agy's input excludes cache reads; fenrir's input includes them. */
+function agyCounts(raw: RecordValue): TokenUsage {
+  return tokenCounts({
+    input_tokens: addCounts(raw.input_tokens, raw.cache_read_tokens),
+    cached_input_tokens: raw.cache_read_tokens,
+    output_tokens: raw.output_tokens,
+    reasoning_tokens: raw.thinking_tokens,
+  });
+}
 
 export function createAgyAdapter(command = "agy"): Adapter {
   function build(
@@ -23,6 +41,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
     return [
       command,
       ...(opts.launchArgs ?? []),
+      ...modelArgs("--model", opts.model),
       "--output-format",
       "stream-json",
       ...(sessionId ? ["--conversation", sessionId] : []),
@@ -31,7 +50,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
     ];
   }
 
-  return {
+  const adapter: Adapter = {
     kind: "agy",
     command,
     testedVersionRange: "=1.5.15 || =1.5.18 || =1.5.23",
@@ -72,6 +91,39 @@ export function createAgyAdapter(command = "agy"): Adapter {
               "agy",
               deniedTools(result?.denied_actions, "display_name"),
             )),
+      };
+    },
+    createStreamParser(options: StreamParserOptions = {}) {
+      const activityParser = adapter.createActivityParser();
+      const steps = new Map<number, TokenUsage>();
+      const report = usageReporter();
+      return {
+        parse(line) {
+          const activities = activityParser.parse(line);
+          const event = parseJsonRecord(line);
+          const step =
+            event?.event === "step_update"
+              ? record(event.step_update)
+              : undefined;
+          const stepUsage = record(step?.usage);
+          if (step && stepUsage && typeof step.step_index === "number") {
+            // Finished model steps report this attempt's deltas.
+            steps.set(step.step_index, agyCounts(stepUsage));
+            const usage = report(sumUsage([...steps.values()]) ?? {});
+            return usage ? { activities, usage } : { activities };
+          }
+          const result =
+            event?.event === "result" ? record(event.result) : undefined;
+          const resultUsage = record(result?.usage);
+          if (resultUsage && steps.size === 0) {
+            // The result covers the whole conversation, earlier attempts included.
+            const usage = report(
+              subtractUsage(agyCounts(resultUsage), options.baseline),
+            );
+            return usage ? { activities, usage } : { activities };
+          }
+          return { activities };
+        },
       };
     },
     createActivityParser() {
@@ -144,4 +196,5 @@ export function createAgyAdapter(command = "agy"): Adapter {
     },
     version: () => readVersion(command),
   };
+  return adapter;
 }

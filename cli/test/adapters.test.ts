@@ -1026,3 +1026,190 @@ describe("agy streaming results", () => {
     }
   });
 });
+
+describe("model flags and stream usage", () => {
+  it.each(kinds)(
+    "adds the %s model flag to fresh and resumed commands",
+    (kind) => {
+      const adapter = getAdapter(kind);
+      const opts = { model: "model-x", outputFile: "final.txt" };
+      const flag = kind === "codex" ? "-m" : "--model";
+      for (const argv of [
+        adapter.buildCommand("prompt", opts),
+        adapter.buildResume(sessionId, "prompt", opts),
+      ]) {
+        expect(argv[argv.indexOf(flag) + 1]).toBe("model-x");
+      }
+      for (const model of ["", "  ", "-bad", "  -bad"]) {
+        expect(() =>
+          adapter.buildCommand("prompt", { ...opts, model }),
+        ).toThrow("model");
+      }
+    },
+  );
+
+  it("parses Codex cumulative usage minus the previous attempt", async () => {
+    const parser = getAdapter("codex").createStreamParser({
+      baseline: {
+        input_tokens: 24149,
+        cached_input_tokens: 24064,
+        output_tokens: 19,
+        reasoning_tokens: 12,
+      },
+    });
+    const lines = (await fixture("codex", "usage")).trim().split("\n");
+    expect(parser.parse(lines[0] ?? "").usage).toEqual({
+      input_tokens: 0,
+      cached_input_tokens: 0,
+      output_tokens: 0,
+      reasoning_tokens: 0,
+    });
+    expect(parser.parse(lines[1] ?? "").usage).toEqual({
+      input_tokens: 24245,
+      cached_input_tokens: 24064,
+      output_tokens: 5,
+      reasoning_tokens: 0,
+    });
+  });
+
+  it("sums Agy step deltas and ignores the session result", async () => {
+    const parser = getAdapter("agy").createStreamParser();
+    const lines = (await fixture("agy", "usage")).trim().split("\n");
+    expect(parser.parse(lines[0] ?? "").usage).toEqual({
+      input_tokens: 19714,
+      cached_input_tokens: 0,
+      output_tokens: 682,
+      reasoning_tokens: 525,
+    });
+    expect(parser.parse(lines[1] ?? "").usage).toEqual({
+      input_tokens: 66905,
+      cached_input_tokens: 19715,
+      output_tokens: 862,
+      reasoning_tokens: 581,
+    });
+    expect(parser.parse(lines[2] ?? "").usage).toBeUndefined();
+  });
+
+  it("deduplicates Claude assistant messages and reports result context", async () => {
+    const parser = getAdapter("claude").createStreamParser();
+    const lines = (await fixture("claude", "usage")).trim().split("\n");
+    expect(parser.parse(lines[0] ?? "")).toEqual({
+      activities: [],
+      model: "claude-haiku-5-5",
+    });
+    expect(parser.parse(lines[1] ?? "").usage).toEqual({
+      input_tokens: 44373,
+      cached_input_tokens: 0,
+      output_tokens: 4,
+      context_used: 44373,
+    });
+    expect(parser.parse(lines[2] ?? "").usage).toBeUndefined();
+    expect(parser.parse(lines[3] ?? "").usage).toEqual({
+      input_tokens: 44373,
+      cached_input_tokens: 0,
+      output_tokens: 4,
+      reasoning_tokens: 0,
+      context_used: 44373,
+      context_size: 1000000,
+      cost: { amount: 0.0088764, currency: "USD" },
+    });
+  });
+
+  it("keeps a resumed Claude attempt's own tokens and the last call's context, and reduces only the session cost", () => {
+    const parser = getAdapter("claude").createStreamParser({
+      baseline: {
+        input_tokens: 999,
+        output_tokens: 99,
+        cost: { amount: 0.2, currency: "USD" },
+      },
+    });
+    const message = (id: string, usage: Record<string, number>) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { id, model: "model-a", content: [], usage },
+      });
+    expect(
+      parser.parse(
+        message("m1", {
+          input_tokens: 2,
+          cache_creation_input_tokens: 100,
+          output_tokens: 4,
+        }),
+      ),
+    ).toEqual({
+      activities: [],
+      model: "model-a",
+      usage: { input_tokens: 102, output_tokens: 4, context_used: 102 },
+    });
+    expect(
+      parser.parse(
+        message("m2", {
+          input_tokens: 3,
+          cache_read_input_tokens: 102,
+          output_tokens: 6,
+        }),
+      ).usage,
+    ).toEqual({
+      input_tokens: 207,
+      cached_input_tokens: 102,
+      output_tokens: 10,
+      context_used: 105,
+    });
+    const result = parser.parse(
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok",
+        usage: {
+          input_tokens: 5,
+          cache_creation_input_tokens: 100,
+          cache_read_input_tokens: 102,
+          output_tokens: 10,
+          output_tokens_details: { thinking_tokens: 3 },
+        },
+        total_cost_usd: 0.5,
+        modelUsage: {
+          "model-a": { contextWindow: 200000 },
+          "model-b": { contextWindow: 1 },
+        },
+      }),
+    ).usage;
+    expect(result).toMatchObject({
+      input_tokens: 207,
+      cached_input_tokens: 102,
+      output_tokens: 10,
+      reasoning_tokens: 3,
+      context_used: 105,
+      context_size: 200000,
+    });
+    expect(result?.cost?.currency).toBe("USD");
+    expect(result?.cost?.amount).toBeCloseTo(0.3);
+  });
+
+  it("falls back to agy's conversation result minus the baseline when no step reported usage", () => {
+    const parser = getAdapter("agy").createStreamParser({
+      baseline: { input_tokens: 19033, output_tokens: 1240 },
+    });
+    expect(
+      parser.parse(
+        JSON.stringify({
+          event: "result",
+          result: {
+            status: "SUCCESS",
+            response: "ok",
+            usage: {
+              input_tokens: 246214,
+              output_tokens: 32362,
+              cache_read_tokens: 0,
+            },
+          },
+        }),
+      ).usage,
+    ).toEqual({
+      input_tokens: 227181,
+      cached_input_tokens: 0,
+      output_tokens: 31122,
+    });
+  });
+});

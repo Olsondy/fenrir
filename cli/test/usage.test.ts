@@ -25,7 +25,11 @@ describe("usage totals", () => {
         { input_tokens: 10, cached_input_tokens: 4 },
         { input_tokens: 5, reasoning_tokens: 2, context_used: 9 },
       ]),
-    ).toEqual({ input_tokens: 15, cached_input_tokens: 4, reasoning_tokens: 2 });
+    ).toEqual({
+      input_tokens: 15,
+      cached_input_tokens: 4,
+      reasoning_tokens: 2,
+    });
     expect(sumUsage([])).toBeNull();
     expect(sumUsage([{ context_size: 100 }])).toBeNull();
   });
@@ -51,8 +55,14 @@ describe("usage totals", () => {
 describe("resume baseline", () => {
   const events = [
     usageEvent("a", 1, { input_tokens: 1 }),
-    usageEvent("a", 1, { input_tokens: 10, cost: { amount: 1, currency: "USD" } }),
-    usageEvent("a", 2, { input_tokens: 20, cost: { amount: 2, currency: "USD" } }),
+    usageEvent("a", 1, {
+      input_tokens: 10,
+      cost: { amount: 1, currency: "USD" },
+    }),
+    usageEvent("a", 2, {
+      input_tokens: 20,
+      cost: { amount: 2, currency: "USD" },
+    }),
     usageEvent("b", 1, { input_tokens: 100 }),
   ];
 

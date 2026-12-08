@@ -528,7 +528,7 @@ Every adapter exposes:
 - `createStreamParser({ baseline? })`: the same parsing, returning
   `{ activities, model?, usage? }` per line: `model` when the line names a new
   model, `usage` when the line changed the attempt's cumulative usage.
-  `createActivityParser()` delegates to it. `baseline` is what earlier attempts
+  It wraps the activity parser, so activities are the same. `baseline` is what earlier attempts
   of the same session already counted; fields a vendor reports as session totals
   are reduced by it. Codex usage comes from `turn.completed` (session totals),
   agy usage from the finished steps of the attempt (its final `result` covers the

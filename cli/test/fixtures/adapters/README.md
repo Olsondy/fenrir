@@ -16,6 +16,9 @@ by the same fictitious UUID and machine-specific metadata removed.
 | `agy-success.txt`      | 1.5.23      | `-p --output-format stream-json`; `read_file` and a response                   |
 | `agy-command.txt`      | 1.5.23      | `-p --output-format stream-json`; `run_command` and a response                 |
 | `agy-failure.txt`      | 1.5.23      | `-p --output-format stream-json`; unknown agent, exit 1                        |
+| `claude-usage.txt`     | 2.1.327     | Recorded init, assistant usage and result usage                                |
+| `codex-usage.txt`      | 0.173.0     | Fresh and resumed turn usage totals                                            |
+| `agy-usage.txt`        | 1.5.23      | Step usage deltas followed by a session result total                           |
 
 Tests also construct malformed/truncated records and Codex terminal failure
 events. These are guard cases, not claimed live recordings.

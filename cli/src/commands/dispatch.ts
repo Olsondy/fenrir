@@ -205,10 +205,9 @@ export async function dispatch(
         );
     }
     const taskId = options.task ?? previous?.task ?? null;
-    const events = await readEvents(root, id);
     if (
       taskId !== null &&
-      !reduceTasks(events).some(
+      !reduceTasks(await readEvents(root, id)).some(
         (entry) => entry.id === taskId,
       )
     )
@@ -277,8 +276,13 @@ export async function dispatch(
     await writeRun(root, run);
     await atomicWrite(join(root, ".fenrir", "current-run"), `${id}\n`);
     // The resumed vendor session reports some totals including earlier attempts.
+    // Usage is observation: an unreadable event log only loses the baseline.
     const baseline = previous
-      ? usageBaseline(events, name, agent.attempt ?? 1)
+      ? usageBaseline(
+          await readEvents(root, id).catch(() => []),
+          name,
+          agent.attempt ?? 1,
+        )
       : undefined;
     return {
       root,
