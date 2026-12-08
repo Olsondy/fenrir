@@ -11,6 +11,7 @@ roles:
   worker:                      # task cards: edits only inside its worktree
     instructions: .agents/fenrir/roles/worker.md
     kind: codex
+    # model: example-model     # optional; omit to use the vendor's default model
     launch_args: [--sandbox, workspace-write]
   reviewer:                    # read-only; prefer a vendor other than the worker's
     instructions: .agents/fenrir/roles/reviewer.md

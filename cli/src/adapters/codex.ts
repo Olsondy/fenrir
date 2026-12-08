@@ -3,15 +3,24 @@ import {
   errorText,
   events,
   firstNonEmptyLine,
+  modelArgs,
   nonEmpty,
   parseJsonRecord,
   readVersion,
   record,
   requireSessionId,
   singleLine,
+  subtractUsage,
   text,
+  tokenCounts,
+  usageReporter,
 } from "./shared.js";
-import type { Activity, Adapter, AdapterOptions } from "./types.js";
+import type {
+  Activity,
+  Adapter,
+  AdapterOptions,
+  StreamParserOptions,
+} from "./types.js";
 
 export function createCodexAdapter(command = "codex"): Adapter {
   function build(
@@ -31,6 +40,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
       "check_for_update_on_startup=false",
       "exec",
       ...(sessionId ? ["resume", sessionId] : []),
+      ...modelArgs("-m", opts.model),
       "--json",
       "-o",
       opts.outputFile,
@@ -39,7 +49,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
     ];
   }
 
-  return {
+  const adapter: Adapter = {
     kind: "codex",
     command,
     testedVersionRange: "=0.171.0 || =0.173.0",
@@ -87,6 +97,32 @@ export function createCodexAdapter(command = "codex"): Adapter {
           message ||
           failureMessage ||
           (exitCode !== 0 ? output.trim() : emptyResponseMessage("codex")),
+      };
+    },
+    createStreamParser(options: StreamParserOptions = {}) {
+      const activityParser = adapter.createActivityParser();
+      const report = usageReporter();
+      return {
+        parse(line) {
+          const activities = activityParser.parse(line);
+          const event = parseJsonRecord(line);
+          const raw =
+            event?.type === "turn.completed" ? record(event.usage) : undefined;
+          if (!raw) return { activities };
+          // Codex reports session totals: a resumed turn includes earlier attempts.
+          const usage = report(
+            subtractUsage(
+              tokenCounts({
+                input_tokens: raw.input_tokens,
+                cached_input_tokens: raw.cached_input_tokens,
+                output_tokens: raw.output_tokens,
+                reasoning_tokens: raw.reasoning_output_tokens,
+              }),
+              options.baseline,
+            ),
+          );
+          return usage ? { activities, usage } : { activities };
+        },
       };
     },
     createActivityParser: () => ({
@@ -180,4 +216,5 @@ export function createCodexAdapter(command = "codex"): Adapter {
     }),
     version: () => readVersion(command),
   };
+  return adapter;
 }

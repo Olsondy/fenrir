@@ -129,6 +129,9 @@ html[data-motion="live"] .phases li.now::before { background-image: linear-gradi
 .vendor { font: 11px var(--mono); padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--text-2); }
 .lane-head .time { margin-left: auto; font: 12px var(--mono); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .lane-head .task { width: 100%; font: 11px var(--mono); color: var(--text-3); }
+.lane-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 12px 8px; font: 11.5px var(--mono); color: var(--text-2); }
+.lane-meta .model { color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--panel); }
+.lane-meta .model.default { color: var(--text-3); border-style: dashed; }
 .lane .scan { height: 2px; background: linear-gradient(90deg, transparent, var(--run), transparent) no-repeat; background-size: 40% 100%; }
 html[data-motion="live"] .lane .scan { animation: scan 1.6s linear infinite; }
 @keyframes scan { from { background-position: -40% 0; } to { background-position: 140% 0; } }
@@ -495,6 +498,16 @@ function renderSide(d) {
 function fileChip(d, path) {
   return h("button", { class: "file", title: path, onclick: () => openFile(path) }, path.replace(".fenrir/runs/" + d.summary.id + "/", ""));
 }
+function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n); }
+function money(cost) { return cost.currency === "USD" ? "$" + cost.amount.toFixed(2) : cost.amount.toFixed(2) + " " + cost.currency; }
+/** The lane's model and usage; the vendor default when no model is known, nothing for unreported usage. */
+function laneMeta(lane) {
+  const u = lane.usage, io = u && (u.input_tokens !== undefined || u.output_tokens !== undefined);
+  return h("div", { class: "lane-meta" },
+    h("span", { class: "model" + (lane.model ? "" : " default"), title: tr(lane.model_source === "agent" ? "model.agent" : lane.model_source === "config" ? "model.config" : "model.default") }, lane.model || tr("vendorDefault")),
+    io ? h("span", { title: tr("usageTitle") }, "↑" + (u.input_tokens === undefined ? "–" : tokens(u.input_tokens)) + " ↓" + (u.output_tokens === undefined ? "–" : tokens(u.output_tokens))) : null,
+    u && u.cost ? h("span", { title: tr("costTitle") }, money(u.cost)) : null);
+}
 function renderLane(d, lane, showTask) {
   const now = nowFor(d), live = lane.status === "running" || lane.status === "starting";
   const start = Date.parse(lane.started_at || lane.dispatched_at), end = lane.ended_at ? Date.parse(lane.ended_at) : now;
@@ -515,6 +528,7 @@ function renderLane(d, lane, showTask) {
       lane.attempt > 1 ? h("span", { class: "vendor", title: tr("resumed") }, "#" + lane.attempt) : null,
       h("span", { class: "time", "data-start": lane.ended_at || d.as_of ? null : start }, dur(end - start)),
       showTask && lane.task ? h("span", { class: "task" }, lane.task) : null),
+    laneMeta(lane),
     live ? h("div", { class: "scan", "aria-hidden": "true" }) : null,
     lane.activities.length ? feed : h("div", { class: "muted" }, lane.from_run_json ? tr("fromRunJson") : live ? tr("waitingFirst") : tr("noActivity")),
     lane.activity_total > lane.activities.length ? h("div", { class: "muted" }, tr("moreActions", { n: lane.activity_total - lane.activities.length })) : null);

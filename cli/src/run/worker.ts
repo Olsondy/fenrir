@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
 import { finished } from "node:stream/promises";
-import type { ActivityParser } from "../adapters/index.js";
+import type { StreamParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
 import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
 import { appendEvent } from "../events/log.js";
+import type { TokenUsage } from "../events/schema.js";
 import { resolveCommand } from "./command.js";
 import type { AgentRecord } from "./store.js";
 import { updateAgent } from "./store.js";
@@ -15,6 +16,8 @@ export interface WorkerTask {
   run: string;
   agent: AgentRecord;
   command: string[];
+  /** On a resumed attempt: what the vendor session already counted (earlier attempts' usage). */
+  usageBaseline?: TokenUsage;
 }
 
 /** The attempt's event recorder, writing to the run's event log. */
@@ -41,14 +44,16 @@ async function drain(task: WorkerTask, events: AttemptRecorder) {
   });
 }
 
-/** Feeds complete stdout lines to the adapter's activity parser. */
-function activityReader(parser: ActivityParser, events: AttemptRecorder) {
+/** Feeds complete stdout lines to the adapter's stream parser. */
+function streamReader(parser: StreamParser, events: AttemptRecorder) {
   let partial = "";
   let broken = false;
   const parse = (line: string) => {
     if (broken || !line.trim()) return;
     try {
-      for (const activity of parser.parse(line.replace(/\r$/, ""))) {
+      const parsed = parser.parse(line.replace(/\r$/, ""));
+      if (parsed.model !== undefined) events.model(parsed.model);
+      for (const activity of parsed.activities) {
         events.activity({
           source: "agent",
           type: "agent.activity",
@@ -56,6 +61,7 @@ function activityReader(parser: ActivityParser, events: AttemptRecorder) {
           ...activity,
         });
       }
+      if (parsed.usage !== undefined) events.usage(parsed.usage);
     } catch {
       // A parser bug must not stop the agent; its raw output stays in the log.
       broken = true;
@@ -80,7 +86,10 @@ async function execute(
 ): Promise<void> {
   const { root, run, agent, command } = task;
   const adapter = getAdapter(agent.kind);
-  const activity = activityReader(adapter.createActivityParser(), events);
+  const activity = streamReader(
+    adapter.createStreamParser({ baseline: task.usageBaseline }),
+    events,
+  );
   const log = createWriteStream(agent.log, { flags: "a", mode: 0o600 });
   let stdout = "";
   let stderr = "";

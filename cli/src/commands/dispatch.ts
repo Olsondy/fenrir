@@ -6,6 +6,7 @@ import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import { reduceTasks } from "../events/tasks.js";
+import { usageBaseline } from "../events/usage.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import {
   type AgentRecord,
@@ -254,6 +255,7 @@ export async function dispatch(
       reported_at: null,
       attempt: previous ? (previous.attempt ?? 1) + 1 : 1,
       task: taskId,
+      model: role.model ?? null,
       final_message_file: join(
         directory,
         "messages",
@@ -263,6 +265,7 @@ export async function dispatch(
     const taskPrompt = `${instructions.trim()}\n\n${prompt}`;
     const adapterOptions = {
       launchArgs: role.launch_args,
+      ...(role.model === undefined ? {} : { model: role.model }),
       outputFile: agent.final_message_file,
     };
     const argv = previous?.session_id
@@ -272,7 +275,22 @@ export async function dispatch(
     else run.agents.push(agent);
     await writeRun(root, run);
     await atomicWrite(join(root, ".fenrir", "current-run"), `${id}\n`);
-    return { root, run: id, agent, command: argv };
+    // The resumed vendor session reports some totals including earlier attempts.
+    // Usage is observation: an unreadable event log only loses the baseline.
+    const baseline = previous
+      ? usageBaseline(
+          await readEvents(root, id).catch(() => []),
+          name,
+          agent.attempt ?? 1,
+        )
+      : undefined;
+    return {
+      root,
+      run: id,
+      agent,
+      command: argv,
+      ...(baseline ? { usageBaseline: baseline } : {}),
+    };
   });
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
   let dispatched = false;
@@ -287,6 +305,7 @@ export async function dispatch(
       branch: options.branch,
       task: task.agent.task ?? null,
       resumed: Boolean(options.resume),
+      ...(task.agent.model ? { model: task.agent.model } : {}),
     });
     dispatched = true;
     await startWorker(task);

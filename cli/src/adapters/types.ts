@@ -1,7 +1,10 @@
 import type { AgentKind } from "../config/index.js";
+import type { TokenUsage } from "../events/schema.js";
 
 export interface AdapterOptions {
   launchArgs?: readonly string[];
+  /** The role's model; the adapter adds the vendor's model flag. */
+  model?: string;
   /** Required for Codex; the caller owns the path and its parent directory. */
   outputFile?: string;
 }
@@ -30,6 +33,20 @@ export interface ActivityParser {
   parse(line: string): Activity[];
 }
 
+export interface StreamParseResult {
+  activities: Activity[];
+  model?: string;
+  usage?: TokenUsage;
+}
+
+export interface StreamParser {
+  parse(line: string): StreamParseResult;
+}
+
+export interface StreamParserOptions {
+  baseline?: TokenUsage | undefined;
+}
+
 export interface Adapter {
   readonly kind: AgentKind;
   readonly command: string;
@@ -44,6 +61,7 @@ export interface Adapter {
   /** Accepts accumulated stdout, including an incomplete last JSONL record. */
   parseSessionId(stream: string): string | null;
   parseResult(exitCode: number | null, output: string): AdapterResult;
+  createStreamParser(options?: StreamParserOptions): StreamParser;
   /** A fresh parser per agent attempt; parsers may buffer across lines. */
   createActivityParser(): ActivityParser;
   version(): Promise<string>;

@@ -4,11 +4,47 @@ const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
 
-const roleSchema = z.strictObject({
-  instructions: nonEmptyString,
-  kind: agentKindSchema,
-  launch_args: z.array(z.string()).default([]),
-});
+/** Codex config overrides: `-c k=v`, `-ck=v`, `-c=k=v`, `--config k=v`, `--config=k=v`. */
+function codexOverride(args: readonly string[], index: number): string {
+  const arg = args[index] ?? "";
+  if (arg === "-c" || arg === "--config") return args[index + 1] ?? "";
+  return /^(?:--config=|-c=?)(.*)$/.exec(arg)?.[1] ?? "";
+}
+
+/** Launch args that already choose a model; `model` must not be set twice. */
+function setsModel(kind: AgentKind, args: readonly string[]): boolean {
+  return args.some((arg, index) => {
+    const flag = arg.split("=")[0];
+    if (flag === "--model") return true;
+    if (kind !== "codex") return false;
+    // `-m x`, `-m=x` and `-mx` all set the model.
+    const short = flag?.startsWith("-m") === true && !flag.startsWith("--");
+    return short || /^model\s*=/.test(codexOverride(args, index));
+  });
+}
+
+const roleSchema = z
+  .strictObject({
+    instructions: nonEmptyString,
+    kind: agentKindSchema,
+    /** Passed as the vendor's model flag; without it the vendor default applies. */
+    model: nonEmptyString
+      .refine((model) => !model.startsWith("-"), {
+        message: "Set model to a model name; it must not start with '-'.",
+      })
+      .optional(),
+    launch_args: z.array(z.string()).default([]),
+  })
+  .superRefine((role, context) => {
+    if (role.model !== undefined && setsModel(role.kind, role.launch_args)) {
+      context.addIssue({
+        code: "custom",
+        path: ["launch_args"],
+        message:
+          "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
+      });
+    }
+  });
 
 const agentSchema = z.strictObject({ command: nonEmptyString });
 const verificationCommand = z.union([

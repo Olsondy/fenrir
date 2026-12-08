@@ -28,6 +28,35 @@ export const phaseSchema = z.enum([
 ]);
 export type Phase = z.infer<typeof phaseSchema>;
 
+const tokenCount = z.number().int().nonnegative();
+
+/** A cost as the vendor reports it; `currency` is ISO 4217 or a vendor unit such as `credits`. */
+export const usageCostSchema = z.object({
+  amount: z.number().finite().nonnegative(),
+  currency: z.string().trim().min(1),
+});
+export type UsageCost = z.infer<typeof usageCostSchema>;
+
+/**
+ * One agent attempt's cumulative usage. Every field is optional: a field the
+ * vendor did not report is absent, never 0. `input_tokens` includes cached
+ * input; `cached_input_tokens` is the part served from cache.
+ */
+export const tokenUsageSchema = z
+  .object({
+    input_tokens: tokenCount.optional(),
+    cached_input_tokens: tokenCount.optional(),
+    output_tokens: tokenCount.optional(),
+    reasoning_tokens: tokenCount.optional(),
+    context_used: tokenCount.optional(),
+    context_size: tokenCount.optional(),
+    cost: usageCostSchema.optional(),
+  })
+  .refine((usage) => Object.keys(usage).length > 0, {
+    message: "Usage must include at least one field.",
+  });
+export type TokenUsage = z.infer<typeof tokenUsageSchema>;
+
 const envelope = { at: z.iso.datetime(), run: z.string() };
 const cli = { ...envelope, source: z.literal("cli") };
 const host = { ...envelope, source: z.literal("host") };
@@ -43,6 +72,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     branch: z.string(),
     task: z.string().nullable(),
     resumed: z.boolean(),
+    /** The role's configured model; absent when the vendor default applies. */
+    model: z.string().min(1).optional(),
   }),
   z.object({
     ...cli,
@@ -75,6 +106,22 @@ export const eventSchema = z.discriminatedUnion("type", [
     detail: z.string().optional(),
     item: z.string().optional(),
     state: z.enum(["started", "completed", "failed"]).optional(),
+  }),
+  z.object({
+    ...envelope,
+    ...attempt,
+    source: z.literal("agent"),
+    type: z.literal("agent.model"),
+    /** The model the agent's own stream names. */
+    model: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
+    ...attempt,
+    source: z.literal("agent"),
+    type: z.literal("agent.usage"),
+    /** Cumulative for this attempt; the latest record replaces earlier ones. */
+    usage: tokenUsageSchema,
   }),
   z.object({
     ...host,

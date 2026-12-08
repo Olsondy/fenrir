@@ -30,6 +30,8 @@ const agentSchema = z.object({
   attempt: z.number().int().positive().optional(),
   /** Task this attempt works on (`dispatch --task`). */
   task: z.string().nullable().optional(),
+  /** The role's configured model; null for the vendor default, absent in older records. */
+  model: z.string().nullable().optional(),
 });
 
 export const runSchema = z.object({

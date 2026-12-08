@@ -83,7 +83,7 @@ becomes available, and persists completion after the command closes. Stdin is
 closed and commands run without a shell. Role instructions are read from the
 main checkout and prepended to the task prompt; `--prompt-file` is relative to
 the caller's directory. Relative executable paths resolve from the main checkout.
-Only the role's configured `launch_args` are passed to the adapter.
+Only the role's configured `launch_args` and `model` are passed to the adapter.
 
 Git identifies the main checkout even when invoked from a linked worktree.
 Dispatch creates or reuses `<main checkout>/.worktree/<branch>` without
@@ -135,7 +135,9 @@ Agents also record `monitor_pid` (the detached monitor's pid) and `reported_at`
 (the UTC ISO time when watch consumed completion, initially `null`). Older
 records without these fields remain readable. Resume resets both fields for
 the new attempt. `attempt` counts attempts (1, then +1 per resume; records
-without it count as 1) and `task` is the `--task` id or `null`.
+without it count as 1), `task` is the `--task` id or `null`, and `model` is
+the role's configured model or `null` for the vendor default (absent in older
+records).
 
 State writers serialize through `.fenrir/state.lock` and replace JSON files
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
@@ -155,9 +157,13 @@ Committing it does not change how runs work, but files such as `run.json` and
 the run state: `status` and `watch` no longer know earlier runs, and agents
 running at that moment cannot record their completion.
 
-Text status lists each agent's role, kind, status, elapsed time, exit code and
-log path. JSON status returns `{ "run": "<run-id>", "agents": [...] }`, with
-the persisted agent fields plus `elapsed` in seconds. Completed agents use
+Text status lists each agent's role, kind, model (`vendor default` when none is
+known), status, elapsed time, tokens, exit code and log path, then a `Usage:`
+line with the run's total when any agent reported usage. JSON status returns
+`{ "run": "<run-id>", "agents": [...] }`, with the persisted agent fields plus
+`elapsed` in seconds, `model` (the stream-reported model, else the configured
+one, else `null`) and `usage` (the attempt's latest usage or `null`), and a
+top-level `usage` when the run has any. Completed agents use
 their end time, so elapsed does not keep increasing. Status does not require
 configuration or vendor executables. When the run has tasks, text status adds a
 task table and JSON adds `tasks` (see [Events, tasks and phases](#events-tasks-and-phases));
@@ -228,10 +234,12 @@ state, agent state and the workflow phase are computed from it.
 
 | Source | Type | Fields | Written by |
 | --- | --- | --- | --- |
-| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed` | dispatch, before the monitor starts |
+| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?` | dispatch, before the monitor starts |
 | `cli` | `agent.started` | `agent`, `attempt`, `pid` | monitor |
 | `cli` | `agent.session` | `agent`, `attempt`, `session_id` | monitor, once per attempt |
 | `agent` | `agent.activity` | `agent`, `attempt`, `kind`, `summary`, `detail?`, `item?`, `state?` | monitor, while the agent runs |
+| `agent` | `agent.model` | `agent`, `attempt`, `model` | monitor, when the stream names a model |
+| `agent` | `agent.usage` | `agent`, `attempt`, `usage` | monitor, while the agent runs |
 | `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered` | monitor; dispatch on a failed start; watch on recovery |
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
@@ -245,6 +253,16 @@ most 4096 characters; `item` links the start and end of one action and `state`
 is `started`, `completed` or `failed`. Reasoning text is never recorded; the raw
 stream stays in the agent log.
 
+`agent.dispatched.model` is the role's configured model; `agent.model` is the
+model the vendor's stream names (Claude Code does; Codex and agy do not).
+`agent.usage.usage` is the attempt's cumulative usage so far, so the latest
+record replaces earlier ones: `input_tokens` (including cached input),
+`cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `context_used`,
+`context_size` and `cost` (`{ amount, currency }`). Each field is present only
+when the vendor reports it, never as a stand-in 0. A resumed attempt counts only
+its own usage, also where the vendor reports session totals. The monitor writes
+usage at most once every 5 seconds and the latest value before `agent.exited`.
+
 Every event is one write in append mode, so concurrent monitors and commands
 need no lock and each line lands whole. Readers skip lines that do not parse
 (for example a line still being written). Monitor and watch never fail an agent
@@ -253,7 +271,8 @@ the failure once in the agent log, watch prints a warning. `run.json` remains
 the record of agent state.
 
 For each attempt the log holds `agent.dispatched`, then at most one
-`agent.started` and `agent.session`, activity, and exactly one `agent.exited`.
+`agent.started` and `agent.session`, activity, model and usage records, and
+exactly one `agent.exited`.
 An attempt that never spawned has no `agent.started`. The monitor and dispatch
 write an attempt's last events before `run.json` shows it finished, so the
 `agent.reported` that watch writes always follows `agent.exited`.
@@ -313,7 +332,7 @@ shows an empty state when there are no runs.
 The page shows every run with its status and progress, and for the selected
 run: the phase strip, anything waiting for the user, the tasks as a graph by
 owner and dependency, the task list (open work first), one lane per agent
-attempt with its live activity, the run's files, the latest decisions (notes
+attempt with its model (or `vendor default`), token usage, cost and live activity, the run's files, the latest decisions (notes
 from `fenrir task set --note` and `fenrir mark --note`) and a caption narrating
 the latest step. Runs without an event log show their agents from `run.json`.
 
@@ -392,7 +411,9 @@ ships; the server sends messages as codes, so they follow it.
 
 HTTP API (JSON unless noted): `GET /api/overview` (runs, specs, unfiled
 issues, tracker state); `GET /api/runs/<id>` (`?until=<n>` for the run as of
-its first `n` events); `GET /api/runs/<id>/file?path=<project-relative
+its first `n` events; each lane carries `model`, `model_source` (`agent`,
+`config` or `null`) and `usage`, and `summary.usage` adds tokens and same-currency
+cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative
 path>`; `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
 (Server-Sent Events: `overview` and `run` or `spec`, sent on connect and on
 change).
@@ -407,6 +428,7 @@ roles:
   worker:
     instructions: roles/worker.md
     kind: codex
+    model: example-model
     launch_args: [--sandbox, workspace-write]
   planner:
     instructions: roles/plan-partner.md
@@ -435,6 +457,11 @@ agents:
   `instructions` path and a `kind` (`claude`, `codex` or `agy`). `launch_args` is
   an array of strings, defaults to `[]`, and is preserved verbatim. The loader
   does not add sandbox or permission arguments.
+- `model` is optional. The adapter passes it as the vendor's model flag on new
+  and resumed attempts; without it the vendor's default model applies and fenrir
+  reads no vendor configuration. It must not start with `-`, and setting the
+  model in `launch_args` as well (`--model`, or Codex `-m` / `-c model=…`) is a
+  config error.
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
   be an integer from 1 to 2, as specified for lite mode in ADR 0001.
 - `verification` maps command names to non-empty shell command strings or
@@ -478,6 +505,9 @@ Every adapter exposes:
   sandbox or permission args are added. Codex args precede `exec` so global
   options such as `--sandbox workspace-write` also work with `exec resume`.
   Supply launch options in the syntax accepted by the CLI's top-level parser.
+- `opts.model`: the role's model. Claude and agy get `--model <model>` after the
+  launch args; Codex gets `-m <model>` inside `exec` / `exec resume`. Without it
+  no model flag is added.
 - `opts.outputFile`: required for Codex, which passes it to `-o` on both new and
   resumed runs. The caller chooses a unique path and creates its parent
   directory. Other adapters ignore this option.
@@ -495,6 +525,16 @@ Every adapter exposes:
   (`kind`, `summary`, optional `detail`, `item`, `state`); unrecognized lines
   return `[]`. Parsers never return reasoning text. The agy parser buffers
   message text that arrives in pieces across lines.
+- `createStreamParser({ baseline? })`: the same parsing, returning
+  `{ activities, model?, usage? }` per line: `model` when the line names a new
+  model, `usage` when the line changed the attempt's cumulative usage.
+  It wraps the activity parser, so activities are the same. `baseline` is what earlier attempts
+  of the same session already counted; fields a vendor reports as session totals
+  are reduced by it. Codex usage comes from `turn.completed` (session totals),
+  agy usage from the finished steps of the attempt (its final `result` covers the
+  whole conversation and is used only when no step reported usage), and Claude
+  usage from each message once, replaced by the attempt's `result` with
+  `total_cost_usd` (a session total) and the model's context window.
 - `testedVersionRange`: exact version ranges validated by the live smoke.
   Other versions may work but need a smoke run before expanding this range.
 

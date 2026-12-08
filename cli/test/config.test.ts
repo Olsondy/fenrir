@@ -156,6 +156,90 @@ describe("loadConfig", () => {
       "cycles",
     ],
     ["inherited role reference", { plan_partner: "toString" }, "plan_partner"],
+    [
+      "option-like model",
+      {
+        roles: { worker: { instructions: "w.md", kind: "codex", model: "-x" } },
+      },
+      "roles.worker.model",
+    ],
+    ...[
+      ["-m=other"],
+      ["-mother"],
+      ["--config", "model=other"],
+      ["--config=model=other"],
+      ["-c=model=other"],
+      ["-cmodel=other"],
+    ].map((args): [string, Record<string, unknown>, string] => [
+      `model also in codex launch args ${args.join(" ")}`,
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: args,
+          },
+        },
+      },
+      "Keep it in model",
+    ]),
+    [
+      "model also in codex launch args -m other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: ["-m", "other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
+    [
+      "model also in codex launch args -c model=other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "codex",
+            model: "m",
+            launch_args: ["-c", "model=other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
+    [
+      "model also in claude launch args --model other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "claude",
+            model: "m",
+            launch_args: ["--model", "other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
+    [
+      "model also in agy launch args --model=other",
+      {
+        roles: {
+          worker: {
+            instructions: "w.md",
+            kind: "agy",
+            model: "m",
+            launch_args: ["--model=other"],
+          },
+        },
+      },
+      "Keep it in model",
+    ],
   ])(
     "rejects %s with an actionable field path",
     async (_name, override, field) => {
@@ -166,6 +250,30 @@ describe("loadConfig", () => {
       );
     },
   );
+
+  it("keeps an optional role model and leaves other roles on the vendor default", async () => {
+    const input = validConfig();
+    await writeConfig({
+      ...input,
+      roles: {
+        ...input.roles,
+        worker: {
+          ...input.roles.worker,
+          model: " gpt-example ",
+          // Other model settings are not the model.
+          launch_args: [
+            "-c",
+            "model_reasoning_effort=high",
+            "--sandbox",
+            "read-only",
+          ],
+        },
+      },
+    });
+    const config = await loadConfig(projectRoot);
+    expect(config.roles.worker?.model).toBe("gpt-example");
+    expect(config.roles.planner?.model).toBeUndefined();
+  });
 
   it.each(["", "null", "[]"])(
     "rejects an empty or non-object document (%j)",

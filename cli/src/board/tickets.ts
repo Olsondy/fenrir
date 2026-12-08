@@ -268,6 +268,7 @@ export function buildSpecDetail(
       active_agents: 0,
       lanes: 0,
       warnings: [],
+      usage: null,
     },
     tasks: [...tasks].sort(
       (a, b) =>

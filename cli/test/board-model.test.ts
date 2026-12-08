@@ -10,6 +10,7 @@ import {
   type NewEvent,
   type RunEvent,
   type TaskStatus,
+  type TokenUsage,
 } from "../src/events/schema.js";
 import type { AgentRecord, RunRecord } from "../src/run/store.js";
 
@@ -716,6 +717,95 @@ describe("board model", () => {
     expect(buildRunDetail(snapshot(events)).summary.status).toBe(expected);
   });
 
+  it("shows each lane's model and latest usage and adds usage up for the run", () => {
+    const usage = (
+      second: number,
+      agent: string,
+      attempt: number,
+      value: TokenUsage,
+    ) =>
+      event(second, {
+        source: "agent",
+        type: "agent.usage",
+        agent,
+        attempt,
+        usage: value,
+      });
+    const configured = event(1, {
+      source: "cli",
+      type: "agent.dispatched",
+      agent: "builder",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/example",
+      task: "work",
+      resumed: false,
+      model: "model-config",
+    });
+    const events = [
+      added("work", 0),
+      configured,
+      usage(2, "builder", 1, { input_tokens: 10, output_tokens: 1 }),
+      usage(3, "builder", 1, {
+        input_tokens: 30,
+        output_tokens: 3,
+        cost: { amount: 0.5, currency: "USD" },
+      }),
+      dispatched("checker", 1, 4),
+      event(5, {
+        source: "agent",
+        type: "agent.model",
+        agent: "checker",
+        attempt: 1,
+        model: "model-stream",
+      }),
+      usage(6, "checker", 1, {
+        input_tokens: 5,
+        context_used: 5,
+        cost: { amount: 0.25, currency: "USD" },
+      }),
+      dispatched("plain", 1, 7),
+    ];
+    const detail = buildRunDetail(snapshot(events));
+    expect(
+      detail.lanes.map(({ model, model_source, usage: value }) => ({
+        model,
+        model_source,
+        usage: value,
+      })),
+    ).toEqual([
+      {
+        model: "model-config",
+        model_source: "config",
+        usage: {
+          input_tokens: 30,
+          output_tokens: 3,
+          cost: { amount: 0.5, currency: "USD" },
+        },
+      },
+      {
+        model: "model-stream",
+        model_source: "agent",
+        usage: {
+          input_tokens: 5,
+          context_used: 5,
+          cost: { amount: 0.25, currency: "USD" },
+        },
+      },
+      { model: null, model_source: null, usage: null },
+    ]);
+    expect(detail.summary.usage).toEqual({
+      input_tokens: 35,
+      output_tokens: 3,
+      cost: { amount: 0.75, currency: "USD" },
+    });
+    // A replay shows usage as of its last event.
+    expect(
+      buildRunDetail(snapshot(events), { until: 3 }).summary.usage,
+    ).toEqual({ input_tokens: 10, output_tokens: 1 });
+  });
+
   it("ignores lifecycle and activity for unknown attempts", () => {
     const detail = buildRunDetail(
       snapshot([
@@ -980,6 +1070,9 @@ describe("board model", () => {
       activities: [],
       activity_total: 0,
       from_run_json: true,
+      model: null,
+      model_source: null,
+      usage: null,
     });
     expect(detail.lanes[1]).toMatchObject({
       key: "reviewer#3",
