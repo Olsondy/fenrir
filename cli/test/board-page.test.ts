@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BOARD_UI_CSS, BOARD_UI_JS } from "../src/board/generated/ui-bundle.js";
 import { renderBoardPage } from "../src/board/page.js";
 import { BOARD_STRINGS } from "../src/board/strings.js";
 import {
@@ -140,5 +141,11 @@ describe("board page", () => {
     expect(page).toContain("<style>");
     expect(page).toContain("<script>");
     expect(page.trimEnd().endsWith("</html>")).toBe(true);
+  });
+
+  it("bundles the UI without text that closes its inline element", () => {
+    expect(BOARD_UI_JS.length).toBeGreaterThan(0);
+    expect(BOARD_UI_JS).not.toMatch(/<\/script/i);
+    expect(BOARD_UI_CSS).not.toMatch(/<\/style/i);
   });
 });
