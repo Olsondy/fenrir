@@ -6,7 +6,7 @@ import type {
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
 import { StatusToken } from "../components/common.js";
-import { tokens } from "../lib/format.js";
+import { usagePair } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import {
   cardStatus,
@@ -84,8 +84,7 @@ function TrackingCard({ card }: { card: Card }) {
           </span>
           {hasUsage && (
             <span class="tk mono" title={t("usageTitle")}>
-              ↑{tokens(usage.input_tokens ?? 0)} ↓
-              {tokens(usage.output_tokens ?? 0)}
+              {usagePair(usage)}
             </span>
           )}
         </div>

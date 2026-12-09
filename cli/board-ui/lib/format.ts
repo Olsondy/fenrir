@@ -61,3 +61,12 @@ export function tidy(text: string): string {
 export function githubUrl(url: string | null | undefined): string | null {
   return url?.startsWith("https://github.com/") ? url : null;
 }
+
+/** "↑in ↓out" with a dash for a count the vendor did not report (never a stand-in 0). */
+export function usagePair(usage: {
+  input_tokens?: number | undefined;
+  output_tokens?: number | undefined;
+}): string {
+  const count = (n: number | undefined) => (n === undefined ? "–" : tokens(n));
+  return `↑${count(usage.input_tokens)} ↓${count(usage.output_tokens)}`;
+}

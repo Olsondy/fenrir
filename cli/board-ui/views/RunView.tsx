@@ -10,6 +10,7 @@ import { Icon, StatusToken } from "../components/common.js";
 import { caption, replayCaption } from "../flow/caption.js";
 import { ago, clock, dur, money, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
+import { spaceOwnedByTarget } from "../lib/keys.js";
 import { useNow } from "../lib/store.js";
 import { runHeading, runStatusKey } from "../lib/tracking.js";
 import { Graph } from "./Graph.js";
@@ -244,21 +245,25 @@ export function RunView({
     }, 950 / speed);
     return () => clearTimeout(timer);
   }, [playing, replay, speed]);
+  // A restart is a jump, not a step: no effects carry over from the end.
+  const restart = () => {
+    void seek(0)
+      .then(() => setPlaying(true))
+      .catch(() => setPlaying(false));
+  };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
       if (
         event.code !== "Space" ||
-        target?.tagName === "INPUT" ||
-        target?.tagName === "SELECT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable ||
-        !steps.length
+        !steps.length ||
+        spaceOwnedByTarget(
+          event.target as HTMLElement | null,
+          event.defaultPrevented,
+        )
       )
         return;
       event.preventDefault();
-      if (!replay || replay.step === steps.length)
-        void seek(0).then(() => setPlaying(true));
+      if (!replay || replay.step === steps.length) restart();
       else setPlaying((value) => !value);
     };
     document.addEventListener("keydown", onKey);
@@ -394,8 +399,7 @@ export function RunView({
                 type="button"
                 class="tool"
                 onClick={() => {
-                  if (replay?.step === steps.length)
-                    void seek(0, true).then(() => setPlaying(true));
+                  if (replay?.step === steps.length) restart();
                   else setPlaying(!playing);
                 }}
               >
