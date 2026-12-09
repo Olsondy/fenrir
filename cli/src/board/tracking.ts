@@ -104,12 +104,14 @@ function runCard(
     cardIssue(number, requirements.get(number)),
   );
   const column = runColumn(run, issues);
+  const waiting = column !== "done" && run.status === "waiting-user";
   return {
     key: `run:${run.id}`,
     column,
     title: run.title ?? issues.find((issue) => issue.title)?.title ?? run.id,
-    waiting: column !== "done" && run.status === "waiting-user",
-    waiting_items: run.waiting.map((item) => ({ ...item })),
+    waiting,
+    // A card that is not waiting lists nothing to wait for.
+    waiting_items: waiting ? run.waiting.map((item) => ({ ...item })) : [],
     issues,
     run,
     spec: numbers.flatMap((number) => specs.get(number) ?? []).at(0) ?? null,
@@ -125,12 +127,14 @@ function requirementCard(requirement: Requirement): TrackingCard {
       : spec && spec.status !== "idle"
         ? "build"
         : "todo";
+  const waiting = column !== "done" && (spec?.waiting.length ?? 0) > 0;
   return {
     key: `${spec ? "spec" : "issue"}:${requirement.number}`,
     column,
     title: requirement.title,
-    waiting: column !== "done" && (spec?.waiting.length ?? 0) > 0,
-    waiting_items: spec?.waiting.map((item) => ({ ...item })) ?? [],
+    waiting,
+    waiting_items:
+      waiting && spec ? spec.waiting.map((item) => ({ ...item })) : [],
     issues: [cardIssue(requirement.number, requirement)],
     run: null,
     spec,

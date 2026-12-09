@@ -534,7 +534,12 @@ export class GitHubTracker {
       for (const spec of specs) {
         const cached = this.trees.get(spec.number);
         if (cached && !this.needsTree(spec, cached, listed, now.getTime())) {
-          trees.set(spec.number, cached);
+          // The list already carries the root's current closing PRs; a new
+          // or changed PR need not touch the spec's updatedAt.
+          trees.set(spec.number, {
+            ...cached,
+            root: { ...cached.root, prs: rawIssue(spec).prs },
+          });
         } else {
           const root = await this.hydrate(
             variables,

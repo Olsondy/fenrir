@@ -465,6 +465,30 @@ describe("GitHubTracker", () => {
     expect(fake.requests("tree")).toHaveLength(2);
   });
 
+  it("takes a cached spec's closing PRs from the listing without refetching its tree", async () => {
+    const { fake, tracker } = setup();
+    populate(fake);
+    await tracker.poll();
+    // A PR now closes spec 10; the spec's own updatedAt does not change.
+    fake.open = fake.open.map((entry) =>
+      entry.number === 10
+        ? {
+            ...entry,
+            closedByPullRequestsReferences: {
+              nodes: [
+                { number: 30, state: "OPEN", headRefName: "feat/garden" },
+              ],
+            },
+          }
+        : entry,
+    );
+    const result = await tracker.poll();
+    expect(fake.requests("tree")).toHaveLength(1);
+    expect(result.specs.find((entry) => entry.number === 10)?.prs).toEqual([
+      { number: 30, state: "open", head_ref: "feat/garden" },
+    ]);
+  });
+
   it("refetches a spec when an open member is no longer listed", async () => {
     const { fake, tracker } = setup();
     populate(fake);

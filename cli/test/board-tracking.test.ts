@@ -372,6 +372,10 @@ describe("buildTrackingBoard", () => {
       waiting_items: waiting,
     });
     expect(result.columns.done.every((card) => !card.waiting)).toBe(true);
+    // Nothing to wait for is listed once a card is done.
+    expect(
+      result.columns.done.every((card) => card.waiting_items.length === 0),
+    ).toBe(true);
     expect(result.counts).toEqual({
       todo: 0,
       in_progress: 1,
