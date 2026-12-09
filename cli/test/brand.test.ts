@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { faviconHref, markSvg } from "../src/board/brand.js";
+import { faviconHref, MARK_PATHS, markSvg } from "../src/board/brand.js";
+import { BOARD_UI_JS } from "../src/board/generated/ui-bundle.js";
 import { renderBoardPage } from "../src/board/page.js";
 
 const asset = (name: string) =>
@@ -22,6 +23,6 @@ describe("brand mark", () => {
     const page = renderBoardPage();
     expect(page).toContain(`<link rel="icon" href="${faviconHref()}">`);
     expect(faviconHref().startsWith("data:image/svg+xml,")).toBe(true);
-    expect(page).toContain('<svg class="logo"');
+    expect(BOARD_UI_JS).toContain(MARK_PATHS[0]);
   });
 });

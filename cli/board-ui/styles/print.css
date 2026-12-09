@@ -1,0 +1,696 @@
+/* The signed-off print style (run board-tracking, prototype). Layered over base.css in this order: sketch, buttons, calm, alive. */
+/* ---- sketch ---- */
+/* Excalidraw-like sketch skin for the board prototype. */
+:root {
+  --sans:
+    "Ink Free", "Segoe Print", "Comic Sans MS", "Kaiti SC", "STKaiti", KaiTi,
+    cursive;
+  --bg: #fffef9;
+  --panel: #fffefb;
+  --line: #1e1e1e;
+  --lane-fill: transparent;
+  --lane-line: #adb5bd;
+  --text: #1e1e1e;
+  --text-2: #495057;
+  --text-3: #868e96;
+  --accent: #1971c2;
+  --accent-soft: rgba(25, 113, 194, 0.08);
+  --run: #1971c2;
+  --run-fill: #a5d8ff;
+  --done: #1e1e1e;
+  --done-fill: #b2f2bb;
+  --wait: #f08c00;
+  --wait-fill: #ffec99;
+  --check: #6741d9;
+  --check-fill: #d0bfff;
+  --rework: #e8590c;
+  --rework-fill: #ffd8a8;
+  --fail: #e03131;
+  --fail-fill: #ffc9c9;
+  --idle-fill: #f1f3f5;
+  --idle: #868e96;
+  --edge: #868e96;
+  --edge-done: #343a40;
+  --pass: #2f9e44;
+  --shadow: none;
+  --ink: #1e1e1e;
+}
+:root[data-theme="dark"] {
+  --bg: #121212;
+  --panel: #181818;
+  --line: #ced4da;
+  --lane-line: #495057;
+  --text: #e9ecef;
+  --text-2: #adb5bd;
+  --text-3: #6c757d;
+  --accent: #4dabf7;
+  --accent-soft: rgba(77, 171, 247, 0.12);
+  --run: #4dabf7;
+  --run-fill: #1c3d5a;
+  --done: #e9ecef;
+  --done-fill: #1f3d27;
+  --wait: #fcc419;
+  --wait-fill: #4a3c0b;
+  --check: #9775fa;
+  --check-fill: #2f2550;
+  --rework: #ff922b;
+  --rework-fill: #4a2a10;
+  --fail: #ff6b6b;
+  --fail-fill: #4a1d1d;
+  --idle-fill: #232323;
+  --idle: #6c757d;
+  --edge: #6c757d;
+  --edge-done: #ced4da;
+  --pass: #51cf66;
+  --ink: #e9ecef;
+}
+body {
+  font-size: 15px;
+  background-color: var(--bg);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--text) 13%, transparent) 1px,
+    transparent 1.3px
+  );
+  background-size: 22px 22px;
+}
+.label {
+  font-family: var(--sans);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-size: 13px;
+}
+
+/* Wobbly double-stroke borders: two filtered pseudo-elements instead of the CSS border. */
+.panel,
+.card,
+.caption,
+.lane,
+.run-item[aria-current="true"],
+.rail-tab[aria-selected="true"],
+.rail-tabs {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background: var(--panel);
+}
+.panel:not(.rail),
+.card,
+.caption,
+.lane,
+.run-item,
+.rail-tab,
+.rail-tabs {
+  position: relative;
+}
+.panel::before,
+.card::before,
+.caption::before,
+.lane::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1.7px solid var(--ink);
+  border-radius: 3px 9px 4px 11px / 10px 4px 9px 3px;
+  filter: url(#sk-rough);
+}
+.panel::after,
+.card::after,
+.caption::after,
+.lane::after {
+  content: "";
+  position: absolute;
+  inset: 1px -1px -1px 1px;
+  pointer-events: none;
+  border: 1px solid var(--ink);
+  opacity: 0.35;
+  border-radius: 8px 3px 10px 4px / 4px 10px 3px 9px;
+  filter: url(#sk-rough-2);
+}
+.lane.live::before {
+  border-color: var(--run);
+  border-width: 2.2px;
+}
+.caption .step {
+  background: var(--wait-fill);
+  color: var(--ink);
+  border-radius: 4px 10px 5px 9px;
+}
+
+/* Flow graph: rough strokes, hachure fills like Excalidraw. */
+.node .box,
+.edge,
+.arc,
+.lane-box,
+.tag rect {
+  filter: url(#sk-rough);
+}
+.node .box {
+  stroke: var(--ink);
+  stroke-width: 1.8;
+}
+.node .title {
+  font: 700 14px var(--sans);
+}
+.edge {
+  stroke-width: 1.8;
+}
+.lane-box {
+  fill: transparent;
+  stroke-dasharray: 7 6;
+}
+.lane-label {
+  font: 700 13px var(--sans);
+}
+#sk-defs line {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+/* ---- buttons ---- */
+/* Print-shop buttons on top of the sketch skin: solid fills, ink border, hard offset shadow, press-down motion. */
+:root {
+  --btn-font:
+    "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --btn-ink: var(--ink);
+  --btn-paper: #fffaf0;
+  --btn-red: #c0392b;
+  --btn-on: #ffffff;
+}
+:root[data-theme="dark"] {
+  --btn-paper: #1f1f1f;
+  --btn-red: #e0533f;
+}
+
+/* Lanes stay transparent: only the dashed bands and labels mark them. */
+.lane-box {
+  fill: transparent !important;
+}
+.lane,
+.lane-head {
+  background: transparent !important;
+}
+
+.tool,
+.lang,
+.file {
+  border: 1.6px solid var(--btn-ink) !important;
+  border-radius: 7px !important;
+  background: var(--btn-paper);
+  color: var(--btn-ink);
+  box-shadow: 3px 3px 0 var(--btn-ink);
+  font: 700 12.5px var(--btn-font);
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease,
+    background 0.15s;
+}
+.tool:hover,
+.file:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--btn-ink);
+}
+.tool:active,
+.file:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--btn-ink);
+}
+.tool:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  transform: none;
+}
+.file {
+  font: 600 11.5px var(--mono);
+  color: var(--btn-ink);
+  box-shadow: 2px 2px 0 var(--btn-ink);
+}
+
+/* Primary action (replay / play): red fill, white text. */
+.tool[data-play] {
+  background: var(--btn-red);
+  color: var(--btn-on);
+}
+.tool[data-play] svg {
+  color: var(--btn-on);
+}
+
+/* Toggles are pills, like the site's "Motion on". */
+.tools .tool[aria-pressed] {
+  border-radius: 999px !important;
+  padding: 6px 14px;
+}
+.tools .tool[aria-pressed="true"] {
+  background: var(--btn-paper);
+}
+.tools .tool[aria-pressed="true"]::before {
+  content: "✦";
+  font-size: 11px;
+  margin-right: -2px;
+}
+
+/* Segmented speed control. */
+.speed {
+  border: 1.6px solid var(--btn-ink);
+  border-radius: 7px;
+  box-shadow: 3px 3px 0 var(--btn-ink);
+  background: var(--btn-paper);
+}
+.speed button {
+  font: 700 12px var(--btn-font);
+  color: var(--btn-ink);
+}
+.speed button[aria-pressed="true"] {
+  background: var(--btn-ink);
+  color: var(--btn-paper);
+}
+
+/* Rail tabs: the selected one is a red button. */
+
+/* Status tags: ink outline and a small hard shadow; the run's own tag is stamped at a tilt. */
+.tok {
+  border: 1.4px solid var(--btn-ink);
+  border-radius: 5px;
+  box-shadow: 2px 2px 0 var(--btn-ink);
+  font: 700 11.5px var(--btn-font);
+  color: var(--btn-ink);
+}
+.top-row .tok {
+  transform: rotate(-3deg);
+}
+.caption .step {
+  border: 1.4px solid var(--btn-ink);
+  box-shadow: 2px 2px 0 var(--btn-ink);
+  font-family: var(--btn-font);
+  transform: rotate(-2deg);
+}
+
+/* Section labels like the site's nav: small caps spacing. */
+.label {
+  font: 700 11px var(--btn-font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+/* ---- calm ---- */
+/* Fewer frames: one whiteboard page. Sections separate by space and handwritten headings;
+   lines are kept for the flow graph and the buttons. */
+:root {
+  --panel: var(--bg);
+}
+.app {
+  gap: 28px;
+  padding: 22px 28px;
+}
+
+/* No panel boxes. */
+.panel,
+.card,
+.caption,
+.lane {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.panel::before,
+.panel::after,
+.caption::before,
+.caption::after,
+.lane::after {
+  display: none !important;
+}
+.brand {
+  padding: 6px 4px;
+}
+.top {
+  padding: 4px 4px 0;
+}
+.top h1 {
+  font-size: 30px;
+}
+
+/* Rail: plain list, a light hand-drawn progress line, the current run marked by a marker swash. */
+.meter {
+  height: 2px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  filter: url(#sk-rough);
+}
+.meter > i {
+  background: var(--text-2);
+}
+
+/* Phases: thin strokes instead of bars. */
+.phases li::before {
+  height: 2px !important;
+  filter: url(#sk-rough);
+}
+
+/* Flow: no outer box; the decision log is a sticky note; the caption is underlined by a marker. */
+.flow-head {
+  padding: 10px 4px 0;
+}
+.card {
+  background: #fff3bf !important;
+  color: #1e1e1e;
+  transform: rotate(1.2deg);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, 0.08) !important;
+  border-radius: 2px;
+}
+.card::before,
+.card::after {
+  display: none !important;
+}
+.card .txt {
+  color: #343a40;
+}
+:root[data-theme="dark"] .card {
+  background: #3d3517 !important;
+  color: #f1e9d6;
+}
+:root[data-theme="dark"] .card .txt {
+  color: #e0d6bd;
+}
+.caption {
+  border: 0 !important;
+  justify-content: center;
+}
+.caption .what {
+  background: linear-gradient(
+    transparent 62%,
+    color-mix(in srgb, var(--wait-fill) 85%, transparent) 62%,
+    color-mix(in srgb, var(--wait-fill) 85%, transparent) 92%,
+    transparent 92%
+  );
+  padding: 0 4px;
+}
+.lane-box {
+  stroke: color-mix(in srgb, var(--text) 18%, transparent) !important;
+}
+
+/* Task list: no row rules; rows separate by space, hover gets a soft marker. */
+.task-row {
+  border-top: 0 !important;
+  padding: 10px 6px;
+  border-radius: 6px;
+}
+.task-row:hover {
+  background: color-mix(in srgb, var(--run-fill) 35%, transparent);
+}
+.tasks .label,
+.side-head .label,
+.flow-head .label {
+  font: 700 20px var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+/* Agent lanes: open blocks with a hand-drawn left rule instead of a frame. */
+.lane {
+  border: 0 !important;
+  margin: 14px 0 0;
+  padding-left: 12px;
+}
+.lane::before {
+  inset: 4px auto 4px 0 !important;
+  width: 0;
+  border-width: 0 0 0 2px !important;
+  border-radius: 0 !important;
+}
+.lane-head {
+  border: 0 !important;
+  padding: 4px 0;
+}
+.feed li,
+.feed > * {
+  border: 0 !important;
+}
+.side-head,
+.side-body {
+  border: 0 !important;
+}
+/* ---- alive ---- */
+/* The reference site's techniques on top of the frameless sketch page:
+   wobbly asymmetric radii (ink-frame / sticker), springy "alive" buttons whose outline
+   re-draws on hover, a doodle that pops out, small tilts. */
+:root {
+  --ink: oklch(24% 0.03 262);
+  --cream: oklch(95.5% 0.028 92);
+  --card-paper: oklch(97.8% 0.018 92);
+  --tomato: oklch(52% 0.16 32);
+  --cobalt: oklch(45% 0.2 265);
+  --sky: oklch(86% 0.055 240);
+  --bg: var(--cream);
+  --panel: var(--cream);
+  --btn-ink: var(--ink);
+  --btn-paper: var(--card-paper);
+  --btn-red: var(--tomato);
+  --shadow-cut: 3px 3px 0 0 color-mix(in oklab, var(--ink) 88%, transparent);
+  --shadow-cut-lg: 6px 6px 0 0 color-mix(in oklab, var(--ink) 88%, transparent);
+  --r-a: 255px 15px 225px 15px / 15px 225px 15px 255px;
+  --r-b: 15px 225px 15px 255px / 225px 15px 255px 15px;
+  --r-btn-a: 255px 18px 225px 18px / 18px 225px 18px 255px;
+  --r-btn-b: 18px 225px 18px 255px / 225px 18px 255px 18px;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --doodle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231B4FC4' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M7 4.5l-2.5 9'/%3E%3Cpath d='M12.5 3.5L9.5 15'/%3E%3Cpath d='M18 4.5l-3.4 12.2c-.4 1.6.6 3.3 2.4 3.3h1.5'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] {
+  --ink: oklch(92% 0.02 92);
+  --cream: oklch(21% 0.02 262);
+  --card-paper: oklch(25% 0.02 262);
+  --bg: var(--cream);
+  --panel: var(--cream);
+  --tomato: oklch(64% 0.17 32);
+  --cobalt: oklch(70% 0.14 265);
+}
+body {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--ink) 14%, transparent) 1px,
+    transparent 1.3px
+  );
+}
+
+/* ---- Buttons: inked-alive ---- */
+.tool,
+.lang,
+.file,
+.rail-tab,
+.speed {
+  border: 2px solid var(--ink) !important;
+  border-radius: var(--r-btn-a) !important;
+  box-shadow: var(--shadow-cut) !important;
+  background: var(--btn-paper);
+  color: var(--ink);
+  position: relative;
+  overflow: visible;
+  transition:
+    transform 0.18s var(--spring),
+    box-shadow 0.18s,
+    border-radius 0.4s,
+    background 0.2s;
+}
+.tool::after,
+.rail-tab::after,
+.file::after {
+  content: "";
+  position: absolute;
+  right: -12px;
+  bottom: -12px;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  background: var(--doodle) no-repeat center / contain;
+  opacity: 0;
+  transform: scale(0.4) rotate(-25deg);
+  transition:
+    opacity 0.22s,
+    transform 0.28s var(--spring);
+}
+.file::after {
+  width: 16px;
+  height: 16px;
+  right: -9px;
+  bottom: -9px;
+}
+.tool:hover,
+.rail-tab:hover,
+.file:hover,
+.lang:hover {
+  border-radius: var(--r-btn-b) !important;
+  box-shadow: var(--shadow-cut-lg) !important;
+  transform: translate(-2px, -3px) rotate(-1deg);
+}
+.tool:hover::after,
+.rail-tab:hover::after,
+.file:hover::after {
+  opacity: 1;
+  transform: scale(1) rotate(6deg);
+}
+.tool:active,
+.rail-tab:active,
+.file:active {
+  box-shadow: 1px 1px 0 0 var(--ink) !important;
+  transform: translate(2px, 2px) scale(0.97);
+}
+.tool:disabled {
+  opacity: 0.45;
+  box-shadow: none !important;
+  transform: none;
+}
+.tool[data-play],
+.rail-tab[aria-selected="true"] {
+  background: var(--tomato) !important;
+  color: #fff8ee;
+}
+.tool[data-play] svg {
+  color: #fff8ee;
+}
+.tools .tool[aria-pressed] {
+  border-radius: 999px !important;
+}
+.tools .tool[aria-pressed]:hover {
+  border-radius: 999px 600px 999px 700px / 700px 999px 600px 999px !important;
+}
+.speed {
+  overflow: hidden;
+}
+.speed button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--cream);
+}
+
+/* ---- Containers: ink-frame / sticker / card-alive ---- */
+/* The flow is the one framed stage: a wobbly double ink frame. */
+section.panel:has(> .flow-head) {
+  border: 2px solid var(--ink) !important;
+  border-radius: var(--r-a) !important;
+  position: relative;
+}
+section.panel:has(> .flow-head)::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 5px;
+  pointer-events: none;
+  border: 1.5px solid var(--ink) !important;
+  border-radius: var(--r-b) !important;
+  filter: none !important;
+  opacity: 0.55;
+}
+/* The decision log is a sticker, tilted, lifts on hover. */
+.card {
+  background: var(--card-paper) !important;
+  border: 2px solid var(--ink) !important;
+  border-radius: var(--r-a) !important;
+  box-shadow: var(--shadow-cut) !important;
+  transform: rotate(-0.7deg);
+  transition:
+    transform 0.35s var(--spring),
+    box-shadow 0.35s,
+    border-radius 0.5s;
+}
+.card:hover {
+  transform: translateY(-6px) rotate(-0.8deg);
+  box-shadow: var(--shadow-cut-lg) !important;
+  border-radius: var(--r-b) !important;
+}
+.card h3 {
+  color: var(--tomato);
+  font: 700 13px var(--sans);
+}
+/* Current run: a sticker in the rail. */
+/* Agent lanes: open cards that lift on hover. */
+.lane {
+  border: 2px solid var(--ink) !important;
+  border-radius: var(--r-b) !important;
+  padding: 2px 10px 8px;
+  background: var(--card-paper) !important;
+  box-shadow: var(--shadow-cut) !important;
+  transition:
+    transform 0.35s var(--spring),
+    box-shadow 0.35s,
+    border-radius 0.5s;
+}
+.lane::before {
+  display: none !important;
+}
+.lane:hover {
+  transform: translateY(-4px) rotate(-0.4deg);
+  box-shadow: var(--shadow-cut-lg) !important;
+  border-radius: var(--r-a) !important;
+}
+.lane.live {
+  background: color-mix(in oklab, var(--sky) 40%, var(--card-paper)) !important;
+}
+/* Caption: a stamped pill. */
+.caption .what {
+  background: none;
+}
+.caption {
+  border: 2px dashed color-mix(in oklab, var(--ink) 50%, transparent) !important;
+  border-radius: var(--r-b) !important;
+  margin: 10px 24px 22px;
+}
+/* Tags: tilted stamps. */
+.tok {
+  border: 2px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.top-row .tok {
+  transform: rotate(-3deg);
+  animation: wiggle 6s ease-in-out infinite;
+}
+.task-row .tok {
+  transform: rotate(-0.6deg);
+}
+@keyframes wiggle {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(-1deg);
+  }
+}
+/* Task rows lift like cards. */
+.task-row {
+  transition:
+    transform 0.35s var(--spring),
+    background 0.2s,
+    border-radius 0.5s;
+  border-radius: var(--r-a) !important;
+}
+.task-row:hover {
+  transform: translateY(-2px) rotate(-0.3deg);
+  background: color-mix(in oklab, var(--sky) 40%, transparent);
+}
+.top h1 {
+  color: var(--ink);
+}
+.label {
+  color: var(--cobalt);
+}
+
+/* Node fills: flat light tints of the status colour, no hachure lines. */
+.node .box {
+  fill: var(--card-paper) !important;
+}
+.node.s-done .box {
+  fill: color-mix(in oklab, #2f9e44 16%, var(--card-paper)) !important;
+}
+.node.s-running .box {
+  fill: color-mix(in oklab, var(--sky) 70%, var(--card-paper)) !important;
+}
+.node.s-waiting-user .box {
+  fill: color-mix(in oklab, #fcc419 35%, var(--card-paper)) !important;
+}
+.node.s-rework .box {
+  fill: color-mix(in oklab, #ff922b 25%, var(--card-paper)) !important;
+}
+.node.s-failed .box,
+.node.lastfail .box {
+  fill: color-mix(in oklab, var(--tomato) 22%, var(--card-paper)) !important;
+}
+.node.s-checking .box {
+  fill: color-mix(in oklab, #9775fa 20%, var(--card-paper)) !important;
+}

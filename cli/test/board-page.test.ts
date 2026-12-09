@@ -1,20 +1,26 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { renderBoardPage } from "../src/board/page.js";
+import { BOARD_UI_CSS, BOARD_UI_JS } from "../src/board/generated/ui-bundle.js";
+import { type BoardSnapshot, renderBoardPage } from "../src/board/page.js";
 import { BOARD_STRINGS } from "../src/board/strings.js";
-import {
-  phaseSchema,
-  taskStatusSchema,
-  taskVerdictSchema,
-} from "../src/events/schema.js";
 
-// Run data (agent messages, commands, file names, task titles) is untrusted
-// text. The page must only render it through DOM APIs and textContent, and must
-// not load anything from the network.
+function files(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((item) =>
+    item.isDirectory()
+      ? files(join(dir, item.name))
+      : /\.tsx?$/.test(item.name)
+        ? [join(dir, item.name)]
+        : [],
+  );
+}
+const root = join(import.meta.dirname, "..", "board-ui");
+const sources = files(root).map((file) => readFileSync(file, "utf8"));
 describe("board page", () => {
   const page = renderBoardPage();
-
-  it("renders run data without HTML parsing sinks", () => {
-    const sinks = [
+  it("does not use HTML parsing sinks in UI sources", () => {
+    const forbidden = [
+      "dangerouslySetInnerHTML",
       "innerHTML",
       "outerHTML",
       "insertAdjacentHTML",
@@ -22,123 +28,118 @@ describe("board page", () => {
       "eval(",
       "new Function",
     ];
-    const found = sinks.filter((sink) => page.includes(sink));
     expect(
-      found,
-      "Render run data with DOM APIs and textContent (see h() in cli/src/board/page.ts), never with an HTML parser.",
+      forbidden.filter((sink) =>
+        sources.some((source) => source.includes(sink)),
+      ),
     ).toEqual([]);
   });
-
-  it("replaces children only through put(), which never shows null as text", () => {
-    const direct = page
-      .split("\n")
-      .filter((line) => line.includes("replaceChildren(")).length;
-    expect(
-      direct,
-      "Use put(el, ...children) instead of el.replaceChildren(...): a null child would render as the text 'null'.",
-    ).toBe(1);
-  });
-
-  it("loads nothing from the network", () => {
-    const urls = (page.match(/https?:\/\/[^\s"')]+/g) ?? []).filter(
-      (url) => url !== "http://www.w3.org/2000/svg",
+  it("keeps UI translations in both languages", () => {
+    expect(Object.keys(BOARD_STRINGS.zh).sort()).toEqual(
+      Object.keys(BOARD_STRINGS.en).sort(),
+    );
+    const keys = sources.flatMap((source) =>
+      [...source.matchAll(/\bt\("([^"]+)"/g)].map((match) => match[1] ?? ""),
     );
     expect(
-      urls,
-      "The page is self-contained: no CDN, fonts or external scripts.",
+      keys.filter(
+        (key) => !(key in BOARD_STRINGS.en) || !(key in BOARD_STRINGS.zh),
+      ),
     ).toEqual([]);
-    // The favicon is the only link, and it is inline.
+  });
+  it("does not load external assets", () => {
+    // XML namespace identifiers (SVG, MathML, XHTML in the Preact runtime) are names, not
+    // loads; GitHub issue and repository links open in a new tab and load nothing here.
+    const urls = (page.match(/https?:\/\/[^\s"')]+/g) ?? []).filter(
+      (url) =>
+        !/^http:\/\/www\.w3\.org\/\d{4}\/[\w/]+$/.test(url) &&
+        !url.startsWith("https://github.com/"),
+    );
+    expect(urls).toEqual([]);
+    expect(page).not.toMatch(/url\(\s*["']?https?:|@import/i);
     expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
   });
-
-  it("has every UI text in both languages, including every status and phase", () => {
-    const keys = (lang: "en" | "zh") => Object.keys(BOARD_STRINGS[lang]).sort();
-    expect(
-      keys("zh"),
-      "Add the missing key to both languages in cli/src/board/strings.ts.",
-    ).toEqual(keys("en"));
-    const used = [...page.matchAll(/\btr\("([^"]+)"/g)].map(
-      (match) => match[1] ?? "",
-    );
-    const labelled = [
-      ...phaseSchema.options.map((phase) => `phase.${phase}`),
-      ...taskStatusSchema.options.map((status) => `task.${status}`),
-      ...["waiting-user", "active", "failed", "done", "idle"].map(
-        (status) => `run.${status}`,
-      ),
-      ...["starting", "running", "succeeded", "failed"].map(
-        (status) => `lane.${status}`,
-      ),
-      ...["command", "file_change", "tool", "message"].map(
-        (kind) => `verb.${kind}`,
-      ),
-      ...["command", "file_change", "tool", "message"].map(
-        (kind) => `kind.${kind}`,
-      ),
-      ...["started", "completed", "failed"].map((state) => `state.${state}`),
-      ...taskVerdictSchema.options.map((verdict) => `verdict.${verdict}`),
-      ...["returned", "passed"].map((edge) => `edge.${edge}`),
-      ...["user", "host"].map((owner) => `owner.${owner}`),
-      // Codes of BoardMessage the server sends (model.ts warnings, tracker errors).
-      ...[
-        "malformedLines",
-        "runJsonError",
-        "noExitEvent",
-        "trackerRateLimited",
-        "trackerNetwork",
-        "trackerApi",
-      ].map((code) => `msg.${code}`),
-      // Tracker states (TrackerState in types.ts) and their fixes, marker kinds, ticket lanes.
-      ...[
-        "loading",
-        "synced",
-        "not-github",
-        "gh-missing",
-        "gh-unauthenticated",
-        "error",
-      ].map((state) => `tracker.${state}`),
-      ...["not-github", "gh-missing", "gh-unauthenticated", "error"].map(
-        (state) => `fix.${state}`,
-      ),
-      ...[
-        "dispatch",
-        "report",
-        "review",
-        "gate",
-        "merge",
-        "notify",
-        "consolidated",
-      ].map((kind) => `marker.${kind}`),
-      ...["noRole", "unassigned", "direct"].map((lane) => `lane.${lane}`),
-      "langName",
-      "langTag",
-    ];
-    const missing = [...used, ...labelled].filter(
-      (key) => !(key in BOARD_STRINGS.en),
-    );
-    expect(
-      missing,
-      "Add the key to both languages in cli/src/board/strings.ts.",
-    ).toEqual([]);
-  });
-
-  it("starts every transition at its age, also on the children it animates", () => {
-    // fxAttrs() puts an effect's age in --fx-delay on the element carrying the
-    // fx- class; a rebuilt view must continue the animation, not restart it.
+  it("keeps effect delays in the stylesheet", () => {
+    const css = readdirSync(join(root, "styles"))
+      .filter((f) => f.endsWith(".css"))
+      .map((f) => readFileSync(join(root, "styles", f), "utf8"))
+      .join("\n");
     const rules =
-      page.match(/[^{}\n]*\.fx-[\w-]+[^{}]*\{[^}]*animation:[^}]*\}/g) ?? [];
+      css.match(/[^{}\n]*\.fx-[\w-]+[^{}]*\{[^}]*animation:[^}]*\}/g) ?? [];
     expect(rules.length).toBeGreaterThan(0);
-    const restarting = rules.filter((rule) => !rule.includes("var(--fx-delay"));
+    expect(rules.filter((rule) => !rule.includes("var(--fx-delay"))).toEqual(
+      [],
+    );
+  });
+  it("keeps stylesheet graph classes represented in TSX", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "..", "board-ui", "styles", "base.css"),
+      "utf8",
+    );
+    const classes = [
+      ...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g),
+    ]
+      .flatMap((rule) => (rule[1] ?? "").split(","))
+      .filter(
+        (selector) =>
+          /^\s*\.(node|edge|arc|lane|feed|caption|badge|bar)[\w-]*/.test(
+            selector,
+          ) || /\.body\.fx-|\.node.*\.ring/.test(selector),
+      )
+      .flatMap((selector) =>
+        [...selector.matchAll(/\.([\w-]+)/g)].map((match) => match[1] ?? ""),
+      );
+    const source = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    // Effect classes are assembled dynamically by effectAttrs in flow/effects.ts.
+    const dynamicEffects = new Set([
+      "fx-enter",
+      "fx-done",
+      "fx-fail",
+      "fx-tag",
+      "fx-arc",
+    ]);
     expect(
-      restarting,
-      "Give every .fx-* animation the delay var(--fx-delay, 0s): animation-delay does not inherit, so a child animated by an effect would restart on every re-render.",
+      [...new Set(classes)].filter(
+        (name) => !source.includes(name) && !dynamicEffects.has(name),
+      ),
+      "Missing classes from graph, lane, feed or caption selectors",
     ).toEqual([]);
   });
-
-  it("is one complete document with its style and script inline", () => {
+  it("makes SVG elements focusable with lowercase tabindex", () => {
+    // SVG attributes are case-sensitive: tabIndex on an SVG element is ignored.
+    const offenders = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .filter((file) =>
+        /<(g|svg|path|rect|circle|text)\b[^>]*\btabIndex=/s.test(
+          readFileSync(file, "utf8"),
+        ),
+      );
+    expect(offenders, "use {...{ tabindex: 0 }} on SVG elements").toEqual([]);
+  });
+  it("renders a single inline document", () => {
     expect(page.startsWith("<!doctype html>")).toBe(true);
+    expect(page.match(/<html\b/g)).toHaveLength(1);
     expect(page).toContain("<style>");
     expect(page).toContain("<script>");
     expect(page.trimEnd().endsWith("</html>")).toBe(true);
+    expect(BOARD_UI_JS).not.toMatch(/<\/script/i);
+    expect(BOARD_UI_CSS).not.toMatch(/<\/style/i);
+  });
+  it("escapes snapshot titles without changing their values", () => {
+    const snapshot = {
+      overview: { project: "</script><html>" },
+      runs: {},
+      specs: {},
+    } as unknown as BoardSnapshot;
+    const html = renderBoardPage({ snapshot });
+    const embedded = html.match(
+      /<script type="application\/json" id="fenrir-snapshot">(.*?)<\/script>/,
+    )?.[1];
+    expect(embedded).toBeDefined();
+    expect(JSON.parse(embedded ?? "")).toEqual(snapshot);
+    expect(html.match(/<html\b/g)).toHaveLength(1);
   });
 });

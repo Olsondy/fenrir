@@ -333,7 +333,9 @@ interrupted (Ctrl+C) and needs no configuration: it works in any Git
 repository, from the main checkout, a linked worktree or a subdirectory, and
 shows an empty state when there are no runs.
 
-The page shows every run with its status and progress, and for the selected
+The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+
+For the selected
 run: the phase strip, anything waiting for the user, the tasks as a graph by
 owner and dependency, the task list (open work first), one lane per agent
 attempt with its model (or `vendor default`), token usage, cost and live activity, the run's files, the latest decisions (notes
@@ -387,7 +389,7 @@ project has a GitHub remote and `gh` is installed and logged in:
 - Specs are root issues with sub-issues; every issue in the tree is a
   ticket, a ticket with its own sub-issues shows their progress, and
   progress counts leaf tickets. Open issues with neither a parent nor
-  sub-issues are listed under "Unfiled". Specs closed in the last 30 days
+  sub-issues appear as tracking cards. Specs closed in the last 30 days
   follow the open ones.
 - Ticket status, first match: closed (`NOT_PLANNED` or `DUPLICATE` →
   `dropped`, else `done`); `ready-for-human` or `needs-info` →
@@ -402,7 +404,7 @@ project has a GitHub remote and `gh` is installed and logged in:
   else by the parent issue. Specs with more than 12 tickets open on the
   remaining work; "Show done" adds the rest.
 - Without a GitHub remote, without `gh`, or when `gh` is not logged in, the
-  rail says so in one line (the tooltip names the fix) and runs work as
+  Todo column says so in one line and runs work as
   before. Without a GitHub remote nothing is polled; a missing or logged-out
   `gh` is checked again every 5 minutes, so installing or logging in needs
   no restart. On GitHub errors the last synced specs stay and polling backs

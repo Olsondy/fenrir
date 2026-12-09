@@ -1,0 +1,400 @@
+/* The tracking board, the top bar and run titles (prototype kanban layer). No rail: the main column takes its place. */
+
+/* ---------- prototype: requirement board ---------- */
+.kentry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  font: 700 17px var(--sans);
+  color: var(--ink);
+  background: var(--card-paper);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  box-shadow: var(--shadow-cut);
+  transition:
+    transform 0.18s var(--spring),
+    box-shadow 0.18s,
+    border-radius 0.4s,
+    background 0.2s;
+}
+.kentry:hover {
+  transform: translate(-2px, -3px) rotate(-1deg);
+  box-shadow: var(--shadow-cut-lg);
+  border-radius: var(--r-btn-b);
+}
+.kentry[aria-current="true"] {
+  background: var(--tomato);
+  color: #fff8ee;
+}
+.kentry .kn,
+.khead .kn {
+  font: 700 12px var(--mono);
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  padding: 0 7px;
+}
+
+.top .kstat {
+  font: 12.5px var(--mono);
+  padding: 2px 10px;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  background: var(--card-paper);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.top .kstat b {
+  font-size: 14px;
+}
+.top .kstat.wait {
+  background: color-mix(in oklab, #fcc419 45%, var(--card-paper));
+}
+
+.kanban {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(168px, 1fr));
+  gap: 14px;
+  align-items: start;
+  overflow-x: auto;
+  padding: 4px 6px 18px;
+}
+.kcol {
+  min-width: 0;
+}
+.khead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 10px;
+  margin-bottom: 10px;
+  font: 700 19px var(--sans);
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+  filter: url(#sk-rough);
+}
+.k-done .khead {
+  color: var(--text-2);
+  border-bottom-color: color-mix(in oklab, var(--ink) 45%, transparent);
+}
+.kbody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kempty {
+  color: var(--text-3);
+  text-align: center;
+  padding: 10px 0;
+}
+.kmore {
+  border: 2px dashed color-mix(in oklab, var(--ink) 50%, transparent);
+  background: none;
+  border-radius: var(--r-b);
+  padding: 6px;
+  cursor: pointer;
+  font: 600 12.5px var(--sans);
+  color: var(--text-2);
+}
+
+.kcard {
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--card-paper);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-a);
+  box-shadow: var(--shadow-cut);
+  transition:
+    transform 0.35s var(--spring),
+    box-shadow 0.35s,
+    border-radius 0.5s;
+}
+.kcard:hover {
+  transform: translateY(-4px) rotate(-0.6deg);
+  box-shadow: var(--shadow-cut-lg);
+  border-radius: var(--r-b);
+}
+.kcard.wait {
+  background: color-mix(in oklab, #fcc419 24%, var(--card-paper));
+}
+.kcard.s-running {
+  background: color-mix(in oklab, var(--sky) 45%, var(--card-paper));
+}
+.kcard.sel {
+  outline: 3px solid var(--tomato);
+  outline-offset: 2px;
+}
+.k-done .kcard {
+  box-shadow: none;
+  border-color: color-mix(in oklab, var(--ink) 40%, transparent);
+}
+.k-done .kcard .ktitle {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.k-todo .kcard {
+  border-style: dashed;
+  box-shadow: none;
+}
+.krow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.knum {
+  font: 700 12px var(--mono);
+  color: var(--cobalt);
+}
+.knum.run {
+  color: var(--text-3);
+  font-family: var(--sans);
+}
+.krow .tok {
+  margin-left: auto;
+  font-size: 11px;
+}
+.ktitle {
+  font: 600 13.5px / 1.35 var(--body, system-ui);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.krun {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.krun .mono {
+  font-family: var(--mono);
+}
+.kmeter {
+  flex: 1;
+  min-width: 36px;
+  height: 6px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.kmeter i {
+  display: block;
+  height: 100%;
+  background: #2f9e44;
+}
+.kagent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  border-radius: var(--r-b);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+.kagent.live {
+  background: color-mix(in oklab, var(--sky) 60%, transparent);
+}
+.kagent .pulse {
+  background: var(--cobalt);
+}
+.kagent .model {
+  font: 11px var(--mono);
+  padding: 0 5px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  background: var(--card-paper);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kagent .tk {
+  margin-left: auto;
+}
+.klabels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.klabels .chip {
+  font: 11px var(--mono);
+  padding: 0 6px;
+  border: 1.5px solid color-mix(in oklab, var(--ink) 50%, transparent);
+  border-radius: 999px;
+}
+.dock-body .detail .tool {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  text-decoration: none;
+}
+.name.rt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: normal;
+}
+.name.rt .rt-issue {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.name.rt .rt-run {
+  font: 11.5px var(--mono);
+  color: var(--text-3);
+  font-weight: 400;
+}
+.run-card .name.rt {
+  font-size: 14px;
+}
+.top h1.name.rt {
+  font-size: 26px;
+}
+.top h1.name.rt .rt-run {
+  font-size: 13px;
+}
+
+.gbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px 4px;
+  min-width: 0;
+}
+.gbrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.gbrand b {
+  font: 700 18px var(--sans);
+}
+.gbrand .project {
+  margin-left: 6px;
+}
+.gcrumb {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: 700 15px var(--sans);
+  color: var(--cobalt);
+  padding: 2px 4px;
+  border-radius: var(--r-btn-a);
+}
+.gcrumb:hover {
+  background: color-mix(in oklab, var(--sky) 50%, transparent);
+}
+.gcrumb.here {
+  color: var(--ink);
+  cursor: default;
+}
+.gsep {
+  color: var(--text-3);
+}
+.gcur {
+  font: 600 14px var(--sans);
+  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gfill {
+  flex: 1;
+}
+.gwait {
+  cursor: pointer;
+  font: 600 13px var(--sans);
+  padding: 3px 12px;
+  color: var(--ink);
+  background: color-mix(in oklab, #fcc419 45%, var(--card-paper));
+  border: 2px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  box-shadow: var(--shadow-cut);
+  transition:
+    transform 0.18s var(--spring),
+    box-shadow 0.18s;
+}
+.gwait:hover {
+  transform: translate(-2px, -3px) rotate(-1deg);
+  box-shadow: var(--shadow-cut-lg);
+}
+.gconn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.kanban {
+  grid-template-columns: repeat(6, minmax(190px, 1fr));
+}
+.gbrand {
+  flex-wrap: nowrap;
+}
+.gbrand svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.gbrand .project {
+  margin: 0 0 0 4px;
+  max-width: none;
+}
+.gbrand .project > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 12px var(--mono);
+  color: var(--text-2);
+}
+.gbrand .project svg {
+  width: 13px;
+  height: 13px;
+}
+a.kcard {
+  text-decoration: none;
+}
+.kgh {
+  margin-left: auto;
+  font: 11px var(--mono);
+  color: var(--text-3);
+}
+a.kcard:hover .kgh {
+  color: var(--cobalt);
+}
+.khead .kgh {
+  margin: 0 auto 0 8px;
+  font: 11px var(--mono);
+  color: var(--text-3);
+  filter: none;
+}
+
+/* Page frame without the rail: top bar, then the routed view. */
+.app {
+  display: block;
+}
+.app > .gbar {
+  margin-bottom: 14px;
+}
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}

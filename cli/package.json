@@ -25,10 +25,11 @@
   ],
   "scripts": {
     "lint": "biome check .",
-    "type-check": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run",
-    "build": "tsc",
-    "prepack": "pnpm build"
+    "type-check": "pnpm build:ui && tsc --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.board-ui.json",
+    "test": "pnpm build:ui && vitest run",
+    "build": "pnpm build:ui && tsc",
+    "prepack": "pnpm build",
+    "build:ui": "node scripts/build-board-ui.mjs"
   },
   "dependencies": {
     "commander": "^14.0.3",
@@ -38,6 +39,8 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "preact": "^11.3.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
