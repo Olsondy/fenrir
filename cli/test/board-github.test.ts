@@ -228,6 +228,7 @@ describe("GitHubTracker", () => {
         },
         specs: [],
         loose: [],
+        issues: [],
         details: new Map(),
       });
     }
@@ -247,6 +248,7 @@ describe("GitHubTracker", () => {
     });
     expect(first.specs.map((entry) => entry.number)).toEqual([10]);
     expect(first.loose.map((entry) => entry.number)).toEqual([90, 91]);
+    expect(first.issues.map((entry) => entry.number)).toEqual([90, 91]);
     expect(first.details.get(10)?.tasks[0]).toMatchObject({
       id: "#11",
       status: "ready",
@@ -273,6 +275,110 @@ describe("GitHubTracker", () => {
     expect(query).toContain(
       "closedByPullRequestsReferences(first: 5, includeClosedPrs: true)",
     );
+    expect(query).toContain("number state headRefName");
+  });
+
+  it("lists root leaf issues with PR branches and excludes old closures and sub-issues", async () => {
+    const { fake, tracker } = setup();
+    populate(fake);
+    fake.open.push(
+      issue(92, {
+        updatedAt: changedAt,
+        labels: { nodes: [{ name: "enhancement" }] },
+        closedByPullRequestsReferences: {
+          nodes: [
+            { number: 101, state: "OPEN", headRefName: "feat/garden" },
+            { number: 102, state: "MERGED", headRefName: "feat/orchard" },
+            { number: 103, state: "CLOSED", headRefName: "feat/abandoned" },
+            { number: 104, state: "MERGED", headRefName: null },
+            { number: 105, state: "OPEN" },
+          ],
+        },
+      }),
+    );
+    fake.closed = [
+      issue(80, {
+        state: "CLOSED",
+        closedAt: "2026-06-20T12:00:00.000Z",
+        updatedAt: changedAt,
+      }),
+      issue(81, { state: "CLOSED", closedAt: "2026-05-31T12:00:00.000Z" }),
+      issue(82, { state: "CLOSED", closedAt: "2026-05-31T11:59:59.999Z" }),
+      issue(83, { state: "CLOSED", closedAt: start, parent: { number: 10 } }),
+    ];
+    const result = await tracker.poll();
+    expect(result.status.state).toBe("ok");
+    expect(result.issues.map((entry) => entry.number)).toEqual([
+      80, 90, 92, 81, 91,
+    ]);
+    expect(result.issues.find((entry) => entry.number === 92)).toEqual({
+      number: 92,
+      title: "Garden task 92",
+      url: "https://github.com/acme/garden/issues/92",
+      state: "open",
+      labels: ["enhancement"],
+      updated_at: changedAt,
+      closed_at: null,
+      prs: [
+        { number: 101, state: "open", head_ref: "feat/garden" },
+        { number: 102, state: "merged", head_ref: "feat/orchard" },
+        { number: 103, state: "closed", head_ref: "feat/abandoned" },
+        { number: 104, state: "merged", head_ref: null },
+        { number: 105, state: "open", head_ref: null },
+      ],
+    });
+    expect(result.issues.find((entry) => entry.number === 80)).toMatchObject({
+      state: "closed",
+      closed_at: "2026-06-20T12:00:00.000Z",
+      updated_at: changedAt,
+    });
+    expect(result.loose.map((entry) => entry.number)).toEqual([90, 92, 91]);
+    expect(result.specs.map((entry) => entry.number)).toEqual([10]);
+    const query = fake.requests("list")[0]?.query ?? "";
+    expect(
+      query.match(
+        /closedByPullRequestsReferences\(first: 5, includeClosedPrs: true\)/g,
+      ),
+    ).toHaveLength(2);
+    expect(query.match(/number state headRefName/g)).toHaveLength(2);
+  });
+
+  it.each([
+    "https://example.com/acme/garden/issues/90",
+    "https://github.com.example/acme/garden/issues/90",
+    "http://github.com/acme/garden/issues/90",
+  ])("rejects an issue URL using the loose issue rule: %s", async (url) => {
+    const { fake, tracker } = setup();
+    fake.open = [issue(90, { url })];
+    const result = await tracker.poll();
+    expect(result.issues[0]?.url).toBe("");
+    expect(result.loose[0]?.url).toBe("");
+  });
+
+  it("keeps root PR branches on specs and preserves sub-issue PRs", async () => {
+    const { fake, tracker } = setup();
+    const child = issue(11, {
+      parent: { number: 10 },
+      closedByPullRequestsReferences: {
+        nodes: [
+          { number: 21, state: "OPEN", headRefName: "feat/garden-child" },
+        ],
+      },
+    });
+    const root = spec(10, [child]);
+    root.closedByPullRequestsReferences = {
+      nodes: [{ number: 20, state: "MERGED", headRefName: "feat/garden" }],
+    };
+    fake.open = [root, child];
+    fake.trees.set(10, root);
+    const result = await tracker.poll();
+    expect(result.specs[0]?.prs).toEqual([
+      { number: 20, state: "merged", head_ref: "feat/garden" },
+    ]);
+    expect(result.details.get(10)?.tasks[0]?.ticket?.prs).toEqual([
+      { number: 21, state: "open" },
+    ]);
+    expect(result.issues).toEqual([]);
   });
 
   it("refetches only the spec containing a changed descendant and only its changed comments", async () => {
@@ -500,6 +606,12 @@ describe("GitHubTracker", () => {
     expect(result.loose.map((entry) => entry.number)).toEqual([
       100, 101, 102, 103, 104,
     ]);
+    expect(result.issues.map((entry) => entry.number)).toEqual([
+      100, 101, 102, 103, 104,
+    ]);
+    for (const request of fake.requests("list")) {
+      expect(request.query).toContain("headRefName");
+    }
     expect(result.specs).toMatchObject([
       { number: 70, state: "closed", status: "done" },
     ]);
@@ -529,6 +641,7 @@ describe("GitHubTracker", () => {
       });
       expect(failed.specs).toBe(good.specs);
       expect(failed.loose).toBe(good.loose);
+      expect(failed.issues).toBe(good.issues);
       expect(failed.details).toBe(good.details);
       expect(JSON.stringify(failed.status)).not.toContain("private");
       const calls = fake.calls.length;
@@ -552,6 +665,7 @@ describe("GitHubTracker", () => {
         status: { state, synced_at: null },
         specs: [],
         loose: [],
+        issues: [],
         details: new Map(),
       });
     },
@@ -638,6 +752,7 @@ describe("GitHubTracker", () => {
     expect(removed.specs).toEqual([]);
     expect(removed.details.size).toBe(0);
     expect(removed.loose).toEqual([]);
+    expect(removed.issues).toEqual([]);
   });
 });
 

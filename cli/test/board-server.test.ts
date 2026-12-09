@@ -24,7 +24,7 @@ import {
   type TrackerSource,
 } from "../src/board/server.js";
 import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
-import type { RunDetail } from "../src/board/types.js";
+import type { BoardOverview, RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
 import { within } from "./helpers/timing.js";
@@ -224,6 +224,7 @@ function fakeTracker() {
         },
         specs: [spec.spec],
         loose: [],
+        issues: [],
         details: new Map([[7, spec]]),
       };
     },
@@ -281,6 +282,7 @@ describe("board specs", () => {
           },
           specs: [],
           loose: [],
+          issues: [],
           details: new Map(),
         };
       },
@@ -302,6 +304,33 @@ describe("board specs", () => {
 });
 
 describe("board server", () => {
+  it("serves tracking cards in six columns through the overview endpoint", async () => {
+    await start({ tracker: fakeTracker(), trackerPollMs: within(0.02) });
+    await events("/api/events?spec=7", (name) => name === "spec");
+    const response = await get("/api/overview");
+    expect(response.status).toBe(200);
+    const overview: BoardOverview = JSON.parse(response.body);
+    expect(overview.tracking).toMatchObject({
+      counts: { todo: 1, in_progress: 1, waiting: 0, done: 0 },
+      columns: {
+        todo: [{ key: "spec:7", run: null }],
+        plan: [{ key: "run:r1", spec: null }],
+        build: [],
+        review: [],
+        ship: [],
+        done: [],
+      },
+    });
+    expect(Object.keys(overview.tracking.columns)).toEqual([
+      "todo",
+      "plan",
+      "build",
+      "review",
+      "ship",
+      "done",
+    ]);
+  });
+
   it("serves the page with a strict policy and the run data as JSON", async () => {
     await start();
     const page = await get("/");

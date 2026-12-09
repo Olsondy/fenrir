@@ -4,6 +4,7 @@ import { resolveCommand } from "../run/command.js";
 import {
   buildSpecDetail,
   parseMarker,
+  prRefs,
   type RawIssue,
   sortSpecs,
   toLooseIssue,
@@ -190,13 +191,13 @@ const issueFields = `
   number title state stateReason url createdAt updatedAt closedAt
   labels(first: 10) { nodes { name } }
   subIssuesSummary { total completed }
+  closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
+    nodes { number state headRefName }
+  }
 `;
 const ticketFields = `${issueFields}
   assignees(first: 5) { nodes { login } }
   blockedBy(first: 10) { nodes { number state } }
-  closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-    nodes { number state }
-  }
 `;
 const pageInfo = "pageInfo { hasNextPage endCursor }";
 
@@ -254,6 +255,15 @@ function rawIssue(issue: GraphIssue, subIssues: RawIssue[] = []): RawIssue {
 
 function flatten(issue: RawIssue): RawIssue[] {
   return [issue, ...issue.subIssues.flatMap(flatten)];
+}
+
+function toIssueRef(issue: RawIssue): IssueRef {
+  return {
+    ...toLooseIssue(issue),
+    state: issue.state === "OPEN" ? "open" : "closed",
+    closed_at: issue.closedAt,
+    prs: prRefs(issue),
+  };
 }
 
 interface CachedTree {
@@ -570,8 +580,13 @@ export class GitHubTracker {
             (a, b) =>
               b.updated_at.localeCompare(a.updated_at) || a.number - b.number,
           ),
-        // Filled by task card 1B.
-        issues: [],
+        issues: roots
+          .filter((issue) => issue.subIssuesSummary.total === 0)
+          .map((issue) => toIssueRef(rawIssue(issue)))
+          .sort(
+            (a, b) =>
+              b.updated_at.localeCompare(a.updated_at) || a.number - b.number,
+          ),
         details,
       };
       // Commit all caches together, so a partial failure cannot poison the next poll.
