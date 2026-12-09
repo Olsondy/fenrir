@@ -333,7 +333,9 @@ interrupted (Ctrl+C) and needs no configuration: it works in any Git
 repository, from the main checkout, a linked worktree or a subdirectory, and
 shows an empty state when there are no runs.
 
-The page shows every run with its status and progress, and for the selected
+The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+
+For the selected
 run: the phase strip, anything waiting for the user, the tasks as a graph by
 owner and dependency, the task list (open work first), one lane per agent
 attempt with its model (or `vendor default`), token usage, cost and live activity, the run's files, the latest decisions (notes

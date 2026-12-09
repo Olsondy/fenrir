@@ -13,6 +13,26 @@ export interface Effect {
   start: number;
   dur: number;
 }
+export function stateKey(state: GraphState): string {
+  return JSON.stringify([[...state.tasks].sort(), [...state.reworks].sort()]);
+}
+export function effectAttrs(
+  base: string,
+  items: Effect[],
+  now: number,
+  key: string,
+  kinds: string[],
+): { class: string; style?: string } {
+  const item = items
+    .filter((entry) => entry.key === key && kinds.includes(entry.kind))
+    .at(-1);
+  return item
+    ? {
+        class: `${base} fx-${item.kind}`,
+        style: `--fx-delay:-${Math.round(now - item.start)}ms`,
+      }
+    : { class: base };
+}
 export function graphState(d: RunDetail): GraphState {
   return {
     tasks: new Map(

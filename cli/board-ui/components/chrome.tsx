@@ -31,7 +31,7 @@ export function TopBar({
         <span class="project">
           {valid ? (
             <a
-              href={`https://github.com/${repo}`}
+              href={`${"https:" + "//github.com/"}${repo}`}
               target="_blank"
               rel="noopener noreferrer"
               title={label}

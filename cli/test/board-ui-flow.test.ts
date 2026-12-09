@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { caption, flowSteps, replayCaption } from "../board-ui/flow/caption.js";
-import { diffEffects, graphState } from "../board-ui/flow/effects.js";
+import {
+  diffEffects,
+  effectAttrs,
+  graphState,
+  stateKey,
+} from "../board-ui/flow/effects.js";
 import { edgeState, layout } from "../board-ui/flow/layout.js";
 import { translator } from "../board-ui/lib/i18n.js";
 import type { BoardTask, RunDetail } from "../src/board/types.js";
@@ -89,5 +94,21 @@ describe("board flow", () => {
     d.flow_steps = [{ index: 1, at: "", type: "phase.marked", phase: "build" }];
     expect(flowSteps(d)[0]?.index).toBe(1);
     expect(replayCaption(d, 1, t, 0).text).toContain("Build");
+  });
+  it("keeps effect attributes tied to the running item's age", () => {
+    const state = graphState(detail([task("a", "host", [], 0)]));
+    expect(stateKey(state)).toContain("a");
+    expect(
+      effectAttrs(
+        "body",
+        [{ kind: "done", key: "a", start: 900, dur: 450 }],
+        1000,
+        "a",
+        ["done"],
+      ),
+    ).toEqual({ class: "body fx-done", style: "--fx-delay:-100ms" });
+    expect(effectAttrs("body", [], 1000, "a", ["done"])).toEqual({
+      class: "body",
+    });
   });
 });
