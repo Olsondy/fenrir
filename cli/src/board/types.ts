@@ -341,6 +341,8 @@ export interface SpecSummary {
   waiting: { id: string; title: string }[];
   updated_at: string;
   closed_at: string | null;
+  /** Pull requests that close the spec's root issue, for matching a run by branch. */
+  prs: IssueRef["prs"];
 }
 
 export interface LooseIssue {

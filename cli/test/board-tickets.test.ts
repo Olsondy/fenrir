@@ -322,6 +322,7 @@ describe("buildSpecDetail", () => {
       waiting: [{ id: "#30", title: "Garden task 30" }],
       updated_at: latest,
       closed_at: null,
+      prs: [],
     });
     expect(detail.summary).toEqual({
       id: "spec:10",
