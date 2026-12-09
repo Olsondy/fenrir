@@ -21,7 +21,11 @@ export interface RawIssue {
   labels: string[];
   assignees: string[];
   blockedBy: { number: number; state: "OPEN" | "CLOSED" }[];
-  prs: { number: number; state: "OPEN" | "MERGED" | "CLOSED" }[];
+  prs: {
+    number: number;
+    state: "OPEN" | "MERGED" | "CLOSED";
+    headRefName?: string | null;
+  }[];
   subIssuesSummary: { total: number; completed: number };
   subIssues: RawIssue[];
 }
@@ -269,6 +273,11 @@ export function buildSpecDetail(
       lanes: 0,
       warnings: [],
       usage: null,
+      title: null,
+      issues: [],
+      branches: [],
+      started_at: null,
+      latest_lane: null,
     },
     tasks: [...tasks].sort(
       (a, b) =>

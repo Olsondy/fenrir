@@ -9,6 +9,7 @@ import {
   toLooseIssue,
 } from "./tickets.js";
 import type {
+  IssueRef,
   LooseIssue,
   SpecDetail,
   SpecSummary,
@@ -269,6 +270,8 @@ export interface TrackerSnapshot {
   status: TrackerStatus;
   specs: SpecSummary[];
   loose: LooseIssue[];
+  /** Root issues without sub-issues, open or closed in the last 30 days, for tracking. */
+  issues: IssueRef[];
   details: ReadonlyMap<number, SpecDetail>;
 }
 
@@ -286,6 +289,7 @@ export class GitHubTracker {
     status: { state: "loading", repo: null, synced_at: null, error: null },
     specs: [],
     loose: [],
+    issues: [],
     details: new Map(),
   };
 
@@ -502,6 +506,7 @@ export class GitHubTracker {
           },
           specs: [],
           loose: [],
+          issues: [],
           details: new Map(),
         };
         return this.snapshot;
@@ -565,6 +570,8 @@ export class GitHubTracker {
             (a, b) =>
               b.updated_at.localeCompare(a.updated_at) || a.number - b.number,
           ),
+        // Filled by task card 1B.
+        issues: [],
         details,
       };
       // Commit all caches together, so a partial failure cannot poison the next poll.

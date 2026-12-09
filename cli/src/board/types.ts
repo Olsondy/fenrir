@@ -188,6 +188,26 @@ export interface RunSummary {
   warnings: BoardMessage[];
   /** Tokens and cost added over all lanes; null when no lane reported usage. */
   usage: RunUsage | null;
+  /** The requirement title the host recorded (`mark --title`); null without one. */
+  title: string | null;
+  /** Issues the host recorded (`mark --issue`), ascending; empty without any. */
+  issues: number[];
+  /** Branches agents were dispatched on, in first-use order; used to find a PR. */
+  branches: string[];
+  /** Time of the first event, else the earliest run.json agent start. */
+  started_at: string | null;
+  /** The newest live lane, else the newest lane; null without lanes. */
+  latest_lane: RunLaneSummary | null;
+}
+
+/** A lane in a run summary, enough for a board card. */
+export interface RunLaneSummary {
+  role: string;
+  kind: AgentKind;
+  model: string | null;
+  model_source: "agent" | "config" | null;
+  status: LaneStatus;
+  started_at: string | null;
 }
 
 /** Text for the page as a code and its values; the page translates it. Never raw tool output. */
@@ -227,6 +247,64 @@ export interface BoardOverview {
   specs: SpecSummary[];
   /** Open issues with neither a parent nor sub-issues, newest update first. */
   loose: LooseIssue[];
+  /** Requirements by column, for the tracking board. */
+  tracking: TrackingBoard;
+}
+
+// ---------- tracking board ----------
+
+/** A root issue without sub-issues, open or closed in the last 30 days. */
+export interface IssueRef {
+  number: number;
+  title: string;
+  /** `https://github.com/...` only. */
+  url: string;
+  state: "open" | "closed";
+  labels: string[];
+  updated_at: string;
+  closed_at: string | null;
+  /** Pull requests that close it, with their head branch (null when GitHub has none). */
+  prs: {
+    number: number;
+    state: "open" | "merged" | "closed";
+    head_ref: string | null;
+  }[];
+}
+
+export type TrackingColumn =
+  | "todo"
+  | "plan"
+  | "build"
+  | "review"
+  | "ship"
+  | "done";
+
+/** One card: a run (with all its issues), else a spec, else an issue. */
+export interface TrackingCard {
+  /** `run:<id>`, `spec:<n>` or `issue:<n>`. */
+  key: string;
+  column: TrackingColumn;
+  /** The run's recorded title, else its first issue's title, else the run id. */
+  title: string;
+  waiting: boolean;
+  waiting_items: { id: string; title: string }[];
+  /** Issues the card stands for; a title is null when the issue is not listed. */
+  issues: {
+    number: number;
+    title: string | null;
+    url: string | null;
+    state: "open" | "closed" | null;
+  }[];
+  run: RunSummary | null;
+  /** The spec this card stands for or belongs to; with a run the card opens the run. */
+  spec: SpecSummary | null;
+  updated_at: string | null;
+}
+
+export interface TrackingBoard {
+  counts: { todo: number; in_progress: number; waiting: number; done: number };
+  /** Every card once; waiting cards first in each column, then newest update. */
+  columns: Record<TrackingColumn, TrackingCard[]>;
 }
 
 // ---------- GitHub tickets ----------

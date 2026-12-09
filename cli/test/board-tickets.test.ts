@@ -334,6 +334,11 @@ describe("buildSpecDetail", () => {
       lanes: 0,
       warnings: [],
       usage: null,
+      title: null,
+      issues: [],
+      branches: [],
+      started_at: null,
+      latest_lane: null,
     });
     expect(detail).toMatchObject({
       phases: [],

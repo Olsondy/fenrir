@@ -11,6 +11,7 @@ import {
   type PhaseEntry,
   type ReworkRecord,
   type RunDetail,
+  type RunLaneSummary,
   type RunSnapshot,
   type RunStatus,
   type RunSummary,
@@ -299,6 +300,48 @@ function flowSteps(events: readonly RunEvent[]): FlowStep[] {
   return steps;
 }
 
+/** The requirement the host recorded with `mark --title / --issue`; the latest that names one wins. */
+function requirement(events: readonly RunEvent[]) {
+  let title: string | null = null;
+  let issues: number[] = [];
+  const branches: string[] = [];
+  for (const event of events) {
+    if (event.type === "phase.marked") {
+      if (event.title !== undefined) title = event.title;
+      if (event.issues !== undefined) {
+        issues = [...new Set(event.issues)].sort((a, b) => a - b);
+      }
+    } else if (
+      event.type === "agent.dispatched" &&
+      !branches.includes(event.branch)
+    ) {
+      branches.push(event.branch);
+    }
+  }
+  return { title, issues, branches };
+}
+
+function oldest(times: readonly string[]): string | null {
+  return [...times].sort()[0] ?? null;
+}
+
+/** The newest live lane, else the newest lane. */
+function latestLane(lanes: readonly AgentLane[]): RunLaneSummary | null {
+  const live = lanes.filter(
+    (lane) => lane.status === "running" || lane.status === "starting",
+  );
+  const lane = live.at(-1) ?? lanes.at(-1);
+  if (!lane) return null;
+  return {
+    role: lane.role,
+    kind: lane.kind,
+    model: lane.model,
+    model_source: lane.model_source,
+    status: lane.status,
+    started_at: lane.started_at,
+  };
+}
+
 export function buildRunDetail(
   snapshot: RunSnapshot,
   options?: { until?: number },
@@ -465,6 +508,13 @@ export function buildRunDetail(
       usage: sumUsage(
         lanes.flatMap((lane) => (lane.usage ? [lane.usage] : [])),
       ),
+      ...requirement(events),
+      started_at:
+        events[0]?.at ??
+        (limited
+          ? null
+          : oldest(snapshot.run?.agents.map((a) => a.started_at) ?? [])),
+      latest_lane: latestLane(lanes),
     },
     phases,
     tasks,

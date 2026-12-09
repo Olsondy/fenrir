@@ -16,6 +16,7 @@ import {
   RunReader,
   readRunFile,
 } from "./reader.js";
+import { buildTrackingBoard } from "./tracking.js";
 import type {
   BoardOverview,
   RunDetail,
@@ -118,6 +119,7 @@ class BoardState {
     status: loadingTracker,
     specs: [],
     loose: [],
+    issues: [],
     details: new Map(),
   };
   private readonly specJson = new Map<number, string>();
@@ -184,7 +186,8 @@ class BoardState {
       [...this.runs.values()].map((state) => state.detail.summary),
     );
     const project = basename(this.root);
-    const { status, specs, loose } = this.tracker;
+    const { status, specs, loose, issues } = this.tracker;
+    const tracking = buildTrackingBoard({ runs, specs, issues });
     const comparable = JSON.stringify({
       current: this.current,
       runs,
@@ -192,6 +195,7 @@ class BoardState {
       status,
       specs,
       loose,
+      tracking,
     });
     const changed = comparable !== this.overviewJson;
     if (changed || !this.overview) {
@@ -204,6 +208,7 @@ class BoardState {
         tracker: status,
         specs,
         loose,
+        tracking,
       };
     }
     return changed;
