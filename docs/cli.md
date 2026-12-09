@@ -220,7 +220,7 @@ reports the completion and prints a warning on stderr.
 ## Events, tasks and phases
 
 ```sh
-fenrir mark --run example plan
+fenrir mark --run example plan --issue 20 --title "Long agent inputs"
 fenrir task add --run example card-1 --title "Activity parsers" --owner worker --after plan
 fenrir task set --run example card-1 done --ref .fenrir/runs/example/receipts/1-parsers.md
 fenrir task set --run example review-1 dropped --note "Superseded by cycle 2"
@@ -244,7 +244,7 @@ state, agent state and the workflow phase are computed from it.
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
 | `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
-| `host` | `phase.marked` | `phase`, `note?` | `fenrir mark` |
+| `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?` | `fenrir mark` |
 
 Activity is the adapter's normalized view of the vendor stream (see
 [Agent adapters](#agent-adapters)): `kind` is `command`, `file_change`, `tool`
@@ -307,7 +307,11 @@ A task's status is the last of:
 - the status set by `fenrir task set`.
 
 **Phases.** `fenrir mark <phase>` records the workflow phase: `plan`,
-`signoff`, `build`, `review`, `ci` or `merge`.
+`signoff`, `build`, `review`, `ci` or `merge`. `--issue <n>` (repeatable)
+names the GitHub issues the run works on and `--title <text>` the
+requirement's title, both for the tracking board; numbers are positive
+integers, deduplicated and sorted, and a blank title is exit 1. The latest
+mark that carries a title or issues replaces the earlier value.
 
 `task` and `mark` take `--run <id>` or use `.fenrir/current-run`, and need no
 earlier dispatch: on a new run they create the run directory and event log but
@@ -410,7 +414,12 @@ disappeared is replaced. The language selector lists the languages the page
 ships; the server sends messages as codes, so they follow it.
 
 HTTP API (JSON unless noted): `GET /api/overview` (runs, specs, unfiled
-issues, tracker state); `GET /api/runs/<id>` (`?until=<n>` for the run as of
+issues, tracker state, and `tracking`: requirement cards in the columns
+`todo`, `plan`, `build`, `review`, `ship` and `done` with counts; a run's
+issues are those it recorded, else the issues whose closing PR comes from one
+of the run's branches; one card per run, then specs and issues without a run;
+run summaries carry `title`, `issues`, `branches`, `started_at` and
+`latest_lane`); `GET /api/runs/<id>` (`?until=<n>` for the run as of
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
 `config` or `null`) and `usage`, and `summary.usage` adds tokens and same-currency
 cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative

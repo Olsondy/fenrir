@@ -61,6 +61,7 @@ Write the host-authored files yourself. Copy an agent's output from the `final_m
 The event log shows the user where the work is and what is still open. The CLI records agent lifecycle and activity; you record tasks and phases.
 
 - Mark each phase when you enter it: `fenrir mark --run <id> <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
+- At `plan`, name the requirement for the board: `--title <text>` (in the user's language), and `--issue <n>` for each GitHub issue the run works on, when there is one.
 - Register a task before work on it starts: `fenrir task add --run <id> <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
   - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
   - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role).

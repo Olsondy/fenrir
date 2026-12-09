@@ -35,6 +35,23 @@ export interface TaskSetOptions {
 export interface MarkOptions {
   run?: string;
   note?: string;
+  /** GitHub issue numbers this run works on; repeatable. */
+  issue?: string[];
+  /** The requirement's title, shown on the tracking board. */
+  title?: string;
+}
+
+/** Issue numbers as given to `--issue`: positive integers, deduplicated and sorted. */
+function issueNumbers(values: readonly string[]): number[] {
+  const bad = values.filter((value) => !/^[1-9]\d{0,9}$/.test(value.trim()));
+  if (bad.length > 0) {
+    throw new Error(
+      `Invalid issue number "${bad[0]}". Use a GitHub issue number such as --issue 20.`,
+    );
+  }
+  return [...new Set(values.map((value) => Number(value.trim())))].sort(
+    (a, b) => a - b,
+  );
 }
 
 async function selectRun(root: string, run: string | undefined) {
@@ -188,6 +205,10 @@ export async function mark(
     );
   }
   const next: Phase = parsed.data;
+  const issues = issueNumbers(options.issue ?? []);
+  if (options.title !== undefined && !options.title.trim()) {
+    throw new Error("Provide a non-empty --title, or leave it out.");
+  }
   const { root } = await projectPaths(cwd);
   const run = await selectRun(root, options.run);
   await appendEvent(root, run, {
@@ -195,6 +216,8 @@ export async function mark(
     type: "phase.marked",
     phase: next,
     ...(options.note?.trim() ? { note: options.note } : {}),
+    ...(options.title !== undefined ? { title: options.title.trim() } : {}),
+    ...(issues.length > 0 ? { issues } : {}),
   });
   return `Run ${run} is in phase ${next}.`;
 }
