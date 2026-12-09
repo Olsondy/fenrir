@@ -1,0 +1,63 @@
+import type { Translate } from "./i18n.js";
+export function dur(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "–";
+  const sec = Math.round(ms / 1000),
+    m = Math.floor(sec / 60),
+    hr = Math.floor(m / 60);
+  return hr
+    ? `${hr}h ${m % 60}m`
+    : m
+      ? `${m}m ${String(sec % 60).padStart(2, "0")}s`
+      : `${sec}s`;
+}
+export function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+export function short(text: string, n: number): string {
+  return text.length > n ? `${text.slice(0, n - 1)}…` : text;
+}
+export function fit(text: string, units: number): string {
+  let used = 0,
+    out = "";
+  for (const ch of text) {
+    const width = (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1;
+    if (used + width > units - 1) return `${out}…`;
+    out += ch;
+    used += width;
+  }
+  return out;
+}
+export function ago(iso: string | null, now: number, tr: Translate): string {
+  if (!iso) return "–";
+  const d = (now - Date.parse(iso)) / 1000;
+  if (d < 60) return tr("ago.now");
+  if (d < 3600) return tr("ago.m", { n: Math.floor(d / 60) });
+  if (d < 86400) return tr("ago.h", { n: Math.floor(d / 3600) });
+  return tr("ago.d", { n: Math.floor(d / 86400) });
+}
+export function tokens(n: number): string {
+  return n >= 1e6
+    ? `${(n / 1e6).toFixed(1)}M`
+    : n >= 1e3
+      ? `${Math.round(n / 1e3)}k`
+      : String(n);
+}
+export function money(cost: { amount: number; currency: string }): string {
+  return cost.currency === "USD"
+    ? `$${cost.amount.toFixed(2)}`
+    : `${cost.amount.toFixed(2)} ${cost.currency}`;
+}
+export function tidy(text: string): string {
+  const parts = text.split(/[\\/]/);
+  if (parts.length <= 3) return text;
+  const match = /[\\/]/.exec(text);
+  return `…/${parts.slice(-2).join(match?.[0] ?? "/")}`;
+}
+export function githubUrl(url: string | null | undefined): string | null {
+  return url?.startsWith("https://github.com/") ? url : null;
+}

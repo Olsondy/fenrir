@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import { dur, githubUrl, money, tidy, tokens } from "../board-ui/lib/format.js";
+
+describe("board formatting", () => {
+  it("formats durations, usage, paths and links", () => {
+    expect(dur(65000)).toBe("1m 05s");
+    expect(dur(-1)).toBe("–");
+    expect(tokens(1800000)).toBe("1.8M");
+    expect(tokens(238000)).toBe("238k");
+    expect(tokens(950)).toBe("950");
+    expect(money({ amount: 0.25, currency: "USD" })).toBe("$0.25");
+    expect(money({ amount: 0.25, currency: "EUR" })).toBe("0.25 EUR");
+    expect(tidy("D:\\a\\b\\c\\d.ts")).toBe("…/c\\d.ts");
+    expect(tidy("/a/b/c/d.ts")).toBe("…/c/d.ts");
+    expect(githubUrl("https://github.com/a/b")).toBe("https://github.com/a/b");
+    expect(githubUrl("https://example.com")).toBeNull();
+  });
+});
