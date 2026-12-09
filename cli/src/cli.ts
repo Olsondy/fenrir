@@ -91,6 +91,13 @@ program
     "Record the workflow phase: plan, signoff, build, review, ci or merge",
   )
   .option("--note <text>", "Context for the phase change")
+  .option(
+    "--issue <n>",
+    "GitHub issue this run works on (repeat for several)",
+    collect,
+    [],
+  )
+  .option("--title <text>", "The requirement's title for the tracking board")
   .option("--run <id>", "Run id (defaults to the current run)")
   .action(async (phase: string, options) =>
     console.log(await mark(phase, options)),

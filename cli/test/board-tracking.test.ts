@@ -1,0 +1,519 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildTrackingBoard,
+  type TrackingInput,
+} from "../src/board/tracking.js";
+import type {
+  IssueRef,
+  RunSummary,
+  SpecSummary,
+  TaskCounts,
+  TrackingBoard,
+} from "../src/board/types.js";
+
+const earlier = "2026-06-01T12:00:00.000Z";
+const later = "2026-06-02T12:00:00.000Z";
+const waiting = [{ id: "approve", title: "Approve garden plan" }];
+
+function counts(): TaskCounts {
+  return {
+    total: 0,
+    done: 0,
+    open: 0,
+    waiting_user: 0,
+    running: 0,
+    checking: 0,
+    rework: 0,
+    failed: 0,
+    ready: 0,
+    planned: 0,
+    dropped: 0,
+  };
+}
+
+function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
+  return {
+    id,
+    title: null,
+    issues: [],
+    branches: [],
+    status: "active",
+    phase: "build",
+    counts: counts(),
+    active_agents: 0,
+    lanes: 0,
+    waiting: [],
+    updated_at: earlier,
+    started_at: earlier,
+    latest_lane: null,
+    warnings: [],
+    usage: null,
+    ...extra,
+  };
+}
+
+function issue(number: number, extra: Partial<IssueRef> = {}): IssueRef {
+  return {
+    number,
+    title: `Garden issue ${number}`,
+    url: `https://github.com/acme/garden/issues/${number}`,
+    state: "open",
+    labels: [],
+    updated_at: earlier,
+    closed_at: null,
+    prs: [],
+    ...extra,
+  };
+}
+
+function spec(number: number, extra: Partial<SpecSummary> = {}): SpecSummary {
+  return {
+    number,
+    title: `Garden spec ${number}`,
+    url: `https://github.com/acme/garden/issues/${number}`,
+    state: "open",
+    status: "idle",
+    progress: { done: 0, total: 1 },
+    counts: counts(),
+    waiting: [],
+    updated_at: earlier,
+    closed_at: null,
+    prs: [],
+    ...extra,
+  };
+}
+
+function board(extra: Partial<TrackingInput> = {}) {
+  return buildTrackingBoard({ runs: [], specs: [], issues: [], ...extra });
+}
+
+function cards(result: TrackingBoard) {
+  return Object.values(result.columns).flat();
+}
+
+function freeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    Object.freeze(value);
+    for (const child of Object.values(value)) freeze(child);
+  }
+  return value;
+}
+
+describe("buildTrackingBoard", () => {
+  it("combines explicit issues into one run card, sorted and deduplicated", () => {
+    const gardenRun = run("garden", { issues: [12, 11, 12] });
+    const first = issue(11);
+    const second = issue(12);
+    const result = board({ runs: [gardenRun], issues: [second, first] });
+    expect(cards(result)).toEqual([
+      {
+        key: "run:garden",
+        column: "build",
+        title: first.title,
+        waiting: false,
+        waiting_items: [],
+        issues: [first, second].map(({ number, title, url, state }) => ({
+          number,
+          title,
+          url,
+          state,
+        })),
+        run: gardenRun,
+        spec: null,
+        updated_at: earlier,
+      },
+    ]);
+  });
+
+  it("falls back to every matching open or merged PR, excluding closed PRs and missing branches", () => {
+    const issues = [
+      issue(11, {
+        prs: [{ number: 21, state: "merged", head_ref: "feat/garden" }],
+      }),
+      issue(12, {
+        prs: [{ number: 22, state: "open", head_ref: "feat/garden" }],
+      }),
+      issue(13, {
+        prs: [{ number: 23, state: "closed", head_ref: "feat/garden" }],
+      }),
+      issue(14, {
+        prs: [{ number: 24, state: "open", head_ref: "feat/orchard" }],
+      }),
+      issue(15, { prs: [{ number: 25, state: "merged", head_ref: null }] }),
+    ];
+    const result = board({
+      runs: [run("garden", { branches: ["feat/garden"] })],
+      issues,
+    });
+    expect(
+      result.columns.build[0]?.issues.map((entry) => entry.number),
+    ).toEqual([11, 12]);
+    expect(result.columns.todo.map((card) => card.key)).toEqual([
+      "issue:13",
+      "issue:14",
+      "issue:15",
+    ]);
+  });
+
+  it("uses explicit links instead of adding branch matches", () => {
+    const result = board({
+      runs: [run("garden", { issues: [11], branches: ["feat/garden"] })],
+      issues: [
+        issue(11),
+        issue(12, {
+          prs: [{ number: 22, state: "open", head_ref: "feat/garden" }],
+        }),
+      ],
+    });
+    expect(
+      result.columns.build[0]?.issues.map((entry) => entry.number),
+    ).toEqual([11]);
+    expect(result.columns.todo[0]?.key).toBe("issue:12");
+  });
+
+  it.each(["Garden redesign", null])(
+    "titles an unlinked run from its title (%s), else its id",
+    (title) => {
+      const result = board({ runs: [run("garden", { title })] });
+      expect(cards(result)[0]).toMatchObject({
+        key: "run:garden",
+        title: title ?? "garden",
+        issues: [],
+      });
+    },
+  );
+
+  it("prefers the run title over a linked issue title", () => {
+    expect(
+      cards(
+        board({
+          runs: [run("garden", { title: "Garden redesign", issues: [11] })],
+          issues: [issue(11)],
+        }),
+      )[0]?.title,
+    ).toBe("Garden redesign");
+  });
+
+  it.each([true, false])(
+    "links a spec to a run using explicit issues (%s) or a PR branch",
+    (explicit) => {
+      const gardenSpec = spec(10, {
+        prs: [{ number: 20, state: "merged", head_ref: "feat/garden" }],
+      });
+      const result = board({
+        runs: [
+          run("garden", {
+            issues: explicit ? [10] : [],
+            branches: ["feat/garden"],
+          }),
+        ],
+        specs: [gardenSpec],
+      });
+      expect(cards(result)).toHaveLength(1);
+      expect(cards(result)[0]).toMatchObject({
+        key: "run:garden",
+        title: gardenSpec.title,
+        spec: gardenSpec,
+        issues: [{ number: 10, state: "open" }],
+      });
+    },
+  );
+
+  it("sets the first linked spec in ascending issue order", () => {
+    const first = spec(10);
+    const result = board({
+      runs: [run("garden", { issues: [20, 10] })],
+      specs: [spec(20), first],
+    });
+    expect(cards(result)[0]?.spec).toEqual(first);
+  });
+
+  it.each([
+    ["open", "idle", "todo"],
+    ["open", "active", "build"],
+    ["open", "failed", "build"],
+    ["closed", "done", "done"],
+  ] as const)(
+    "places an unlinked %s, %s spec in %s",
+    (state, status, column) => {
+      const gardenSpec = spec(10, {
+        state,
+        status,
+        closed_at: state === "closed" ? later : null,
+      });
+      expect(cards(board({ specs: [gardenSpec] }))[0]).toEqual({
+        key: "spec:10",
+        column,
+        title: gardenSpec.title,
+        waiting: false,
+        waiting_items: [],
+        issues: [
+          { number: 10, title: gardenSpec.title, url: gardenSpec.url, state },
+        ],
+        spec: gardenSpec,
+        run: null,
+        updated_at: state === "closed" ? later : earlier,
+      });
+    },
+  );
+
+  it.each([
+    [null, "plan"],
+    ["plan", "plan"],
+    ["signoff", "plan"],
+    ["build", "build"],
+    ["review", "review"],
+    ["ci", "ship"],
+    ["merge", "ship"],
+  ] as const)("maps phase %s to %s", (phase, column) => {
+    expect(cards(board({ runs: [run("garden", { phase })] }))[0]?.column).toBe(
+      column,
+    );
+  });
+
+  it("finishes a done run even with open issues, and a run whose linked issues are all closed", () => {
+    const result = board({
+      runs: [
+        run("finished", { status: "done", issues: [11] }),
+        run("closed", { issues: [12, 13] }),
+      ],
+      issues: [
+        issue(11),
+        issue(12, { state: "closed", closed_at: later }),
+        issue(13, { state: "closed", closed_at: later }),
+      ],
+    });
+    expect(result.columns.done.map((card) => card.key)).toEqual([
+      "run:closed",
+      "run:finished",
+    ]);
+    expect(result.columns.done.map((card) => card.updated_at)).toEqual([
+      earlier,
+      earlier,
+    ]);
+  });
+
+  it("does not finish a run with unknown or open linked issues", () => {
+    const result = board({
+      runs: [
+        run("unknown", { issues: [11, 99] }),
+        run("open", { issues: [12, 13] }),
+      ],
+      issues: [
+        issue(11, { state: "closed" }),
+        issue(12, { state: "closed" }),
+        issue(13),
+      ],
+    });
+    expect(result.columns.done).toEqual([]);
+    expect(result.columns.build).toHaveLength(2);
+  });
+
+  it("keeps an unknown linked issue with null metadata and uses the next known title", () => {
+    const result = board({
+      runs: [
+        run("garden", { issues: [1, 11] }),
+        run("unknown", { issues: [99] }),
+      ],
+      issues: [issue(11)],
+    });
+    expect(
+      result.columns.build.find((card) => card.key === "run:garden"),
+    ).toMatchObject({
+      title: "Garden issue 11",
+      issues: [
+        { number: 1, title: null, url: null, state: null },
+        { number: 11 },
+      ],
+    });
+    expect(
+      result.columns.build.find((card) => card.key === "run:unknown"),
+    ).toMatchObject({
+      title: "unknown",
+      issues: [{ number: 99, title: null }],
+    });
+  });
+
+  it("pins a waiting run before a newer active run and counts it", () => {
+    const result = board({
+      runs: [
+        run("newer", { updated_at: later }),
+        run("waiting", { status: "waiting-user", waiting }),
+      ],
+    });
+    expect(result.columns.build.map((card) => card.key)).toEqual([
+      "run:waiting",
+      "run:newer",
+    ]);
+    expect(result.columns.build[0]).toMatchObject({
+      waiting: true,
+      waiting_items: waiting,
+    });
+    expect(result.counts).toEqual({
+      todo: 0,
+      in_progress: 2,
+      waiting: 1,
+      done: 0,
+    });
+  });
+
+  it("derives spec waiting from its waiting items and never waits in done", () => {
+    const result = board({
+      runs: [run("closed", { status: "waiting-user", waiting, issues: [11] })],
+      issues: [issue(11, { state: "closed" })],
+      specs: [
+        spec(10, { status: "active", waiting }),
+        spec(20, { state: "closed", waiting, closed_at: later }),
+      ],
+    });
+    expect(result.columns.build[0]).toMatchObject({
+      key: "spec:10",
+      waiting: true,
+      waiting_items: waiting,
+    });
+    expect(result.columns.done.every((card) => !card.waiting)).toBe(true);
+    // Nothing to wait for is listed once a card is done.
+    expect(
+      result.columns.done.every((card) => card.waiting_items.length === 0),
+    ).toBe(true);
+    expect(result.counts).toEqual({
+      todo: 0,
+      in_progress: 1,
+      waiting: 1,
+      done: 2,
+    });
+  });
+
+  it("gives a contested issue and spec to the latest run, including explicit versus fallback links", () => {
+    const result = board({
+      runs: [
+        run("old", { issues: [10, 11] }),
+        run("new", { updated_at: later, branches: ["feat/garden"] }),
+      ],
+      issues: [
+        issue(11, {
+          prs: [{ number: 21, state: "open", head_ref: "feat/garden" }],
+        }),
+      ],
+      specs: [
+        spec(10, {
+          prs: [{ number: 20, state: "merged", head_ref: "feat/garden" }],
+        }),
+      ],
+    });
+    expect(cards(result)).toHaveLength(2);
+    expect(
+      result.columns.build.find((card) => card.key === "run:old"),
+    ).toMatchObject({ issues: [], spec: null });
+    expect(
+      result.columns.build.find((card) => card.key === "run:new"),
+    ).toMatchObject({
+      issues: [{ number: 10 }, { number: 11 }],
+      spec: { number: 10 },
+    });
+  });
+
+  it("breaks ownership ties by input order and treats null updates as oldest", () => {
+    const result = board({
+      runs: [
+        run("null", { issues: [11, 12], updated_at: null }),
+        run("z-first", { issues: [11] }),
+        run("a-second", { issues: [11] }),
+        run("null-second", { issues: [12], updated_at: null }),
+      ],
+      issues: [issue(11), issue(12)],
+    });
+    expect(
+      cards(result)
+        .find((card) => card.key === "run:z-first")
+        ?.issues.map((entry) => entry.number),
+    ).toEqual([11]);
+    expect(
+      cards(result)
+        .find((card) => card.key === "run:null")
+        ?.issues.map((entry) => entry.number),
+    ).toEqual([12]);
+    expect(
+      cards(result).find((card) => card.key === "run:a-second")?.issues,
+    ).toEqual([]);
+    expect(
+      cards(result).find((card) => card.key === "run:null-second")?.issues,
+    ).toEqual([]);
+  });
+
+  it("orders cards by newest update, null last, then key", () => {
+    const result = board({
+      runs: [
+        run("z-null", { updated_at: null }),
+        run("z-old"),
+        run("new", { updated_at: later }),
+        run("a-old"),
+        run("a-null", { updated_at: null }),
+      ],
+    });
+    expect(result.columns.build.map((card) => card.key)).toEqual([
+      "run:new",
+      "run:a-old",
+      "run:z-old",
+      "run:a-null",
+      "run:z-null",
+    ]);
+  });
+
+  it("uses closed_at for closed issue cards and updated_at for open ones", () => {
+    const result = board({
+      issues: [issue(11), issue(12, { state: "closed", closed_at: later })],
+    });
+    expect(result.columns.todo[0]).toMatchObject({
+      key: "issue:11",
+      updated_at: earlier,
+      waiting: false,
+      waiting_items: [],
+      run: null,
+      spec: null,
+    });
+    expect(result.columns.done[0]).toMatchObject({
+      key: "issue:12",
+      updated_at: later,
+      waiting: false,
+    });
+  });
+
+  it("counts all six columns and is deterministic without mutating input", () => {
+    const input: TrackingInput = freeze({
+      runs: [
+        run("plan", { phase: "plan" }),
+        run("build", { issues: [12], status: "waiting-user", waiting }),
+        run("review", { phase: "review" }),
+        run("ship", { phase: "ci" }),
+        run("done", { status: "done" }),
+      ],
+      specs: [spec(10), spec(20, { state: "closed", closed_at: later })],
+      issues: [issue(11), issue(12)],
+    });
+    const before = structuredClone(input);
+    const result = buildTrackingBoard(input);
+    expect(result.counts).toEqual({
+      todo: 2,
+      in_progress: 4,
+      waiting: 1,
+      done: 2,
+    });
+    expect(buildTrackingBoard(input)).toEqual(result);
+    expect(input).toEqual(before);
+  });
+
+  it("returns six empty columns and zero counts without inputs", () => {
+    expect(board()).toEqual({
+      columns: {
+        todo: [],
+        plan: [],
+        build: [],
+        review: [],
+        ship: [],
+        done: [],
+      },
+      counts: { todo: 0, in_progress: 0, waiting: 0, done: 0 },
+    });
+  });
+});

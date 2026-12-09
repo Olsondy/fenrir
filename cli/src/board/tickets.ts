@@ -2,6 +2,7 @@ import type { TaskStatus } from "../events/schema.js";
 import { countTasks, taskOrder } from "./model.js";
 import type {
   BoardTask,
+  IssueRef,
   LooseIssue,
   RunStatus,
   SpecDetail,
@@ -21,7 +22,11 @@ export interface RawIssue {
   labels: string[];
   assignees: string[];
   blockedBy: { number: number; state: "OPEN" | "CLOSED" }[];
-  prs: { number: number; state: "OPEN" | "MERGED" | "CLOSED" }[];
+  prs: {
+    number: number;
+    state: "OPEN" | "MERGED" | "CLOSED";
+    headRefName?: string | null;
+  }[];
   subIssuesSummary: { total: number; completed: number };
   subIssues: RawIssue[];
 }
@@ -255,6 +260,7 @@ export function buildSpecDetail(
         .sort()
         .at(-1) ?? root.updatedAt,
     closed_at: root.closedAt,
+    prs: prRefs(root),
   };
   return {
     spec,
@@ -269,6 +275,11 @@ export function buildSpecDetail(
       lanes: 0,
       warnings: [],
       usage: null,
+      title: null,
+      issues: [],
+      branches: [],
+      started_at: null,
+      latest_lane: null,
     },
     tasks: [...tasks].sort(
       (a, b) =>
@@ -286,6 +297,20 @@ export function buildSpecDetail(
     event_count: 0,
     as_of: null,
   };
+}
+
+/** The pull requests that close an issue, with their head branch, as the board shows them. */
+export function prRefs(issue: RawIssue): IssueRef["prs"] {
+  return issue.prs.map((pr) => ({
+    number: pr.number,
+    state:
+      pr.state === "OPEN"
+        ? "open"
+        : pr.state === "MERGED"
+          ? "merged"
+          : "closed",
+    head_ref: pr.headRefName ?? null,
+  }));
 }
 
 export function toLooseIssue(issue: RawIssue): LooseIssue {

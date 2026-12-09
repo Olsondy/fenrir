@@ -551,10 +551,43 @@ describe("task and mark commands", () => {
       () => mark("deploy", { run: "r" }, root),
       "Invalid phase",
     ],
+    [
+      "a non-numeric issue",
+      () => mark("plan", { run: "r", issue: ["20", "x"] }, root),
+      "Invalid issue number",
+    ],
+    [
+      "a zero issue",
+      () => mark("plan", { run: "r", issue: ["0"] }, root),
+      "Invalid issue number",
+    ],
+    [
+      "an empty title",
+      () => mark("plan", { run: "r", title: "  " }, root),
+      "non-empty --title",
+    ],
   ])("rejects %s", async (_name, call, message) => {
     await taskAdd("t", { run: "r", title: "t", owner: "host" }, root);
     await expect(call()).rejects.toThrow(message);
     expect(await readEvents(root, "r")).toHaveLength(1);
+  });
+
+  it("records the requirement's issues and title on the phase", async () => {
+    await mark(
+      "plan",
+      { run: "req", issue: ["37", "33", "37"], title: " Model and usage " },
+      root,
+    );
+    await mark("build", { run: "req" }, root);
+    const [plan, build] = await readEvents(root, "req");
+    expect(plan).toMatchObject({
+      type: "phase.marked",
+      phase: "plan",
+      issues: [33, 37],
+      title: "Model and usage",
+    });
+    expect(build).not.toHaveProperty("issues");
+    expect(build).not.toHaveProperty("title");
   });
 
   it("uses the current run and fails clearly without one", async () => {

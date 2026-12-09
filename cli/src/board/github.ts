@@ -4,11 +4,13 @@ import { resolveCommand } from "../run/command.js";
 import {
   buildSpecDetail,
   parseMarker,
+  prRefs,
   type RawIssue,
   sortSpecs,
   toLooseIssue,
 } from "./tickets.js";
 import type {
+  IssueRef,
   LooseIssue,
   SpecDetail,
   SpecSummary,
@@ -189,13 +191,13 @@ const issueFields = `
   number title state stateReason url createdAt updatedAt closedAt
   labels(first: 10) { nodes { name } }
   subIssuesSummary { total completed }
+  closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
+    nodes { number state headRefName }
+  }
 `;
 const ticketFields = `${issueFields}
   assignees(first: 5) { nodes { login } }
   blockedBy(first: 10) { nodes { number state } }
-  closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-    nodes { number state }
-  }
 `;
 const pageInfo = "pageInfo { hasNextPage endCursor }";
 
@@ -255,6 +257,15 @@ function flatten(issue: RawIssue): RawIssue[] {
   return [issue, ...issue.subIssues.flatMap(flatten)];
 }
 
+function toIssueRef(issue: RawIssue): IssueRef {
+  return {
+    ...toLooseIssue(issue),
+    state: issue.state === "OPEN" ? "open" : "closed",
+    closed_at: issue.closedAt,
+    prs: prRefs(issue),
+  };
+}
+
 interface CachedTree {
   root: RawIssue;
   fetchedAt: number;
@@ -269,6 +280,8 @@ export interface TrackerSnapshot {
   status: TrackerStatus;
   specs: SpecSummary[];
   loose: LooseIssue[];
+  /** Root issues without sub-issues, open or closed in the last 30 days, for tracking. */
+  issues: IssueRef[];
   details: ReadonlyMap<number, SpecDetail>;
 }
 
@@ -286,6 +299,7 @@ export class GitHubTracker {
     status: { state: "loading", repo: null, synced_at: null, error: null },
     specs: [],
     loose: [],
+    issues: [],
     details: new Map(),
   };
 
@@ -502,6 +516,7 @@ export class GitHubTracker {
           },
           specs: [],
           loose: [],
+          issues: [],
           details: new Map(),
         };
         return this.snapshot;
@@ -519,7 +534,12 @@ export class GitHubTracker {
       for (const spec of specs) {
         const cached = this.trees.get(spec.number);
         if (cached && !this.needsTree(spec, cached, listed, now.getTime())) {
-          trees.set(spec.number, cached);
+          // The list already carries the root's current closing PRs; a new
+          // or changed PR need not touch the spec's updatedAt.
+          trees.set(spec.number, {
+            ...cached,
+            root: { ...cached.root, prs: rawIssue(spec).prs },
+          });
         } else {
           const root = await this.hydrate(
             variables,
@@ -561,6 +581,13 @@ export class GitHubTracker {
               issue.state === "OPEN" && issue.subIssuesSummary.total === 0,
           )
           .map((issue) => toLooseIssue(rawIssue(issue)))
+          .sort(
+            (a, b) =>
+              b.updated_at.localeCompare(a.updated_at) || a.number - b.number,
+          ),
+        issues: roots
+          .filter((issue) => issue.subIssuesSummary.total === 0)
+          .map((issue) => toIssueRef(rawIssue(issue)))
           .sort(
             (a, b) =>
               b.updated_at.localeCompare(a.updated_at) || a.number - b.number,

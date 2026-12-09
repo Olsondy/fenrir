@@ -717,6 +717,54 @@ describe("board model", () => {
     expect(buildRunDetail(snapshot(events)).summary.status).toBe(expected);
   });
 
+  it("summarizes the run's requirement, branches, start and latest lane", () => {
+    const marked = (second: number, extra: Record<string, unknown>) =>
+      event(second, {
+        source: "host",
+        type: "phase.marked",
+        phase: "plan",
+        ...extra,
+      } as NewEvent);
+    const events = [
+      marked(0, { title: "First title", issues: [37, 33] }),
+      dispatched("builder", 1, 1),
+      event(2, {
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "checker",
+        attempt: 1,
+        role: "reviewer",
+        kind: "agy",
+        branch: "feat/other",
+        task: null,
+        resumed: false,
+        model: "model-x",
+      }),
+      dispatched("builder", 2, 3),
+      marked(4, { title: "Better title" }),
+    ];
+    const summary = buildRunDetail(snapshot(events)).summary;
+    expect(summary).toMatchObject({
+      title: "Better title",
+      issues: [33, 37],
+      branches: ["feat/example", "feat/other"],
+      started_at: at(0),
+    });
+    // builder attempt 2 is still starting, so it is the newest live lane.
+    expect(summary.latest_lane).toMatchObject({
+      role: "worker",
+      kind: "codex",
+    });
+    const none = buildRunDetail(snapshot([])).summary;
+    expect(none).toMatchObject({
+      title: null,
+      issues: [],
+      branches: [],
+      started_at: null,
+      latest_lane: null,
+    });
+  });
+
   it("shows each lane's model and latest usage and adds usage up for the run", () => {
     const usage = (
       second: number,

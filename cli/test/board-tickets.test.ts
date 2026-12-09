@@ -322,6 +322,7 @@ describe("buildSpecDetail", () => {
       waiting: [{ id: "#30", title: "Garden task 30" }],
       updated_at: latest,
       closed_at: null,
+      prs: [],
     });
     expect(detail.summary).toEqual({
       id: "spec:10",
@@ -334,6 +335,11 @@ describe("buildSpecDetail", () => {
       lanes: 0,
       warnings: [],
       usage: null,
+      title: null,
+      issues: [],
+      branches: [],
+      started_at: null,
+      latest_lane: null,
     });
     expect(detail).toMatchObject({
       phases: [],

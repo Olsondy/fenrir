@@ -148,6 +148,10 @@ export const eventSchema = z.discriminatedUnion("type", [
     type: z.literal("phase.marked"),
     phase: phaseSchema,
     note: z.string().optional(),
+    /** The requirement's title, for runs shown on the tracking board. */
+    title: z.string().trim().min(1).optional(),
+    /** GitHub issues this run works on; the latest record that names any wins. */
+    issues: z.array(z.number().int().positive()).min(1).optional(),
   }),
 ]);
 
