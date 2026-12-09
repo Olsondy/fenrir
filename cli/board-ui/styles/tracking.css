@@ -384,3 +384,17 @@ a.kcard:hover .kgh {
   color: var(--text-3);
   filter: none;
 }
+
+/* Page frame without the rail: top bar, then the routed view. */
+.app {
+  display: block;
+}
+.app > .gbar {
+  margin-bottom: 14px;
+}
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
