@@ -94,7 +94,20 @@ function Lane({ lane, now }: { lane: AgentLane; now: number }) {
               </span>
               <span
                 class={`st s-${a.state === "failed" ? "failed" : a.state === "completed" ? "done" : "running"}`}
-              />
+              >
+                {a.state && (
+                  <Icon
+                    name={
+                      a.state === "failed"
+                        ? "failed"
+                        : a.state === "completed"
+                          ? "done"
+                          : "running"
+                    }
+                    label={t(`state.${a.state}`)}
+                  />
+                )}
+              </span>
               {open === i && a.detail && <pre>{a.detail}</pre>}
             </li>
           ))}
@@ -125,11 +138,13 @@ export function TaskRows({
   selected,
   select,
   now,
+  ownerLabel,
 }: {
   tasks: BoardTask[];
   selected: string | null;
   select: (id: string) => void;
   now: number;
+  ownerLabel?: (owner: string) => string;
 }) {
   const t = useT();
   return (
@@ -161,7 +176,13 @@ export function TaskRows({
               {task.after.length ? ` ← ${task.after.join(", ")}` : ""}
             </span>
           </span>
-          <span class="c">{task.owner}</span>
+          <span class="c">
+            {ownerLabel
+              ? ownerLabel(task.owner)
+              : task.owner === "user" || task.owner === "host"
+                ? t(`owner.${task.owner}`)
+                : task.owner}
+          </span>
           <span class="c">{task.current_lane || "—"}</span>
           <span class="c">{ago(task.last_activity_at, now, t)}</span>
         </div>
@@ -223,6 +244,26 @@ export function RunView({
     }, 950 / speed);
     return () => clearTimeout(timer);
   }, [playing, replay, speed]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        event.code !== "Space" ||
+        target?.tagName === "INPUT" ||
+        target?.tagName === "SELECT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable ||
+        !steps.length
+      )
+        return;
+      event.preventDefault();
+      if (!replay || replay.step === steps.length)
+        void seek(0).then(() => setPlaying(true));
+      else setPlaying((value) => !value);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [replay?.step, steps.length]);
   const cap = replay
     ? replayCaption(d, replay.step, t, now)
     : caption(d, now, t);
@@ -336,8 +377,16 @@ export function RunView({
             replayArm={replay?.armed}
           />
           <div class="caption">
-            <span class="step">{cap.step}</span>
+            {cap.step && <span class="step">{cap.step}</span>}
             <span class="what">{cap.text}</span>
+            {replay &&
+              "note" in cap &&
+              typeof cap.note === "string" &&
+              cap.note && (
+                <span class="note" title={cap.note}>
+                  {cap.note}
+                </span>
+              )}
           </div>
           {replay && (
             <div class="replay">
@@ -345,8 +394,9 @@ export function RunView({
                 type="button"
                 class="tool"
                 onClick={() => {
-                  if (!replay) void seek(0);
-                  setPlaying(!playing);
+                  if (replay?.step === steps.length)
+                    void seek(0, true).then(() => setPlaying(true));
+                  else setPlaying(!playing);
                 }}
               >
                 {t(playing ? "pause" : "play")}
@@ -458,6 +508,18 @@ export function RunView({
                     <dd>{task.note}</dd>
                   </>
                 )}
+                {task.verdict && (
+                  <>
+                    <dt>{t("fact.verdict")}</dt>
+                    <dd>{t(`verdict.${task.verdict}`)}</dd>
+                  </>
+                )}
+                {task.sent_back_by && (
+                  <>
+                    <dt>{t("fact.sentBy")}</dt>
+                    <dd>{task.sent_back_by}</dd>
+                  </>
+                )}
               </dl>
             )}
             <div class="files">
@@ -483,7 +545,11 @@ export function RunView({
                 .slice()
                 .reverse()
                 .map((lane) => (
-                  <Lane lane={lane} now={d.as_of ? Date.parse(d.as_of) : now} />
+                  <Lane
+                    key={lane.key}
+                    lane={lane}
+                    now={d.as_of ? Date.parse(d.as_of) : now}
+                  />
                 ))
             ) : (
               <div class="muted">{t(task ? "noAgentForTask" : "noAgents")}</div>

@@ -19,9 +19,12 @@ export function App() {
       parseHash(location.hash),
     ),
     [lang, setLangState] = useState<Lang>(initialLang),
-    [file, setFile] = useState<string | null>(null);
+    [file, setFile] = useState<{ run: string; path: string } | null>(null);
   useEffect(() => {
-    const onHash = () => setRoute(parseHash(location.hash));
+    const onHash = () => {
+      setFile(null);
+      setRoute(parseHash(location.hash));
+    };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
   }, []);
@@ -34,8 +37,7 @@ export function App() {
   const overview = data.overview,
     run = data.runDetail,
     spec = data.specDetail,
-    waiting =
-      overview?.runs.filter((r) => r.status === "waiting-user").length ?? 0;
+    waiting = overview?.tracking.counts.waiting ?? 0;
   const heading =
     route.kind === "run" && overview && run
       ? runHeading(overview, route.id, run.summary.title)
@@ -74,14 +76,14 @@ export function App() {
                 key={run.summary.id}
                 detail={run}
                 overview={overview}
-                openFile={setFile}
+                openFile={(path) => setFile({ run: run.summary.id, path })}
                 liveTick={data.liveTick}
               />
             ) : (
               <WaitingView title={t("waitingRun", { id: route.id })} />
             )
           ) : spec ? (
-            <SpecView detail={spec} />
+            <SpecView key={spec.spec.number} detail={spec} />
           ) : (
             <WaitingView title={t("waitingSpec", { n: route.number })} />
           )}
@@ -89,7 +91,7 @@ export function App() {
       </div>
       <FileSheet
         run={route.kind === "run" ? route.id : ""}
-        path={file}
+        path={route.kind === "run" && file?.run === route.id ? file.path : null}
         onClose={() => setFile(null)}
       />
     </I18n.Provider>

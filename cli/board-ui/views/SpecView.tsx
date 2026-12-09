@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import type { SpecDetail } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
 import { Icon, StatusToken } from "../components/common.js";
+import { ticketLaneName } from "../flow/layout.js";
 import { clock, githubUrl } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { useNow } from "../lib/store.js";
@@ -135,6 +136,7 @@ export function SpecView({ detail }: { detail: SpecDetail }) {
           selected={selected}
           select={setSelected}
           now={now}
+          ownerLabel={(owner) => ticketLaneName(detail, owner, t)}
         />
         <aside class="panel side">
           <div class="side-head">

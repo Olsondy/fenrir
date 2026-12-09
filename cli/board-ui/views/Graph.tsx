@@ -4,6 +4,7 @@ import type {
   RunDetail,
   SpecDetail,
 } from "../../src/board/types.js";
+import { Icon } from "../components/common.js";
 import {
   diffEffects,
   type Effect,
@@ -21,7 +22,20 @@ import {
   layout,
   ticketLaneName,
 } from "../flow/layout.js";
-import { useT } from "../lib/i18n.js";
+import { fit as fitTitle } from "../lib/format.js";
+import { type Translate, useT } from "../lib/i18n.js";
+
+/** The node's accessible name: title, status, verdict and a failed last attempt, as the old page said. */
+function nodeName(task: BoardTask, failed: boolean, t: Translate): string {
+  return [
+    task.title,
+    t(`task.${task.status}`),
+    task.verdict ? t(`verdict.${task.verdict}`) : null,
+    failed ? t("lastAttemptFailed") : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 export function Graph({
   detail,
@@ -204,7 +218,8 @@ export function Graph({
                   ? ticketLaneName(detail as SpecDetail, owner, t)
                   : owner === "host" || owner === "user"
                     ? t(`owner.${owner}`)
-                    : owner;
+                    : owner,
+              kind = detail.lanes.find((lane) => lane.role === owner)?.kind;
             return (
               <g key={owner}>
                 <rect
@@ -220,6 +235,11 @@ export function Graph({
                 <text class="lane-label" x={GEO.LEFT + 16} y={y + 21}>
                   <tspan class="n">{String(i + 1).padStart(2, "0")} / </tspan>
                   {label}
+                  {kind && (
+                    <tspan class="kind" dx="8">
+                      {kind}
+                    </tspan>
+                  )}
                 </text>
               </g>
             );
@@ -241,7 +261,7 @@ export function Graph({
                 };
               const key = `${id}>${task.id}`;
               const attrs = effectAttrs(
-                "tag " + (state === "returned" ? "c-rework" : "c-pass"),
+                `tag ${state === "returned" ? "c-rework" : "c-pass"}`,
                 current.items,
                 now,
                 key,
@@ -261,7 +281,13 @@ export function Graph({
                       <rect
                         x={geo.tx}
                         y={geo.ty - 10}
-                        width={label.length * 7 + 18}
+                        width={
+                          [...label].reduce(
+                            (sum, char) =>
+                              sum + (char.charCodeAt(0) > 255 ? 11.5 : 6.6),
+                            0,
+                          ) + 18
+                        }
                         height="20"
                         rx="10"
                       />
@@ -292,21 +318,43 @@ export function Graph({
             ) : null;
           })}
           {tasks.map((task) => {
-            const p = l.pos.get(task.id);
+            const p = l.pos.get(task.id),
+              failed =
+                task.attempts.at(-1)?.status === "failed" &&
+                task.status === "checking";
+            const verdict = task.status === "done" ? task.verdict : null;
+            const iconStatus =
+              verdict === "passed"
+                ? "done"
+                : verdict === "needs_changes"
+                  ? "rework"
+                  : task.status;
             return (
               p && (
                 // biome-ignore lint/a11y/useSemanticElements: SVG graph nodes cannot contain HTML buttons.
                 <g
                   key={task.id}
-                  class={`node ${task.status} s-${task.status}${selected === task.id ? " sel" : ""}`}
+                  class={`node ${task.status} s-${task.status}${failed ? " lastfail" : ""}${selected === task.id ? " sel" : ""}`}
                   transform={`translate(${p.x},${p.y})`}
                   role="button"
-                  tabIndex={0}
+                  // SVG attributes are case-sensitive: only lowercase tabindex makes the node focusable.
+                  {...{ tabindex: 0 }}
+                  aria-label={nodeName(task, failed, t)}
                   onClick={() => select(task.id)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") select(task.id);
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      select(task.id);
+                    }
                   }}
                 >
+                  <title>
+                    {nodeName(task, failed, t) +
+                      (task.note
+                        ? `
+${task.note}`
+                        : "")}
+                  </title>
                   <g
                     {...effectAttrs("body", current.items, now, task.id, [
                       "enter",
@@ -314,15 +362,79 @@ export function Graph({
                       "fail",
                     ])}
                   >
+                    <rect
+                      class="ring"
+                      x="-5"
+                      y="-5"
+                      width={GEO.W + 10}
+                      height={GEO.H + 10}
+                      rx="12"
+                    />
                     <rect class="box" width={GEO.W} height={GEO.H} rx="9" />
                     <text class="title" x="12" y="25">
-                      {task.title.length > 25
-                        ? `${task.title.slice(0, 24)}…`
-                        : task.title}
+                      {fitTitle(task.title, 22)}
                     </text>
                     <text class="sub" x="12" y="45">
-                      {task.id} · {t(`task.${task.status}`)}
+                      {task.id}
+                      {task.ticket?.cycle && task.ticket.cycle > 1
+                        ? ` · ${t("node.cycle", { n: task.ticket.cycle })}`
+                        : ""}
                     </text>
+                    {task.ticket?.children && (
+                      <>
+                        <rect
+                          class="bar-bg"
+                          x={GEO.W - 102}
+                          y={GEO.H - 21}
+                          width="60"
+                          height="4"
+                          rx="2"
+                        />
+                        <rect
+                          class="bar"
+                          x={GEO.W - 102}
+                          y={GEO.H - 21}
+                          width={
+                            (60 * task.ticket.children.done) /
+                            Math.max(1, task.ticket.children.total)
+                          }
+                          height="4"
+                          rx="2"
+                        />
+                        <text class="sub" x={GEO.W - 36} y={GEO.H - 16}>
+                          {task.ticket.children.done}/
+                          {task.ticket.children.total}
+                        </text>
+                      </>
+                    )}
+                    <g
+                      class="icw"
+                      transform={`translate(${GEO.W - 26},10)`}
+                      style={{
+                        color:
+                          verdict === "passed"
+                            ? "var(--pass)"
+                            : verdict
+                              ? "var(--rework)"
+                              : "var(--c)",
+                      }}
+                    >
+                      <Icon name={iconStatus} size={16} />
+                    </g>
+                    {task.attempts.length > 1 && (
+                      <g
+                        class="badge"
+                        transform={`translate(${GEO.W - 36},${GEO.H - 22})`}
+                      >
+                        <title>
+                          {t("attemptsCount", { n: task.attempts.length })}
+                        </title>
+                        <rect width="26" height="15" rx="7.5" />
+                        <text x="13" y="11" text-anchor="middle">
+                          ×{task.attempts.length}
+                        </text>
+                      </g>
+                    )}
                   </g>
                 </g>
               )

@@ -86,10 +86,21 @@ export function BrandMark() {
     </svg>
   );
 }
-export function Icon({ name, label }: { name: string; label?: string }) {
+export function Icon({
+  name,
+  label,
+  size,
+}: {
+  name: string;
+  label?: string;
+  /** Needed inside SVG, where an unsized nested svg fills its viewport. */
+  size?: number;
+}) {
   return (
     <svg
       viewBox="0 0 16 16"
+      width={size}
+      height={size}
       fill="none"
       stroke="currentColor"
       stroke-width="1.7"

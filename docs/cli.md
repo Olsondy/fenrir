@@ -389,7 +389,7 @@ project has a GitHub remote and `gh` is installed and logged in:
 - Specs are root issues with sub-issues; every issue in the tree is a
   ticket, a ticket with its own sub-issues shows their progress, and
   progress counts leaf tickets. Open issues with neither a parent nor
-  sub-issues are listed under "Unfiled". Specs closed in the last 30 days
+  sub-issues appear as tracking cards. Specs closed in the last 30 days
   follow the open ones.
 - Ticket status, first match: closed (`NOT_PLANNED` or `DUPLICATE` →
   `dropped`, else `done`); `ready-for-human` or `needs-info` →
@@ -404,7 +404,7 @@ project has a GitHub remote and `gh` is installed and logged in:
   else by the parent issue. Specs with more than 12 tickets open on the
   remaining work; "Show done" adds the rest.
 - Without a GitHub remote, without `gh`, or when `gh` is not logged in, the
-  rail says so in one line (the tooltip names the fix) and runs work as
+  Todo column says so in one line and runs work as
   before. Without a GitHub remote nothing is polled; a missing or logged-out
   `gh` is checked again every 5 minutes, so installing or logging in needs
   no restart. On GitHub errors the last synced specs stay and polling backs

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { BOARD_STRINGS } from "../../src/board/strings.js";
 import { I18n, type Lang, useT } from "../lib/i18n.js";
 import { BrandMark, Icon } from "./common.js";
@@ -60,7 +60,7 @@ export function TopBar({
       <span class="gfill" />
       {crumb && waiting > 0 && (
         <a class="gwait" href={HOME_HASH}>
-          {t("waitAct")} <b>{waiting}</b>
+          {t("waitButton", { n: waiting })}
         </a>
       )}
       <span class="gconn">
@@ -83,27 +83,9 @@ export function Tools({ lead }: { lead?: ComponentChildren }) {
       document.documentElement.getAttribute("data-theme") === "dark",
   );
   useEffect(() => {
-    let theme: string | null = null;
-    try {
-      theme = localStorage.getItem("fenrir-board-theme");
-    } catch {
-      /* Storage is optional. */
-    }
-    const root = document.documentElement;
-    const isDark = theme
-      ? theme === "dark"
-      : matchMedia("(prefers-color-scheme: dark)").matches;
-    const live = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root.setAttribute("data-theme", isDark ? "dark" : "light");
-    root.setAttribute("data-motion", live ? "live" : "still");
-    setDark(isDark);
-    setMotion(live);
-    const visibility = () =>
-      root.toggleAttribute("data-hidden", document.hidden);
-    document.addEventListener("visibilitychange", visibility);
-    visibility();
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, []);
+    document.documentElement.lang = t("langTag");
+    document.title = t("title");
+  }, [t]);
   return (
     <div class="tools">
       {lead}
@@ -164,10 +146,12 @@ export function FileSheet({
   onClose: () => void;
 }) {
   const t = useT(),
+    dialog = useRef<HTMLDivElement>(null),
     [body, setBody] = useState(""),
     [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     if (path === null) return;
+    dialog.current?.focus();
     let active = true;
     setBody(t("loading"));
     setNote(null);
@@ -209,6 +193,8 @@ export function FileSheet({
       role="dialog"
       aria-modal="true"
       aria-label={t("file")}
+      tabIndex={-1}
+      ref={dialog}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

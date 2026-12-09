@@ -164,7 +164,9 @@ export function TrackingHome({ overview }: { overview: BoardOverview }) {
         {columns.map((col) => {
           const cards = overview.tracking.columns[col],
             shown = col === "done" ? doneCards(cards, expanded) : cards,
-            blocked = col === "todo" && overview.tracker.state !== "ok",
+            blocked =
+              col === "todo" &&
+              !["ok", "error"].includes(overview.tracker.state),
             state = overview.tracker.state;
           return (
             <div class={`kcol k-${col}`} key={col}>
@@ -178,6 +180,17 @@ export function TrackingHome({ overview }: { overview: BoardOverview }) {
                 <span class="kn">{cards.length}</span>
               </div>
               <div class="kbody">
+                {col === "todo" && state === "error" && (
+                  <div class="tracker off">
+                    {overview.tracker.error
+                      ? t(
+                          `msg.${overview.tracker.error.code}`,
+                          overview.tracker.error.vars,
+                        )
+                      : t("tracker.error")}{" "}
+                    · {t("fix.error")}
+                  </div>
+                )}
                 {blocked ? (
                   <div class="tracker off">
                     {t(`tracker.${state}`)}

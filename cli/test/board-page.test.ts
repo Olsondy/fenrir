@@ -71,6 +71,54 @@ describe("board page", () => {
       [],
     );
   });
+  it("keeps stylesheet graph classes represented in TSX", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "..", "board-ui", "styles", "base.css"),
+      "utf8",
+    );
+    const classes = [
+      ...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g),
+    ]
+      .flatMap((rule) => (rule[1] ?? "").split(","))
+      .filter(
+        (selector) =>
+          /^\s*\.(node|edge|arc|lane|feed|caption|badge|bar)[\w-]*/.test(
+            selector,
+          ) || /\.body\.fx-|\.node.*\.ring/.test(selector),
+      )
+      .flatMap((selector) =>
+        [...selector.matchAll(/\.([\w-]+)/g)].map((match) => match[1] ?? ""),
+      );
+    const source = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    // Effect classes are assembled dynamically by effectAttrs in flow/effects.ts.
+    const dynamicEffects = new Set([
+      "fx-enter",
+      "fx-done",
+      "fx-fail",
+      "fx-tag",
+      "fx-arc",
+    ]);
+    expect(
+      [...new Set(classes)].filter(
+        (name) => !source.includes(name) && !dynamicEffects.has(name),
+      ),
+      "Missing classes from graph, lane, feed or caption selectors",
+    ).toEqual([]);
+  });
+  it("makes SVG elements focusable with lowercase tabindex", () => {
+    // SVG attributes are case-sensitive: tabIndex on an SVG element is ignored.
+    const offenders = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .filter((file) =>
+        /<(g|svg|path|rect|circle|text)\b[^>]*\btabIndex=/s.test(
+          readFileSync(file, "utf8"),
+        ),
+      );
+    expect(offenders, "use {...{ tabindex: 0 }} on SVG elements").toEqual([]);
+  });
   it("renders a single inline document", () => {
     expect(page.startsWith("<!doctype html>")).toBe(true);
     expect(page.match(/<html\b/g)).toHaveLength(1);
