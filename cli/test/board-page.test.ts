@@ -93,7 +93,10 @@ describe("board page", () => {
           return [...shorthand, ...typed];
         }),
       );
-    expect(offenders, "write the length as a px string, not a bare number").toEqual([]);
+    expect(
+      offenders,
+      "write the length as a px string, not a bare number",
+    ).toEqual([]);
   });
   it("uses every class of the run page stylesheet", () => {
     const css = readFileSync(join(root, "styles", "run.css"), "utf8").replace(

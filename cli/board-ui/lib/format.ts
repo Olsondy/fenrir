@@ -60,8 +60,9 @@ export function tidy(text: string): string {
 }
 export function tidyPaths(text: string): string {
   return text.replace(
-    // Not inside a word, a URL ("https://", "github.com/…") or another path.
-    /(?<![\w:/\\.])(?:(?:[A-Za-z]:[\\/]|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
+    // Only whole tokens: a path starts after whitespace, a quote, "=", "(", "[", "<", "," or ";".
+    // A URL ("https://…") fails both branches at its start, so no part of it is ever matched.
+    /(?<![^\s"'=([<,;])(?:(?:[A-Za-z]:[\\/]|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
     tidy,
   );
 }

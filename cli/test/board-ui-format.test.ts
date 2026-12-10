@@ -34,6 +34,17 @@ describe("board formatting", () => {
     expect(tidyPaths("open https://github.com/acme/repo/pull/42 now")).toBe(
       "open https://github.com/acme/repo/pull/42 now",
     );
+    for (const url of [
+      "https://github.com/my-org/my-repo/pull/42",
+      "https://github.com/acme/fenrir/blob/feat/board-run-page/cli/views/RunView.tsx",
+      "https://example.com/a~b/c?d=e/f#g/h",
+      "file:///D:/one/two/three/file.ts",
+    ]) {
+      expect(tidyPaths(`open ${url} now`)).toBe(`open ${url} now`);
+    }
+    expect(tidyPaths('--out="D:\\one\\two\\three\\x.md"')).toBe(
+      '--out="…/three\\x.md"',
+    );
     expect(tidyPaths("edit C:/one/two/three/file.ts")).toBe(
       "edit …/three/file.ts",
     );
