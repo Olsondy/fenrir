@@ -414,7 +414,7 @@ fenrir board --run example --port 4400
 fenrir board --spec 42
 ```
 
-`board` serves a read-only page of this project's runs on `127.0.0.1` and
+`board` serves a page of this project's runs on `127.0.0.1` and
 prints its URL (with `#run=<id>` when `--run` is given). It runs until
 interrupted (Ctrl+C) and needs no configuration: it works in any Git
 repository, from the main checkout, a linked worktree or a subdirectory, and
@@ -438,6 +438,32 @@ parts), plus the run's files. Selecting a task opens the dock with the task's
 details and its attempts; closing the task collapses a dock that it opened.
 Live updates never open the dock, and its open or collapsed state is
 remembered. Runs without an event log show their agents from `run.json`.
+
+**Role models.** With no task selected, the open dock lists the configured
+roles with their kind and model.
+- **Changing a model.** Clicking a model opens a menu: the vendor's candidates
+  from `agents.<kind>.models`, the models this project's runs used, the vendor
+  default, and a field for any other name.
+- **What a choice writes.** A choice saves at once, and writes only
+  `roles.<role>.model` in the configuration file in use. The vendor default
+  removes the field. Comments and every other key are kept.
+- **When it applies.** The change applies from the next dispatch or resume of
+  that role; running agents are not affected.
+- **Read-only cases.** A role whose model is set in `launch_args` is shown
+  locked. A hand edit of the file shows up on open pages; saving over it is
+  refused and the page reloads the file.
+
+This is the only change the board makes ([ADR 0007](decisions/0007-board-role-model-config.md)).
+It never dispatches, and writes no run state. The write is
+`PATCH /api/config/roles/<role>/model` with a JSON body
+`{ "model": string | null, "revision": string }` and must carry:
+- the page's origin;
+- the token the server embeds in the page it serves (a new one per start);
+- the revision (sha256) of the file the page last read: 409 when the file
+  changed since.
+
+Every other request method is refused with 405. A page saved as a static
+snapshot has no token and shows models read-only.
 
 - Graph: one lane per owner (`user` and `host` first, then roles in order of
   first registration, each with the agent kind it ran), one column per
@@ -588,9 +614,13 @@ agents:
   still has a `runs` section fails with instructions to delete it.
 - `skills.optional` defaults to `[]`. Every entry requires non-empty `name`,
   `source` and `fallback` strings. Skill discovery belongs to `doctor`.
-- `agents` accepts `claude`, `codex` and `agy`, each with a non-empty `command`.
-  Omitted agent entries default to a command equal to the kind's name. A command
-  is an executable name or path, not a shell command with arguments.
+- `agents` accepts `claude`, `codex` and `agy`. Each takes an optional
+  `command`, which defaults to the kind's name. A command is an executable name
+  or path, not a shell command with arguments.
+  - **`models`** is an optional list of candidate model names for that vendor's
+    roles. The board offers them when a role's model is changed.
+  - **Names** follow the `model` rule: not starting with `-`, no control
+    characters.
 - Unknown fields are rejected, except arbitrary role names and verification
   command names. Empty documents, duplicate YAML keys and invalid types fail.
 
