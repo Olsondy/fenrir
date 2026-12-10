@@ -1,6 +1,5 @@
 import { constants } from "node:fs";
 import { access, lstat, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { failure, probe } from "../adapters/probe.js";
@@ -13,7 +12,7 @@ import {
 import { resolveRoleFile, shadowedPacket } from "../config/roles.js";
 import { isRelativeCommandPath } from "../run/paths.js";
 import { projectFile, projectPaths } from "../run/store.js";
-import { checkInstalledSkills } from "../skills/install.js";
+import { checkInstalledSkills, skillDirs } from "../skills/install.js";
 import { bundledSkillDir } from "../skills/paths.js";
 
 export interface DoctorCheck {
@@ -257,8 +256,7 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
     }
   }
 
-  const skillsDir =
-    process.env.FENRIR_SKILLS_DIR ?? join(homedir(), ".agents", "skills");
+  const { skillsDir } = skillDirs();
   const installed = await checkInstalledSkills(skillsDir).catch(
     (error: NodeJS.ErrnoException) => {
       add(

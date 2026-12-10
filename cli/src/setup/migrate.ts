@@ -7,7 +7,7 @@ import {
   rmdir,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import {
   CONFIG_PATH,
@@ -64,14 +64,14 @@ async function freeTarget(
 }
 
 function relativeToRoot(root: string, path: string): string {
-  return path
-    .slice(root.length + 1)
-    .split(/[\\/]/)
-    .join("/");
+  return relative(root, path).split(sep).join("/");
 }
 
 /** Plans the move from .agents/fenrir.yaml to .fenrir/config.yaml without writing. */
-export async function planMigration(root: string): Promise<MigrationPlan> {
+export async function planMigration(
+  projectRoot: string,
+): Promise<MigrationPlan> {
+  const root = resolve(projectRoot);
   const legacy = join(root, LEGACY_CONFIG_PATH);
   const document = parseDocument(await readFile(legacy, "utf8"));
   if (document.errors.length)
@@ -87,6 +87,11 @@ export async function planMigration(root: string): Promise<MigrationPlan> {
   for (const [name, role] of Object.entries(parsed.data.roles)) {
     if (role.instructions === undefined) continue;
     const file = projectFile(root, role.instructions);
+    // Check every file before planning, so a missing one cannot stop a half-applied move.
+    if (!(await exists(file)))
+      throw new Error(
+        `roles.${name}.instructions: ${role.instructions} does not exist. Fix or remove that role in ${LEGACY_CONFIG_PATH} first.`,
+      );
     if (await equalsPacket(file)) {
       const packet = shadowedPacket(file);
       document.deleteIn(["roles", name, "instructions"]);

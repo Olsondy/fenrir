@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
@@ -20,7 +20,8 @@ import { type SetupIO, setup } from "../src/commands/setup.js";
 import { configSchema, loadConfig } from "../src/config/index.js";
 import { samePath } from "../src/run/paths.js";
 import { draftConfig } from "../src/setup/draft.js";
-import { checkInstalledSkills } from "../src/skills/install.js";
+import { planMigration } from "../src/setup/migrate.js";
+import { checkInstalledSkills, skillDirs } from "../src/skills/install.js";
 import { bundledSkillDir, SKILL_ENTRIES } from "../src/skills/paths.js";
 
 const exec = promisify(execFile);
@@ -171,6 +172,47 @@ describe("setup: skills", () => {
     await expect(lstat(join(home, ".claude"))).rejects.toThrow();
   });
 
+  it("never touches the shared copy when Claude Code's directory links to it", async () => {
+    const shared = join(home, ".agents", "skills");
+    await mkdir(shared, { recursive: true });
+    await symlink(
+      shared,
+      join(home, ".claude", "skills"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(
+      (await setup({ yes: true, skillsOnly: true }, home, io())).exitCode,
+    ).toBe(0);
+    for (const { name } of SKILL_ENTRIES) {
+      const dir = join(shared, name);
+      expect((await lstat(dir)).isSymbolicLink()).toBe(false);
+      expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe(
+        await readFile(join(bundledSkillDir(name), "SKILL.md"), "utf8"),
+      );
+    }
+    expect(lines).toContain(
+      `ok claude.fenrir: ${join(home, ".claude", "skills", "fenrir")} is the shared copy.`,
+    );
+  });
+
+  it("treats blank skill directory settings as unset and resolves relative ones", () => {
+    const dirs = skillDirs(
+      { FENRIR_SKILLS_DIR: "  ", FENRIR_CLAUDE_SKILLS_DIR: "rel/claude" },
+      home,
+    );
+    expect(dirs.skillsDir).toBe(join(home, ".agents", "skills"));
+    expect(dirs.claudeSkillsDir).toBe(resolve("rel/claude"));
+  });
+
+  it("reports a missing bundled skill as an error, not as a missing installed copy", async () => {
+    const installed = join(home, "installed");
+    for (const { name } of SKILL_ENTRIES)
+      await mkdir(join(installed, name), { recursive: true });
+    await expect(
+      checkInstalledSkills(installed, (name) => join(home, "absent", name)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("rejects --skills-only with --config-only", async () => {
     expect(
       (await setup({ skillsOnly: true, configOnly: true }, home, io()))
@@ -299,6 +341,58 @@ describe("setup: project", () => {
     ).toBe("Our own reviewer.");
     expect(await readdir(join(root, ".agents"))).toEqual(["other.yaml"]);
     expect(await ignoreFiles()).toEqual(before);
+  });
+
+  it("refuses to migrate when a role file is missing, and moves nothing", async () => {
+    const legacyRoles = join(root, ".agents/fenrir/roles");
+    await mkdir(legacyRoles, { recursive: true });
+    await writeFile(join(legacyRoles, "reviewer.md"), "Our own reviewer.");
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: {
+          reviewer: {
+            instructions: ".agents/fenrir/roles/reviewer.md",
+            kind: "agy",
+          },
+          custom: {
+            instructions: ".agents/fenrir/roles/custom.md",
+            kind: "agy",
+          },
+        },
+        plan_partner: "reviewer",
+        review: { role: "reviewer", max_cycles: 2 },
+      }),
+    );
+    expect(
+      (await setup({ configOnly: true, dryRun: true }, root, io())).exitCode,
+    ).toBe(1);
+    expect(
+      (await setup({ configOnly: true, yes: true }, root, io())).exitCode,
+    ).toBe(1);
+    expect(lines.join("\n")).toContain("roles.custom.instructions");
+    expect(await readFile(join(legacyRoles, "reviewer.md"), "utf8")).toBe(
+      "Our own reviewer.",
+    );
+    await readFile(join(root, ".agents/fenrir.yaml"));
+    await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+  });
+
+  it("writes project-relative role paths whatever form the root takes", async () => {
+    await mkdir(join(root, ".agents"), { recursive: true });
+    await writeFile(join(root, "mine.md"), "Mine.");
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: { worker: { instructions: "mine.md", kind: "codex" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const plan = await planMigration(`${root}${sep}`);
+    expect(parse(plan.configText).roles.worker.instructions).toBe(
+      ".fenrir/roles/mine.md",
+    );
   });
 
   it("refuses to choose between two configuration files", async () => {

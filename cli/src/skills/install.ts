@@ -1,5 +1,6 @@
 import { chmod, cp, lstat, readdir, readFile, rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { homedir } from "node:os";
+import { join, relative, resolve } from "node:path";
 import { bundledSkillDir, SKILL_ENTRIES } from "./paths.js";
 
 export interface DirDiff {
@@ -49,46 +50,65 @@ export async function compareDirs(
   return { added, removed, changed };
 }
 
-export async function checkInstalledSkills(skillsDir: string): Promise<
-  {
-    name: string;
-    dir: string;
-    state: "ok" | "missing" | "differs";
-    diff?: DirDiff;
-  }[]
-> {
-  const result = [] as {
-    name: string;
-    dir: string;
-    state: "ok" | "missing" | "differs";
-    diff?: DirDiff;
-  }[];
+export interface InstalledSkill {
+  name: string;
+  dir: string;
+  state: "ok" | "missing" | "differs";
+  diff?: DirDiff;
+}
+
+/** A directory from the environment: blank means unset, relative means from the cwd. */
+function envDir(value: string | undefined, fallback: string): string {
+  return value?.trim() ? resolve(value.trim()) : fallback;
+}
+
+/** Where skills are installed for all agents, and where Claude Code reads them. */
+export function skillDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): { skillsDir: string; claudeSkillsDir: string } {
+  return {
+    skillsDir: envDir(env.FENRIR_SKILLS_DIR, join(home, ".agents", "skills")),
+    claudeSkillsDir: envDir(
+      env.FENRIR_CLAUDE_SKILLS_DIR,
+      join(home, ".claude", "skills"),
+    ),
+  };
+}
+
+export async function checkInstalledSkills(
+  skillsDir: string,
+  bundled: (name: string) => string = bundledSkillDir,
+): Promise<InstalledSkill[]> {
+  const result: InstalledSkill[] = [];
   for (const { name } of SKILL_ENTRIES) {
     const dir = join(skillsDir, name);
+    let info: Awaited<ReturnType<typeof lstat>>;
     try {
-      const info = await lstat(dir);
-      if (!info.isDirectory() || info.isSymbolicLink()) {
-        result.push({
-          name,
-          dir,
-          state: "differs",
-          diff: { added: [], removed: [], changed: ["<symlink>"] },
-        });
-        continue;
-      }
-      const diff = await compareDirs(bundledSkillDir(name), dir);
-      const differs =
-        diff.added.length || diff.removed.length || diff.changed.length;
-      result.push(
-        differs
-          ? { name, dir, state: "differs", diff }
-          : { name, dir, state: "ok" },
-      );
+      info = await lstat(dir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        result.push({ name, dir, state: "missing" });
-      else throw error;
+      // Only the installed copy may be missing; a missing bundled copy is an error.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      result.push({ name, dir, state: "missing" });
+      continue;
     }
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      result.push({
+        name,
+        dir,
+        state: "differs",
+        diff: { added: [], removed: [], changed: ["<not a directory>"] },
+      });
+      continue;
+    }
+    const diff = await compareDirs(bundled(name), dir);
+    const differs =
+      diff.added.length || diff.removed.length || diff.changed.length;
+    result.push(
+      differs
+        ? { name, dir, state: "differs", diff }
+        : { name, dir, state: "ok" },
+    );
   }
   return result;
 }

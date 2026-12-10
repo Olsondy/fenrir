@@ -26,6 +26,7 @@ import {
   checkInstalledSkills,
   copySkill,
   replaceSkill,
+  skillDirs,
 } from "../skills/install.js";
 import { SKILL_ENTRIES } from "../skills/paths.js";
 
@@ -78,9 +79,7 @@ function defaults(): SetupIO {
     confirm: ask,
     out: (line) => console.log(line),
     home,
-    skillsDir: process.env.FENRIR_SKILLS_DIR ?? join(home, ".agents", "skills"),
-    claudeSkillsDir:
-      process.env.FENRIR_CLAUDE_SKILLS_DIR ?? join(home, ".claude", "skills"),
+    ...skillDirs(process.env, home),
     platform: process.platform,
     probeAgents,
   };
@@ -225,6 +224,19 @@ class Setup {
         continue;
       }
       const entry = await lstatOrNull(path);
+      // The Claude Code path may already reach the shared copy through a linked
+      // parent (~/.claude/skills -> ~/.agents/skills), or both settings may name one
+      // directory. Then the "directory" there is the shared copy itself: never touch it.
+      if (entry && !entry.isSymbolicLink()) {
+        const [here, shared] = await Promise.all([
+          realpath(path).catch(() => path),
+          realpath(target).catch(() => target),
+        ]);
+        if (samePath(here, shared)) {
+          io.out(`ok ${name}: ${path} is the shared copy.`);
+          continue;
+        }
+      }
       // A link whose target is gone counts as missing. (On Windows `access`
       // succeeds on a dangling junction, so resolve the link instead.)
       const linked = entry?.isSymbolicLink()
