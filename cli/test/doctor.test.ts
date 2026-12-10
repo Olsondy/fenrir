@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import {
   chmod,
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -94,6 +95,8 @@ describe("doctor with non-billing fake executables", () => {
     cwd = root,
   ) {
     const env = withPath(bin, {
+      // Never the host's ~/.agents/skills.
+      FENRIR_SKILLS_DIR: join(root, ".skills-home"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
@@ -219,6 +222,25 @@ describe("doctor with non-billing fake executables", () => {
     const legacy = await check("config");
     expect(legacy?.status).toBe("warn");
     expect(legacy?.message).toContain("Run fenrir setup");
+  });
+
+  it("reports installed skills that are missing or differ from the bundled ones", async () => {
+    const skills = join(root, ".skills-home");
+    await cp(bundledSkillDir("fenrir"), join(skills, "fenrir"), {
+      recursive: true,
+    });
+    const report = JSON.parse((await cli()).stdout) as DoctorReport;
+    const check = (name: string) =>
+      report.checks.find((item) => item.name === name);
+    expect(check("skills.fenrir")?.status).toBe("ok");
+    expect(check("skills.dev-sop")).toMatchObject({ status: "warn" });
+    expect(check("skills.dev-sop")?.message).toContain("run fenrir setup");
+
+    await writeFile(join(skills, "fenrir", "SKILL.md"), "edited");
+    const after = JSON.parse((await cli()).stdout) as DoctorReport;
+    expect(
+      after.checks.find((item) => item.name === "skills.fenrir"),
+    ).toMatchObject({ status: "warn" });
   });
 
   it("does not check gh without a GitHub remote", async () => {
@@ -478,8 +500,8 @@ describe("doctor with non-billing fake executables", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toBe("");
     const lines = result.stdout.trim().split("\n");
-    // config, git, worktree, github.repo, gh.auth
-    expect(lines).toHaveLength(5);
+    // config, git, worktree, skills.dev-sop, skills.fenrir, github.repo, gh.auth
+    expect(lines).toHaveLength(7);
     expect(lines.every((line) => /^(ok|warn|fail) [^:]+: .+$/.test(line))).toBe(
       true,
     );

@@ -9,3 +9,4 @@ coverage/
 .DS_Store
 *.log
 cli/src/board/generated/
+cli/skills/

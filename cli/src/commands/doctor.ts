@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { getAdapter } from "../adapters/index.js";
+import { failure, probe } from "../adapters/probe.js";
 import { detectRepo } from "../board/github.js";
 import {
   CONFIG_PATH,
@@ -11,12 +11,10 @@ import {
   loadConfigWithMeta,
 } from "../config/index.js";
 import { resolveRoleFile, shadowedPacket } from "../config/roles.js";
-import { resolveCommand } from "../run/command.js";
 import { isRelativeCommandPath } from "../run/paths.js";
 import { projectFile, projectPaths } from "../run/store.js";
+import { checkInstalledSkills } from "../skills/install.js";
 import { bundledSkillDir } from "../skills/paths.js";
-
-const execute = promisify(execFile);
 
 export interface DoctorCheck {
   name: string;
@@ -27,31 +25,6 @@ export interface DoctorCheck {
 export interface DoctorReport {
   checks: DoctorCheck[];
   ok: boolean;
-}
-
-async function probe(command: string, args: string[], cwd: string) {
-  const [file = command, ...rest] = await resolveCommand([command, ...args]);
-  const execution = execute(file, rest, {
-    cwd,
-    windowsHide: true,
-    timeout: 10_000,
-    maxBuffer: 1024 * 1024,
-    encoding: "utf8",
-    shell: false,
-    env: { ...process.env, GH_PROMPT_DISABLED: "1" },
-  });
-  execution.child.stdin?.end();
-  return execution;
-}
-
-function failure(error: unknown): string {
-  const detail = error as NodeJS.ErrnoException & {
-    killed?: boolean;
-    signal?: string;
-  };
-  if (detail.killed) return "probe timed out or exceeded its output limit";
-  if (detail.signal) return `terminated by ${detail.signal}`;
-  return `error ${detail.code ?? "unknown"}`;
 }
 
 async function readableFile(path: string): Promise<void> {
@@ -282,6 +255,30 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
         );
       }
     }
+  }
+
+  const skillsDir =
+    process.env.FENRIR_SKILLS_DIR ?? join(homedir(), ".agents", "skills");
+  const installed = await checkInstalledSkills(skillsDir).catch(
+    (error: NodeJS.ErrnoException) => {
+      add(
+        "skills",
+        "warn",
+        `Cannot read ${skillsDir} (${error.code ?? "unknown error"}). Check its permissions, then run fenrir setup.`,
+      );
+      return [];
+    },
+  );
+  for (const skill of installed) {
+    add(
+      `skills.${skill.name}`,
+      skill.state === "ok" ? "ok" : "warn",
+      skill.state === "ok"
+        ? "installed copy is current."
+        : skill.state === "missing"
+          ? "missing; run fenrir setup"
+          : "differs from the skills bundled with this fenrir; run fenrir setup",
+    );
   }
 
   // gh is required where the project is on GitHub: lite pushes and opens pull

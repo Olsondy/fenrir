@@ -14,7 +14,8 @@
       "!dist",
       "!node_modules",
       "!coverage",
-      "!src/board/generated"
+      "!src/board/generated",
+      "!skills"
     ]
   },
   "linter": {

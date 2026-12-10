@@ -21,14 +21,15 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "scripts": {
     "lint": "biome check .",
     "type-check": "pnpm build:ui && tsc --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.board-ui.json",
     "test": "pnpm build:ui && vitest run",
     "build": "pnpm build:ui && tsc",
-    "prepack": "pnpm build",
+    "prepack": "pnpm build && node scripts/stage-skills.mjs",
     "build:ui": "node scripts/build-board-ui.mjs"
   },
   "dependencies": {
