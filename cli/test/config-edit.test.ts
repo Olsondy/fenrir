@@ -121,9 +121,13 @@ describe("editRoleModel", () => {
   it("keeps the file's permissions", async () => {
     if (process.platform === "win32") return;
     const { chmod } = await import("node:fs/promises");
-    await chmod(file, 0o640);
-    await edit("planner", "model-b");
-    expect((await stat(file)).mode & 0o777).toBe(0o640);
+    // 0o664 has a group write bit that the usual umask (0o022) would drop.
+    for (const mode of [0o640, 0o664]) {
+      await writeFile(file, CONFIG);
+      await chmod(file, mode);
+      await edit("planner", "model-b");
+      expect((await stat(file)).mode & 0o777).toBe(mode);
+    }
   });
 
   it("refuses a stale revision, unknown roles, bad names and models set in launch_args", async () => {
@@ -132,6 +136,11 @@ describe("editRoleModel", () => {
     await rejects(edit("planner", "-m"), "invalidModel");
     await rejects(edit("planner", "a\u0007b"), "invalidModel");
     await rejects(edit("pinned", "model-b"), "modelInLaunchArgs");
+    // A locked role is not cleared either.
+    await rejects(edit("pinned", null), "modelInLaunchArgs");
+    // Names of Object.prototype members are not roles.
+    await rejects(edit("toString", "model-b"), "unknownRole");
+    await rejects(edit("constructor", null), "unknownRole");
   });
 
   it("edits the legacy file in place and never creates run state", async () => {
@@ -145,6 +154,22 @@ describe("editRoleModel", () => {
     await expect(stat(join(root, ".fenrir"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("writes the trimmed name, and treats alias bombs as an invalid file", async () => {
+    await edit("planner", "  model-b  ");
+    expect(await readFile(file, "utf8")).toContain("    model: model-b\n");
+    const bomb = `a: &a [x, x, x, x, x, x, x, x, x, x]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+`;
+    await writeFile(file, CONFIG + bomb);
+    await expect(
+      editRoleModel(root, "planner", "m", {
+        expectedRevision: configRevision(CONFIG + bomb),
+      }),
+    ).rejects.toMatchObject({ code: "configInvalid", status: 422 });
   });
 
   it("reports a missing configuration", async () => {

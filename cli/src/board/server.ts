@@ -125,7 +125,7 @@ function error(
 }
 
 /** The board's read side: polls the runs and keeps each run's latest detail. */
-class BoardState {
+export class BoardState {
   private readonly runs = new Map<string, RunState>();
   private overviewJson = "";
   overview: BoardOverview | null = null;
@@ -153,7 +153,24 @@ class BoardState {
   ) {}
 
   /** Refresh every run; returns the ids whose detail changed and whether the overview did. */
-  async poll(): Promise<{ runs: string[]; overview: boolean }> {
+  private polling: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Refresh every run; returns the ids whose detail changed and whether the
+   * overview did. Calls never overlap: each run's reader keeps a byte offset
+   * into its event log, and two reads from the same offset would add the same
+   * events twice.
+   */
+  poll(): Promise<{ runs: string[]; overview: boolean }> {
+    const next = this.polling.then(
+      () => this.pollOnce(),
+      () => this.pollOnce(),
+    );
+    this.polling = next.catch(() => undefined);
+    return next;
+  }
+
+  private async pollOnce(): Promise<{ runs: string[]; overview: boolean }> {
     const ids = await listRunIds(this.root);
     const changed: string[] = [];
     for (const id of [...this.runs.keys()]) {
@@ -370,7 +387,10 @@ export async function startBoardServer(
       res.setHeader("Allow", "PATCH");
       // Writes run one at a time, so two pages cannot interleave read and replace.
       const target = role;
-      writeChain = writeChain.then(() => patchRole(req, res, target));
+      // A failed write never blocks the ones after it.
+      writeChain = writeChain
+        .then(() => patchRole(req, res, target))
+        .catch(() => undefined);
       return;
     }
     if (url.pathname === "/") {
@@ -411,40 +431,55 @@ export async function startBoardServer(
     return error(res, 404, "Not found.", head);
   };
 
+  /** Re-read the project and push what changed to every open page. */
+  const refresh = async (): Promise<void> => {
+    const changed = await state.poll();
+    for (const client of clients) {
+      if (changed.overview)
+        event(client, "overview", JSON.stringify(state.overview));
+      if (client.run && changed.runs.includes(client.run)) {
+        const json = state.json(client.run);
+        if (json) event(client, "run", json);
+      }
+    }
+  };
+
   /** The one write the board makes (ADR 0007): a role's model in the config file. */
   const patchRole = async (
     req: IncomingMessage,
     res: ServerResponse,
     role: string,
   ): Promise<void> => {
-    const reply = (status: number, body: unknown) =>
-      send(res, status, JSON.stringify(body), false);
+    const reply = (status: number, body: unknown) => {
+      if (!res.headersSent) send(res, status, JSON.stringify(body), false);
+    };
     try {
       checkWriteRequest(req, writeToken);
       const { model, revision } = parseModelBody(await readBody(req));
       await editRoleModel(options.root, role, model, {
         expectedRevision: revision,
       });
-      await state.poll();
-      for (const client of clients)
-        event(client, "overview", JSON.stringify(state.overview));
+      await refresh();
       reply(200, { roles_config: state.overview?.roles_config, role });
     } catch (cause) {
       if (cause instanceof WriteRequestError)
         return reply(cause.status, { error: cause.message });
       if (cause instanceof ConfigEditError) {
-        // The page reloads from the file as it is now.
-        await state.poll().catch(() => undefined);
+        // The page reloads from the file as it is now, and so do other pages.
+        await refresh().catch(() => undefined);
         return reply(cause.status, {
           error: cause.message,
           code: cause.code,
           roles_config: state.overview?.roles_config,
         });
       }
-      warn(
-        `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
-      reply(500, { error: "The config could not be updated." });
+      try {
+        warn(
+          `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      } finally {
+        reply(500, { error: "The config could not be updated." });
+      }
     }
   };
 
@@ -599,15 +634,7 @@ export async function startBoardServer(
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     try {
-      const changed = await state.poll();
-      for (const client of clients) {
-        if (changed.overview)
-          event(client, "overview", JSON.stringify(state.overview));
-        if (client.run && changed.runs.includes(client.run)) {
-          const json = state.json(client.run);
-          if (json) event(client, "run", json);
-        }
-      }
+      await refresh();
     } catch (cause) {
       warn(
         `Board refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,

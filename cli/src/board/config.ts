@@ -56,7 +56,14 @@ export async function readRoleConfig(
       roles: [],
       error: "Invalid YAML config.",
     };
-  const parsed = configSchema.safeParse(document.toJS({ maxAliasCount: 100 }));
+  let input: unknown;
+  try {
+    input = document.toJS({ maxAliasCount: 100 });
+  } catch {
+    // Too many alias expansions: shown as invalid, never a crash.
+    input = undefined;
+  }
+  const parsed = configSchema.safeParse(input);
   if (!parsed.success)
     return {
       status: "invalid",

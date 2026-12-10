@@ -4,6 +4,7 @@ import { useT } from "../lib/i18n.js";
 import {
   menuGroups,
   parseModelInput,
+  pickShown,
   saveRoleModel,
 } from "../lib/role-models.js";
 
@@ -202,7 +203,7 @@ export function RoleModels({
     [latest, setLatest] = useState<BoardRoleConfig | null>(null),
     [rows, setRows] = useState<Record<string, RowState>>({}),
     [open, setOpen] = useState<string | null>(null),
-    shown = latest ?? config;
+    shown = pickShown(config, latest);
   // A newer file from the server replaces whatever this page last saved.
   useEffect(() => setLatest(null), [config.revision]);
   useEffect(() => {

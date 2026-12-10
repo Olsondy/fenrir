@@ -492,8 +492,9 @@ snapshot has no token and shows models read-only.
   second and pushes changes to the page over Server-Sent Events. A line still
   being written is picked up once complete; unreadable lines are counted and
   shown as a warning.
-- Read-only: the board never writes under `.fenrir/`, never takes the state
-  lock, and has no actions. Only `GET` and `HEAD` are accepted.
+- One write only: the board never writes run state, never takes the state
+  lock, and never dispatches. Apart from the role model `PATCH` above, only `GET`
+  and `HEAD` are accepted.
 - Local only: it listens on `127.0.0.1` and rejects requests whose `Host` is not
   `127.0.0.1:<port>` or `localhost:<port>`. The page loads nothing from the
   network.

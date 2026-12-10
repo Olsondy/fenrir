@@ -21,6 +21,7 @@ import { stringify } from "yaml";
 import type { TrackerSnapshot } from "../src/board/github.js";
 import {
   type BoardServer,
+  BoardState,
   startBoardServer,
   type TrackerSource,
 } from "../src/board/server.js";
@@ -71,6 +72,7 @@ async function start(
     keepaliveMs?: number;
     tracker?: TrackerSource | null;
     trackerPollMs?: number;
+    pollMs?: number;
   } = {},
 ) {
   board = await startBoardServer({
@@ -426,6 +428,7 @@ describe("board model write", () => {
       [400, patch(path, JSON.stringify({ model: 1, revision: rev }))],
       [400, patch("/api/config/roles/%E0%A4%A/model", body)],
       [404, patch("/api/config/roles/nobody/model", body)],
+      [404, patch("/api/config/roles/toString/model", body)],
       [422, patch(path, JSON.stringify({ model: "-m", revision: rev }))],
       [
         409,
@@ -467,6 +470,52 @@ describe("board model write", () => {
     );
   });
 
+  it("tells every open page about a conflict, even before the next poll", async () => {
+    // A poll interval far longer than the test: only the write itself can push.
+    await start({ pollMs: within(0.9) });
+    token =
+      /<meta name="fenrir-write-token" content="([0-9a-f]+)">/.exec(
+        (await get("/")).body,
+      )?.[1] ?? "";
+    const rev = await revision();
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      (await config()).replace(
+        "kind: codex",
+        "kind: codex\n    model: by-hand",
+      ),
+    );
+    const seen = events(
+      "/api/events",
+      (name, data) => name === "overview" && data.includes('"model":"by-hand"'),
+    );
+    const conflict = await patch(
+      path,
+      JSON.stringify({ model: "model-x", revision: rev }),
+    );
+    expect(conflict.status).toBe(409);
+    await seen;
+  });
+
+  it("writes a trimmed name, and shows an alias bomb as an invalid file", async () => {
+    const rev = await startWritable();
+    await patch(path, JSON.stringify({ model: "  model-x  ", revision: rev }));
+    expect(await config()).toContain("    model: model-x\n");
+    await board?.close();
+    board = undefined;
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      `${await config()}a: &a [x, x, x, x, x, x, x, x, x, x]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+`,
+    );
+    await startWritable();
+    const overview = JSON.parse((await get("/api/overview")).body);
+    expect(overview.roles_config.status).toBe("invalid");
+  });
+
   it("writes only the config file: no run state and no state lock", async () => {
     const rev = await startWritable();
     const runs = await listing(join(root, ".fenrir/runs"));
@@ -474,6 +523,24 @@ describe("board model write", () => {
     await board?.close();
     board = undefined;
     expect(await listing(join(root, ".fenrir/runs"))).toEqual(runs);
+  });
+});
+
+describe("board state", () => {
+  it("never reads a run's new events twice when polls overlap", async () => {
+    const state = new BoardState(root, () => undefined);
+    await state.poll();
+    for (let n = 0; n < 20; n++)
+      await taskAdd(
+        `more-${n}`,
+        { run: "r1", title: "More", owner: "host" },
+        root,
+      );
+    await Promise.all([state.poll(), state.poll(), state.poll()]);
+    const lines = (await readFile(eventsFile(root, "r1"), "utf8"))
+      .split("\n")
+      .filter(Boolean).length;
+    expect(JSON.parse(state.json("r1") ?? "{}").event_count).toBe(lines);
   });
 });
 

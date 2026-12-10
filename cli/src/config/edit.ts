@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, stringify } from "yaml";
 import { retryTransient } from "../run/store.js";
 import { findConfig } from "./index.js";
-import { configSchema, modelNameSchema, setsModel } from "./schema.js";
+import {
+  configSchema,
+  type FenrirConfig,
+  modelNameSchema,
+  setsModel,
+} from "./schema.js";
 
 export function configRevision(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -112,6 +117,20 @@ export function setRoleModel(
   return rewriteRoleModel(text, role, model);
 }
 
+/** The validated config in `text`, or null for invalid YAML, aliases past the limit or schema errors. */
+function validate(text: string): FenrirConfig | null {
+  const document = parseDocument(text);
+  if (document.errors.length) return null;
+  let input: unknown;
+  try {
+    input = document.toJS({ maxAliasCount: 100 });
+  } catch {
+    return null;
+  }
+  const result = configSchema.safeParse(input);
+  return result.success ? (result.data as FenrirConfig) : null;
+}
+
 export async function editRoleModel(
   root: string,
   role: string,
@@ -150,16 +169,22 @@ export async function editRoleModel(
       409,
       "Config changed; reload and try again.",
     );
-  const parsed = parseDocument(text);
-  if (parsed.errors.length)
-    throw new ConfigEditError("configInvalid", 422, "Invalid YAML config.");
-  const input = parsed.toJS({ maxAliasCount: 100 });
-  const valid = configSchema.safeParse(input);
-  if (!valid.success)
+  const valid = validate(text);
+  if (!valid)
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
-  const roleConfig = valid.data.roles[role];
+  const roleConfig = Object.hasOwn(valid.roles, role)
+    ? valid.roles[role]
+    : undefined;
   if (!roleConfig)
     throw new ConfigEditError("unknownRole", 404, `Unknown role "${role}".`);
+  // A role whose model is in launch_args is not the board's to change, also not to clear.
+  if (setsModel(roleConfig.kind, roleConfig.launch_args))
+    throw new ConfigEditError(
+      "modelInLaunchArgs",
+      422,
+      "This role sets its model in launch_args.",
+    );
+  let name: string | null = null;
   if (model !== null) {
     const checked = modelNameSchema.safeParse(model);
     if (!checked.success)
@@ -168,25 +193,16 @@ export async function editRoleModel(
         422,
         checked.error.issues[0]?.message ?? "Invalid model.",
       );
-    if (setsModel(roleConfig.kind, roleConfig.launch_args))
-      throw new ConfigEditError(
-        "modelInLaunchArgs",
-        422,
-        "This role sets its model in launch_args.",
-      );
+    name = checked.data;
   }
   let next: string;
   try {
-    next = setRoleModel(text, role, model);
+    next = setRoleModel(text, role, name);
   } catch (error) {
     if (error instanceof ConfigEditError) throw error;
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
   }
-  const reparsed = parseDocument(next);
-  if (
-    reparsed.errors.length ||
-    !configSchema.safeParse(reparsed.toJS({ maxAliasCount: 100 })).success
-  )
+  if (!validate(next))
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
   // Replace atomically, keeping the file's permissions. A write failure is not
   // a config error: it propagates and the caller reports it as a server error.
@@ -194,6 +210,8 @@ export async function editRoleModel(
   const { mode } = await stat(found.path);
   try {
     await writeFile(temporary, next, { mode });
+    // writeFile applies the umask; set the original permissions exactly.
+    await chmod(temporary, mode & 0o7777);
     await retryTransient(() => rename(temporary, found.path));
   } catch (error) {
     await rm(temporary, { force: true });

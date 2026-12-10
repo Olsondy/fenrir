@@ -87,3 +87,16 @@ export async function saveRoleModel(
     config: body.roles_config ?? null,
   };
 }
+
+/**
+ * What the roles section shows: the server's overview, unless this page just
+ * saved and the overview has not caught up yet. Once both carry the same file
+ * revision, the overview wins: it also carries newer run data, such as models
+ * runs used, that the save response does not.
+ */
+export function pickShown(
+  config: BoardRoleConfig,
+  latest: BoardRoleConfig | null,
+): BoardRoleConfig {
+  return latest && latest.revision !== config.revision ? latest : config;
+}

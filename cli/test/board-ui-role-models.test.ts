@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   menuGroups,
   parseModelInput,
+  pickShown,
   readWriteToken,
   saveRoleModel,
 } from "../board-ui/lib/role-models.js";
@@ -50,6 +51,15 @@ describe("role models", () => {
     expect(
       menuGroups(entry({ candidates: ["a", "b", "a"], used: ["b", "c", "c"] })),
     ).toEqual({ configured: ["a", "b"], used: ["c"] });
+  });
+
+  it("shows a saved copy only until the overview carries the same file", () => {
+    const saved = { ...config, revision: "c".repeat(64) };
+    expect(pickShown(config, null)).toBe(config);
+    expect(pickShown(config, saved)).toBe(saved);
+    // The overview caught up (perhaps before the response): it wins, with newer run data.
+    const caughtUp = { ...saved, roles: [entry({ used: ["model-new"] })] };
+    expect(pickShown(caughtUp, saved)).toBe(caughtUp);
   });
 
   it("sends one PATCH with the token and revision, and reports conflicts with the fresh file", async () => {
