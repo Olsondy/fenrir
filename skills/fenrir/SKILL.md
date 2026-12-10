@@ -21,10 +21,14 @@ Talk to the user in their language: the language their own rules name, otherwise
 fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 ```
 
-- The `fenrir` executable must be on PATH: install the `@olsondy/fenrir` package, or build `cli/` in a fenrir checkout and link its `fenrir` bin.
+- The `fenrir` executable must be on PATH: install the `@olsondy/fenrir` package, or build `cli/` in a fenrir checkout and link its `fenrir` bin. `fenrir setup` installs this skill and links it for Claude Code.
 
-- `fail` lines stop the run; fix them or ask the user. `warn` lines (version drift, auth `not checked`, skill fallback) are reported in the plan and do not stop it.
-- Config is `<project>/.agents/fenrir.yaml`. If it is missing, draft it from [fenrir.example.yaml](fenrir.example.yaml), copy this skill's `roles/` to `<project>/.agents/fenrir/roles/`, show both to the user and commit them only after approval. Launch args are always explicit in that file; never add a flag that bypasses an agent's permission sandbox.
+- `fail` lines stop the run; fix them or ask the user. `warn` lines (version drift, auth `not checked`, skill fallback, a legacy config path, a role file that differs from its built-in packet, installed skills that differ from the CLI's) are reported in the plan and do not stop it.
+- Config is `<project>/.fenrir/config.yaml`.
+  - **Missing:** ask the user to run `fenrir setup` in the project. It drafts the config from the installed agent CLIs and writes it after the user confirms. Without the CLI's setup, draft it from [fenrir.example.yaml](fenrir.example.yaml), show it to the user, and write it only after approval.
+  - **Legacy:** if only `.agents/fenrir.yaml` exists, it still works; tell the user `fenrir setup` moves it.
+  - **Role packets:** roles use built-in packets (`packet: worker`). Copy a packet from this skill's `roles/` into `<project>/.fenrir/roles/` only when the user wants to change it.
+  - **Launch args** are always explicit in that file; never add a flag that bypasses an agent's permission sandbox.
 - Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), verification commands and ADRs. They override defaults here.
 - For each optional skill `doctor` reports as `using built-in fallback`, use the fallback text and say so in the plan.
 
@@ -52,7 +56,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
   reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
 ```
 
-`.fenrir/` is the project's local state. Do not add it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
+`.fenrir/` holds the project's fenrir configuration (`config.yaml`, optional `roles/`) and its run state (`runs/`). Do not add any of it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event. Never edit an agent's output in place; add your notes below it.
 

@@ -18,7 +18,7 @@ skills/dev-sop-herdr/   第一版：固定角色（prd/design/frontend/backend/r
 skills/fenrir/          新版：配合 fenrir CLI 的 lite 模式主控技能和角色文件，见 skills/fenrir/SKILL.md
 cli/                   TypeScript CLI（@olsondy/fenrir），启动方式见 docs/cli.md
 docs/decisions/         架构决策记录
-install.sh              把技能复制到 ~/.agents/skills
+install.sh              把技能复制到 ~/.agents/skills（供贡献者使用；`fenrir setup` 做同样的事）
 ```
 
 ## 安装
@@ -26,12 +26,14 @@ install.sh              把技能复制到 ~/.agents/skills
 ```bash
 git clone https://github.com/Olsondy/fenrir.git
 cd fenrir
-./install.sh        # 已安装的版本与仓库不同时，先列差异再询问是否覆盖
+pnpm install --frozen-lockfile && pnpm build
+npm install -g ./cli    # 把 `fenrir` 放到 PATH
+fenrir setup            # 安装技能，并为 Claude Code 建立链接
 ```
 
-技能是复制安装的：在本仓库修改、提交后，重新运行 `./install.sh` 生效。
+在项目目录里再运行一次 `fenrir setup`，可以创建或迁移该项目的配置（`.fenrir/config.yaml`）；升级 fenrir 后也重新运行一次。修改技能的贡献者也可以用 `./install.sh`。
 
-CLI 启动与配置：[CLI guide](docs/cli.md)。
+安装、配置与命令：[CLI guide](docs/cli.md)。
 
 ## 许可证
 
