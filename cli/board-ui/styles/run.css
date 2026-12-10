@@ -276,3 +276,32 @@ html[data-motion="live"] .strip .dot-s.live::after {
     margin: 0 0 0 auto;
   }
 }
+
+/* Sticky labels track the scaled graph while remaining in the scroll viewport. */
+.lane-label-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.lane-label-row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+.lane-label-row .lane-label {
+  position: sticky;
+  left: 0;
+  width: max-content;
+  max-width: 100%;
+  padding: 0 4px;
+  color: var(--text-2);
+  background: var(--lane-fill);
+  white-space: nowrap;
+}
+.lane-label-row .n,
+.lane-label-row .kind {
+  color: var(--text-3);
+}
+.lane-label-row .kind {
+  margin-left: 8px;
+}

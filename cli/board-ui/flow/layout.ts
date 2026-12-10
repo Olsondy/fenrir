@@ -4,7 +4,7 @@ import type {
   SpecDetail,
 } from "../../src/board/types.js";
 import type { Translate } from "../lib/i18n.js";
-export const GEO = { W: 212, H: 60, CX: 64, RY: 14, PAD: 34, LEFT: 24, TOP: 8 };
+export const GEO = { W: 212, H: 60, CX: 64, RY: 14, PAD: 34, LEFT: 48, TOP: 8 };
 export function byOrder(tasks: BoardTask[]): BoardTask[] {
   return tasks.slice().sort((a, b) => a.order - b.order);
 }

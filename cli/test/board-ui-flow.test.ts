@@ -6,7 +6,12 @@ import {
   graphState,
   stateKey,
 } from "../board-ui/flow/effects.js";
-import { edgeState, layout } from "../board-ui/flow/layout.js";
+import {
+  arcGeometry,
+  edgeState,
+  GEO,
+  layout,
+} from "../board-ui/flow/layout.js";
 import { translator } from "../board-ui/lib/i18n.js";
 import type { BoardTask, RunDetail } from "../src/board/types.js";
 
@@ -52,6 +57,32 @@ describe("board flow", () => {
       before.pos.get("a")?.x ?? 0,
     );
     expect(before.laneOwners).toEqual(["host", "worker"]);
+  });
+  it("keeps first-column node effects and rework arcs inside the viewBox", () => {
+    const a = task("a", "host", [], 0),
+      b = task("b", "worker", ["a"], 1),
+      c = task("c", "worker", ["b"], 2),
+      graph = layout([a, b, c]),
+      first = graph.pos.get("a"),
+      second = graph.pos.get("c");
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (!first || !second) throw new Error("Missing node positions");
+    for (const point of graph.pos.values()) {
+      expect(point.x - 5 - 0.03 * (GEO.W + 10)).toBeGreaterThanOrEqual(0);
+    }
+    for (const [from, to] of [
+      [first, second],
+      [second, first],
+    ] as const) {
+      const xs = [
+        ...arcGeometry(from, to).matchAll(/(-?\d+(?:\.\d+)?),-?\d+(?:\.\d+)?/g),
+      ].map((match) => Number(match[1]));
+      expect(xs.length).toBeGreaterThan(0);
+      const min = Math.min(...xs),
+        max = Math.max(...xs);
+      expect(min - (max - min) * 0.03 - 1).toBeGreaterThanOrEqual(0);
+    }
   });
   it("classifies edges and transitions", () => {
     const a = task("a", "host", [], 0),
