@@ -35,5 +35,5 @@ skills:
 
 agents:                        # executable per kind; defaults to the kind name on PATH
   claude: { command: claude }
-  codex: { command: codex }
+  codex: { command: codex }   # models: [example-model-a, example-model-b]  candidates the board offers
   agy: { command: agy }

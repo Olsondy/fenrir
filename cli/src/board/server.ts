@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   createServer,
   type IncomingMessage,
@@ -6,7 +7,9 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
+import { ConfigEditError, editRoleModel } from "../config/index.js";
 import { currentRun, validateId } from "../run/store.js";
+import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
 import { buildRunDetail, sortRunSummaries } from "./model.js";
 import { renderBoardPage } from "./page.js";
@@ -19,11 +22,19 @@ import {
 import { buildTrackingBoard } from "./tracking.js";
 import type {
   BoardOverview,
+  BoardRoleConfig,
   RunDetail,
   RunSnapshot,
   SpecDetail,
   TrackerStatus,
 } from "./types.js";
+import {
+  checkWriteRequest,
+  parseModelBody,
+  readBody,
+  roleModelPath,
+  WriteRequestError,
+} from "./write.js";
 
 /** Where specs come from; the default reads GitHub through gh. */
 export interface TrackerSource {
@@ -110,7 +121,7 @@ function error(
 }
 
 /** The board's read side: polls the runs and keeps each run's latest detail. */
-class BoardState {
+export class BoardState {
   private readonly runs = new Map<string, RunState>();
   private overviewJson = "";
   overview: BoardOverview | null = null;
@@ -122,6 +133,14 @@ class BoardState {
     issues: [],
     details: new Map(),
   };
+  rolesConfig: BoardRoleConfig = {
+    status: "missing",
+    path: null,
+    legacy: false,
+    revision: null,
+    roles: [],
+    error: null,
+  };
   private readonly specJson = new Map<number, string>();
 
   constructor(
@@ -130,7 +149,24 @@ class BoardState {
   ) {}
 
   /** Refresh every run; returns the ids whose detail changed and whether the overview did. */
-  async poll(): Promise<{ runs: string[]; overview: boolean }> {
+  private polling: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Refresh every run; returns the ids whose detail changed and whether the
+   * overview did. Calls never overlap: each run's reader keeps a byte offset
+   * into its event log, and two reads from the same offset would add the same
+   * events twice.
+   */
+  poll(): Promise<{ runs: string[]; overview: boolean }> {
+    const next = this.polling.then(
+      () => this.pollOnce(),
+      () => this.pollOnce(),
+    );
+    this.polling = next.catch(() => undefined);
+    return next;
+  }
+
+  private async pollOnce(): Promise<{ runs: string[]; overview: boolean }> {
     const ids = await listRunIds(this.root);
     const changed: string[] = [];
     for (const id of [...this.runs.keys()]) {
@@ -155,6 +191,10 @@ class BoardState {
       }
     }
     this.current = await currentRun(this.root).catch(() => null);
+    this.rolesConfig = await readRoleConfig(
+      this.root,
+      usedModels([...this.runs.values()].flatMap((run) => run.detail.lanes)),
+    );
     return { runs: changed, overview: this.refreshOverview() };
   }
 
@@ -196,6 +236,7 @@ class BoardState {
       specs,
       loose,
       tracking,
+      rolesConfig: this.rolesConfig,
     });
     const changed = comparable !== this.overviewJson;
     if (changed || !this.overview) {
@@ -209,6 +250,7 @@ class BoardState {
         specs,
         loose,
         tracking,
+        roles_config: this.rolesConfig,
       };
     }
     return changed;
@@ -281,8 +323,10 @@ export async function startBoardServer(
   const state = new BoardState(options.root, warn);
   await state.poll();
   const clients = new Set<Client>();
+  let writeChain: Promise<void> = Promise.resolve();
   let stopped = false;
-  const page = renderBoardPage();
+  const writeToken = randomBytes(32).toString("hex");
+  const page = renderBoardPage({ writeToken });
   let port = 0;
 
   /** Every SSE write goes through here; a client that cannot be written to is dropped. */
@@ -302,9 +346,10 @@ export async function startBoardServer(
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const head = req.method === "HEAD";
-    if (req.method !== "GET" && !head) {
+    const patch = req.method === "PATCH";
+    if (req.method !== "GET" && !head && !patch) {
       res.setHeader("Allow", "GET, HEAD");
-      return error(res, 405, "The board is read-only.", head);
+      return error(res, 405, "Method not allowed.", head);
     }
     // Only the loopback names are accepted, so a page on another site cannot
     // reach the board through a DNS name pointing at 127.0.0.1.
@@ -319,6 +364,26 @@ export async function startBoardServer(
       return error(res, 400, "Malformed request target.", head);
     }
     const parts = url.pathname.split("/").filter(Boolean);
+    let role: string | null;
+    try {
+      role = roleModelPath(url.pathname);
+    } catch (cause) {
+      return error(res, 400, (cause as Error).message, head);
+    }
+    if (patch) {
+      if (role === null) {
+        res.setHeader("Allow", "GET, HEAD");
+        return error(res, 405, "Method not allowed.", head);
+      }
+      res.setHeader("Allow", "PATCH");
+      // Writes run one at a time, so two pages cannot interleave read and replace.
+      const target = role;
+      // A failed write never blocks the ones after it.
+      writeChain = writeChain
+        .then(() => patchRole(req, res, target))
+        .catch(() => undefined);
+      return;
+    }
     if (url.pathname === "/") {
       res.writeHead(200, pageHeaders);
       return res.end(head ? undefined : page);
@@ -355,6 +420,58 @@ export async function startBoardServer(
       }
     }
     return error(res, 404, "Not found.", head);
+  };
+
+  /** Re-read the project and push what changed to every open page. */
+  const refresh = async (): Promise<void> => {
+    const changed = await state.poll();
+    for (const client of clients) {
+      if (changed.overview)
+        event(client, "overview", JSON.stringify(state.overview));
+      if (client.run && changed.runs.includes(client.run)) {
+        const json = state.json(client.run);
+        if (json) event(client, "run", json);
+      }
+    }
+  };
+
+  /** The one write the board makes (ADR 0007): a role's model in the config file. */
+  const patchRole = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    role: string,
+  ): Promise<void> => {
+    const reply = (status: number, body: unknown) => {
+      if (!res.headersSent) send(res, status, JSON.stringify(body), false);
+    };
+    try {
+      checkWriteRequest(req, writeToken);
+      const { model, revision } = parseModelBody(await readBody(req));
+      await editRoleModel(options.root, role, model, {
+        expectedRevision: revision,
+      });
+      await refresh();
+      reply(200, { roles_config: state.overview?.roles_config, role });
+    } catch (cause) {
+      if (cause instanceof WriteRequestError)
+        return reply(cause.status, { error: cause.message });
+      if (cause instanceof ConfigEditError) {
+        // The page reloads from the file as it is now, and so do other pages.
+        await refresh().catch(() => undefined);
+        return reply(cause.status, {
+          error: cause.message,
+          code: cause.code,
+          roles_config: state.overview?.roles_config,
+        });
+      }
+      try {
+        warn(
+          `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      } finally {
+        reply(500, { error: "The config could not be updated." });
+      }
+    }
   };
 
   const runDetail = (
@@ -508,15 +625,7 @@ export async function startBoardServer(
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     try {
-      const changed = await state.poll();
-      for (const client of clients) {
-        if (changed.overview)
-          event(client, "overview", JSON.stringify(state.overview));
-        if (client.run && changed.runs.includes(client.run)) {
-          const json = state.json(client.run);
-          if (json) event(client, "run", json);
-        }
-      }
+      await refresh();
     } catch (cause) {
       warn(
         `Board refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,

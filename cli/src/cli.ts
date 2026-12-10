@@ -119,7 +119,7 @@ program
 program
   .command("board")
   .description(
-    "Serve a local, read-only board of this project's runs and GitHub specs",
+    "Serve a local board of runs and tickets; can set a role's model",
   )
   .option("--run <id>", "Run to open first")
   .option("--spec <n>", "GitHub issue number of a spec to open first")

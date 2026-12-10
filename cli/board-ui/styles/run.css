@@ -300,3 +300,207 @@ html[data-motion="live"] .strip .dot-s.live::after {
 .lane-label-row .kind {
   margin-left: 8px;
 }
+
+/* The roles and their models at the top of the open agent dock (ADR 0007). */
+.role-models {
+  margin: 2px 0 14px;
+  padding: 10px 12px 8px;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-b);
+  background: var(--card-paper);
+  box-shadow: var(--shadow-cut);
+}
+.rm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.rm-head h3 {
+  margin: 0;
+  font: 700 15px var(--sans);
+}
+.rm-info {
+  color: var(--text-3);
+  cursor: help;
+  font-size: 13px;
+}
+.rm-file {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.rm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rm-row {
+  display: grid;
+  grid-template-columns: 74px auto 1fr 18px;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 5px 0;
+  border-top: 1px dashed var(--lane-line);
+}
+.rm-row:first-child {
+  border-top: 0;
+}
+.rm-row .role {
+  font-weight: 650;
+  font-size: 13px;
+}
+.rm-slot {
+  position: relative;
+  min-width: 0;
+}
+.rm-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font: 12px var(--mono);
+  color: var(--text);
+  background: var(--panel);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.rm-pick:hover:not(:disabled):not(.ro) {
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.rm-pick:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.rm-pick.default {
+  color: var(--text-3);
+  border-style: dashed;
+}
+.rm-pick.ro {
+  cursor: default;
+  border-color: var(--line);
+}
+.rm-pick:disabled {
+  opacity: 0.55;
+}
+.rm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-caret {
+  font-size: 10px;
+  color: var(--text-3);
+}
+.rm-lock {
+  font-size: 11px;
+}
+.rm-st {
+  justify-self: center;
+  font: 700 13px var(--mono);
+}
+.rm-st.saved {
+  color: var(--pass);
+}
+.rm-st.saving {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--text-3);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: rm-spin 0.8s linear infinite;
+}
+@keyframes rm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rm-note {
+  grid-column: 1 / -1;
+  font: 12px var(--sans);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rm-note.err {
+  color: var(--fail);
+}
+.rm-note.warn {
+  color: var(--wait);
+}
+.rm-retry {
+  font: 700 12px var(--sans);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-btn-a);
+  background: var(--card-paper);
+  color: var(--ink);
+  padding: 0 8px;
+  cursor: pointer;
+}
+.rm-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 250px;
+  padding: 6px;
+  background: var(--card-paper);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-b);
+  box-shadow: var(--shadow-cut);
+}
+.rm-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rm-group {
+  font: 11px var(--sans);
+  color: var(--text-3);
+  padding: 4px 6px 2px;
+}
+.rm-menu li button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: 12px var(--mono);
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.rm-menu li button:hover,
+.rm-menu li button:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.rm-menu button[aria-current="true"]::after {
+  content: " ✓";
+  color: var(--pass);
+}
+.rm-menu .rm-default {
+  color: var(--text-3);
+  border-top: 1px dashed var(--lane-line) !important;
+  margin-top: 4px;
+}
+.rm-other {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  font: 12px var(--mono);
+  padding: 4px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+}
+.rm-hint {
+  font: 11px var(--sans);
+  color: var(--fail);
+  min-height: 0;
+  padding: 2px 4px 0;
+}

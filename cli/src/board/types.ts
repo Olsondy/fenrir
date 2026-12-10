@@ -249,6 +249,27 @@ export interface BoardOverview {
   loose: LooseIssue[];
   /** Requirements by column, for the tracking board. */
   tracking: TrackingBoard;
+  roles_config: BoardRoleConfig;
+}
+
+export interface BoardRoleEntry {
+  name: string;
+  kind: AgentKind;
+  model: string | null;
+  /** `agents.<kind>.models` in config order. */
+  candidates: string[];
+  /** Models this project's runs used for this kind, newest first, minus the candidates. */
+  used: string[];
+  /** The role sets its model in launch_args, so the board does not change it. */
+  locked_by_launch_args: boolean;
+}
+export interface BoardRoleConfig {
+  status: "ok" | "missing" | "invalid";
+  path: string | null;
+  legacy: boolean;
+  revision: string | null;
+  roles: BoardRoleEntry[];
+  error: string | null;
 }
 
 // ---------- tracking board ----------

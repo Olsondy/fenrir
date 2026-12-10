@@ -401,6 +401,7 @@ export function RunView({
       </div>
       <AgentDock
         detail={d}
+        rolesConfig={overview.roles_config}
         dock={dock}
         now={now}
         onSetOpen={setDockOpen}

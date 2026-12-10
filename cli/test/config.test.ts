@@ -40,14 +40,42 @@ describe("loadConfig", () => {
     await writeFile(configFile, stringify(config));
   }
 
+  it("accepts candidate models per vendor and checks every model name", async () => {
+    await writeConfig({
+      ...validConfig(),
+      agents: { codex: { models: ["model-a", "model-b"] } },
+    });
+    expect((await loadConfig(projectRoot)).agents.codex).toEqual({
+      command: "codex",
+      models: ["model-a", "model-b"],
+    });
+    for (const bad of ["-m", "a\u0007b", " "]) {
+      await writeConfig({
+        ...validConfig(),
+        agents: { agy: { models: [bad] } },
+      });
+      await expect(loadConfig(projectRoot)).rejects.toThrow(
+        /agents\.agy\.models/,
+      );
+      const role = { ...validConfig().roles.worker, model: bad };
+      await writeConfig({
+        ...validConfig(),
+        roles: { ...validConfig().roles, worker: role },
+      });
+      await expect(loadConfig(projectRoot)).rejects.toThrow(
+        /roles\.worker\.model/,
+      );
+    }
+  });
+
   it("loads a minimal config with safe defaults and no permission flags", async () => {
     await writeConfig(validConfig());
     const config = await loadConfig(projectRoot);
     expect(config.roles.worker?.launch_args).toEqual([]);
     expect(config.agents).toEqual({
-      claude: { command: "claude" },
-      codex: { command: "codex" },
-      agy: { command: "agy" },
+      claude: { command: "claude", models: [] },
+      codex: { command: "codex", models: [] },
+      agy: { command: "agy", models: [] },
     });
     expect(config.verification).toEqual({});
     expect(config.skills.optional).toEqual([]);

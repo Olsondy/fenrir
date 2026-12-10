@@ -1,5 +1,10 @@
 import { useState } from "preact/hooks";
-import type { AgentLane, BoardTask, RunDetail } from "../../src/board/types.js";
+import type {
+  AgentLane,
+  BoardRoleConfig,
+  BoardTask,
+  RunDetail,
+} from "../../src/board/types.js";
 import {
   contextMeter,
   type DockState,
@@ -16,7 +21,13 @@ import {
   usagePair,
 } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
+import { readWriteToken } from "../lib/role-models.js";
 import { Icon, StatusToken } from "./common.js";
+import { RoleModels } from "./RoleModels.js";
+
+/** Read once: the live server embeds it; a static snapshot has none and stays read-only. */
+const writeToken =
+  typeof document === "undefined" ? null : readWriteToken(document);
 
 /** Status color for a lane's dot on the collapsed strip. */
 function laneToken(lane: AgentLane): string {
@@ -305,6 +316,7 @@ function DockStrip({
 /** The right agent dock: a strip when collapsed; the selected task and lanes when open. */
 export function AgentDock({
   detail,
+  rolesConfig,
   dock,
   now,
   onSetOpen,
@@ -312,6 +324,8 @@ export function AgentDock({
   openFile,
 }: {
   detail: RunDetail;
+  /** The configured roles and models; absent on pages from before the field existed. */
+  rolesConfig?: BoardRoleConfig | undefined;
   dock: DockState;
   now: number;
   onSetOpen: (open: boolean) => void;
@@ -370,7 +384,12 @@ export function AgentDock({
             openFile={openFile}
           />
         ) : (
-          <RunFiles detail={detail} openFile={openFile} />
+          <>
+            {rolesConfig && (
+              <RoleModels config={rolesConfig} token={writeToken} />
+            )}
+            <RunFiles detail={detail} openFile={openFile} />
+          </>
         )}
         {lanes.length ? (
           sortLanes(lanes).map((lane) => (
