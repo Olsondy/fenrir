@@ -3,6 +3,7 @@ import { App } from "./App.js";
 import "./styles/base.css";
 import "./styles/print.css";
 import "./styles/tracking.css";
+import "./styles/run.css";
 
 const html = document.documentElement;
 let theme: string | null = null;

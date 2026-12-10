@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   BoardTask,
   RunDetail,
@@ -22,6 +22,7 @@ import {
   layout,
   ticketLaneName,
 } from "../flow/layout.js";
+import { computeGraphScale, findLiveScrollTarget } from "../flow/viewport.js";
 import { fit as fitTitle } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
 
@@ -59,6 +60,8 @@ export function Graph({
     l = layout(all, detail),
     byId = new Map(tasks.map((task) => [task.id, task])),
     since = judgedSince(detail),
+    canvas = useRef<HTMLDivElement>(null),
+    scrolled = useRef<string | null>(null),
     overlay = useRef<SVGSVGElement>(null),
     frames = useRef(new Set<number>()),
     fx = useRef<{
@@ -78,6 +81,31 @@ export function Graph({
       dots: [],
       clear: false,
     });
+  const [containerWidth, setContainerWidth] = useState(0);
+  const scale =
+    typeof ResizeObserver === "undefined"
+      ? 1
+      : computeGraphScale(l.width, containerWidth);
+  const width = Math.round(l.width * scale),
+    height = Math.round(l.height * scale),
+    graphId = `${"lane_labels" in detail ? "spec" : "run"}:${detail.summary.id}`;
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const measure = () => setContainerWidth(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [all.length > 0]);
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element || containerWidth <= 0 || scrolled.current === graphId) return;
+    element.scrollLeft =
+      findLiveScrollTarget(tasks, l.pos, scale, containerWidth, l.width) ?? 0;
+    scrolled.current = graphId;
+  });
   const now = performance.now(),
     next = graphState(detail),
     current = fx.current;
@@ -181,11 +209,11 @@ export function Graph({
   );
   if (!all.length) return <div class="muted">{t("noTasks")}</div>;
   return (
-    <div class="canvas">
-      <div class="stage">
+    <div class="canvas" ref={canvas}>
+      <div class="stage" style={{ width: `${width}px`, height: `${height}px` }}>
         <svg
-          width={l.width}
-          height={l.height}
+          width={width}
+          height={height}
           viewBox={`0 0 ${l.width} ${l.height}`}
           role="img"
           aria-label={t("graphAria")}
@@ -211,15 +239,8 @@ export function Graph({
               </marker>
             ))}
           </defs>
-          {l.laneOwners.map((owner, i) => {
-            const y = l.laneY.get(owner) ?? 0,
-              label =
-                "lane_labels" in detail
-                  ? ticketLaneName(detail as SpecDetail, owner, t)
-                  : owner === "host" || owner === "user"
-                    ? t(`owner.${owner}`)
-                    : owner,
-              kind = detail.lanes.find((lane) => lane.role === owner)?.kind;
+          {l.laneOwners.map((owner) => {
+            const y = l.laneY.get(owner) ?? 0;
             return (
               <g key={owner}>
                 <rect
@@ -232,15 +253,6 @@ export function Graph({
                   }
                   rx="10"
                 />
-                <text class="lane-label" x={GEO.LEFT + 16} y={y + 21}>
-                  <tspan class="n">{String(i + 1).padStart(2, "0")} / </tspan>
-                  {label}
-                  {kind && (
-                    <tspan class="kind" dx="8">
-                      {kind}
-                    </tspan>
-                  )}
-                </text>
               </g>
             );
           })}
@@ -444,11 +456,47 @@ ${task.note}`
         <svg
           ref={overlay}
           class="dots"
-          width={l.width}
-          height={l.height}
+          width={width}
+          height={height}
           viewBox={`0 0 ${l.width} ${l.height}`}
           aria-hidden="true"
         />
+        <div class="lane-label-layer" aria-hidden="true">
+          {l.laneOwners.map((owner, i) => {
+            const y = l.laneY.get(owner) ?? 0,
+              label =
+                "lane_labels" in detail
+                  ? ticketLaneName(detail as SpecDetail, owner, t)
+                  : owner === "host" || owner === "user"
+                    ? t(`owner.${owner}`)
+                    : owner,
+              kind = detail.lanes.find((lane) => lane.role === owner)?.kind;
+            return (
+              <div
+                class="lane-label-row"
+                // Preact 11 adds no unit to numeric styles: give px explicitly.
+                style={{ top: `${(y + 5) * scale}px` }}
+                key={owner}
+              >
+                <div
+                  class="lane-label"
+                  style={{
+                    marginLeft: `${(GEO.LEFT + 16) * scale}px`,
+                    fontSize: `${12 * scale}px`,
+                  }}
+                >
+                  <span class="n">{String(i + 1).padStart(2, "0")} / </span>
+                  {label}
+                  {kind && (
+                    <span class="kind" style={{ fontSize: `${11 * scale}px` }}>
+                      {kind}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

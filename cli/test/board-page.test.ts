@@ -71,6 +71,52 @@ describe("board page", () => {
       [],
     );
   });
+  it("gives length styles a unit (Preact 11 adds none to numbers)", () => {
+    const lengths =
+      /\b(width|height|top|left|right|bottom|margin\w*|padding\w*|fontSize|gap|inset)\s*:\s*([^,}\n]+)/g;
+    const offenders = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .flatMap((file) =>
+        [
+          ...readFileSync(file, "utf8").matchAll(/style=\{\{([\s\S]*?)\}\}/g),
+        ].flatMap((block) => {
+          const body = block[1] ?? "";
+          // Shorthand ({ width, height }) passes the bare number too.
+          const shorthand = [
+            ...body.matchAll(
+              /(?:^|[,{])\s*(width|height|top|left|right|bottom|fontSize|gap)\s*(?=,|$)/g,
+            ),
+          ].map((prop) => `${file}: ${prop[1]} (shorthand)`);
+          const typed = [...body.matchAll(lengths)]
+            .filter((prop) => !/^\s*[`"']/.test(prop[2] ?? ""))
+            .map((prop) => `${file}: ${prop[0]}`);
+          return [...shorthand, ...typed];
+        }),
+      );
+    expect(
+      offenders,
+      "write the length as a px string, not a bare number",
+    ).toEqual([]);
+  });
+  it("uses every class of the run page stylesheet", () => {
+    const css = readFileSync(join(root, "styles", "run.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    const classes = new Set(
+      [...css.matchAll(/([^{}]+)\{/g)]
+        .flatMap((rule) => [...(rule[1] ?? "").matchAll(/\.([\w-]+)/g)])
+        .map((match) => match[1] ?? ""),
+    );
+    const source = files(root)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    expect(
+      [...classes].filter((name) => !source.includes(name)),
+      "run.css styles a class the markup never uses",
+    ).toEqual([]);
+  });
   it("keeps stylesheet graph classes represented in TSX", () => {
     const css = readFileSync(
       join(import.meta.dirname, "..", "board-ui", "styles", "base.css"),

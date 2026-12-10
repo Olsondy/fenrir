@@ -335,12 +335,22 @@ shows an empty state when there are no runs.
 
 The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
 
-For the selected
-run: the phase strip, anything waiting for the user, the tasks as a graph by
-owner and dependency, the task list (open work first), one lane per agent
-attempt with its model (or `vendor default`), token usage, cost and live activity, the run's files, the latest decisions (notes
-from `fenrir task set --note` and `fenrir mark --note`) and a caption narrating
-the latest step. Runs without an event log show their agents from `run.json`.
+A run page is titled by its requirement and shows the phase strip, anything
+waiting for the user, the latest decisions (notes from `fenrir task set --note`
+and `fenrir mark --note`), the tasks as a graph by owner and dependency or, with
+the switch in the workflow header, as a list (open work first), and a caption
+narrating the latest step. A graph wider than the page scales down to 0.75 and
+then scrolls; it opens at the live task, and lane names stay visible while
+scrolling.
+
+The agent dock on the right is collapsed to a strip by default: one dot per
+agent attempt (live ones pulse) and the number of live agents. Open, it shows
+each attempt with its model (or `vendor default`), tokens, cost, context use
+when the vendor reports it, and live activity (long paths keep their last two
+parts), plus the run's files. Selecting a task opens the dock with the task's
+details and its attempts; closing the task collapses a dock that it opened.
+Live updates never open the dock, and its open or collapsed state is
+remembered. Runs without an event log show their agents from `run.json`.
 
 - Graph: one lane per owner (`user` and `host` first, then roles in order of
   first registration, each with the agent kind it ran), one column per
