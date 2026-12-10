@@ -3,6 +3,12 @@ import { z } from "zod";
 const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
+export const BUILTIN_ROLE_PACKETS = [
+  "plan-partner",
+  "worker",
+  "reviewer",
+] as const;
+export type BuiltinRolePacket = (typeof BUILTIN_ROLE_PACKETS)[number];
 
 /** Codex config overrides: `-c k=v`, `-ck=v`, `-c=k=v`, `--config k=v`, `--config=k=v`. */
 function codexOverride(args: readonly string[], index: number): string {
@@ -25,7 +31,8 @@ function setsModel(kind: AgentKind, args: readonly string[]): boolean {
 
 const roleSchema = z
   .strictObject({
-    instructions: nonEmptyString,
+    packet: z.enum(BUILTIN_ROLE_PACKETS).optional(),
+    instructions: nonEmptyString.optional(),
     kind: agentKindSchema,
     /** Passed as the vendor's model flag; without it the vendor default applies. */
     model: nonEmptyString
@@ -36,6 +43,13 @@ const roleSchema = z
     launch_args: z.array(z.string()).default([]),
   })
   .superRefine((role, context) => {
+    if ((role.packet === undefined) === (role.instructions === undefined)) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Set either packet (plan-partner, worker or reviewer) or instructions (a project file), not both.",
+      });
+    }
     if (role.model !== undefined && setsModel(role.kind, role.launch_args)) {
       context.addIssue({
         code: "custom",
@@ -115,4 +129,21 @@ export const configSchema = z
     }
   });
 
-export type FenrirConfig = z.infer<typeof configSchema>;
+export type RoleConfig =
+  | {
+      packet: BuiltinRolePacket;
+      instructions?: never;
+      kind: AgentKind;
+      model?: string;
+      launch_args: string[];
+    }
+  | {
+      instructions: string;
+      packet?: never;
+      kind: AgentKind;
+      model?: string;
+      launch_args: string[];
+    };
+export type FenrirConfig = Omit<z.infer<typeof configSchema>, "roles"> & {
+  roles: Record<string, RoleConfig>;
+};

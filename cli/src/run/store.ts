@@ -51,6 +51,10 @@ export function validateId(id: string, label = "run or agent"): string {
   return id;
 }
 
+export function isValidId(id: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id);
+}
+
 export async function projectPaths(cwd = process.cwd()) {
   const { stdout: common } = await git(
     "git",
@@ -134,9 +138,9 @@ export async function withRunLock<T>(
   operation: () => Promise<T>,
   options: { deadline?: number } = {},
 ): Promise<T> {
-  const directory = join(root, ".fenrir");
+  const directory = join(root, ".fenrir", "runs");
   await mkdir(directory, { recursive: true });
-  const lock = join(directory, "state.lock");
+  const lock = join(directory, ".state.lock");
   const deadline = performance.now() + 10_000;
   const checkDeadline = () => {
     if (
@@ -177,18 +181,26 @@ export async function withRunLock<T>(
 }
 
 export async function currentRun(root: string): Promise<string | null> {
-  try {
-    return validateId(
-      (
-        await retryTransient(() =>
-          readFile(join(root, ".fenrir", "current-run"), "utf8"),
-        )
-      ).trim(),
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+  for (const file of [
+    join(root, ".fenrir", "runs", ".current-run"),
+    join(root, ".fenrir", "current-run"),
+  ]) {
+    try {
+      return validateId(
+        (await retryTransient(() => readFile(file, "utf8"))).trim(),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
+  return null;
+}
+
+export async function writeCurrentRun(root: string, id: string): Promise<void> {
+  validateId(id);
+  const directory = join(root, ".fenrir", "runs");
+  await mkdir(directory, { recursive: true });
+  await atomicWrite(join(directory, ".current-run"), `${id}\n`);
 }
 
 /** True when the run has no `run.json` yet (for example only host records). */

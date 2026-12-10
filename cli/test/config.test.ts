@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
-import { ConfigError, loadConfig } from "../src/config/index.js";
+import {
+  ConfigError,
+  loadConfig,
+  loadConfigWithMeta,
+} from "../src/config/index.js";
+import { configSchema } from "../src/config/schema.js";
 
 function validConfig() {
   return {
@@ -23,8 +28,8 @@ describe("loadConfig", () => {
 
   beforeEach(async () => {
     projectRoot = await mkdtemp(join(tmpdir(), "fenrir-config-"));
-    await mkdir(join(projectRoot, ".agents"));
-    configFile = join(projectRoot, ".agents/fenrir.yaml");
+    await mkdir(join(projectRoot, ".fenrir"));
+    configFile = join(projectRoot, ".fenrir/config.yaml");
   });
 
   afterEach(async () => {
@@ -85,8 +90,54 @@ describe("loadConfig", () => {
   it("reports a missing file with its path and creation instructions", async () => {
     await expect(loadConfig(projectRoot)).rejects.toBeInstanceOf(ConfigError);
     await expect(loadConfig(projectRoot)).rejects.toThrow(
-      `${configFile}: Config file is missing. Create .agents/fenrir.yaml`,
+      `${configFile}: Config file is missing. Run fenrir setup`,
     );
+  });
+
+  it("resolves new and legacy configuration metadata and rejects both", async () => {
+    await writeConfig(validConfig());
+    expect((await loadConfigWithMeta(projectRoot)).legacy).toBe(false);
+    await rm(configFile);
+    await mkdir(join(projectRoot, ".agents"));
+    const legacy = join(projectRoot, ".agents/fenrir.yaml");
+    await writeFile(legacy, stringify(validConfig()));
+    expect((await loadConfigWithMeta(projectRoot)).legacy).toBe(true);
+    await writeFile(configFile, stringify(validConfig()));
+    await expect(loadConfig(projectRoot)).rejects.toThrow(
+      "Both .fenrir/config.yaml and .agents/fenrir.yaml exist",
+    );
+  });
+
+  it("validates built-in packets and the role either/or rule", () => {
+    const base = {
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    };
+    expect(
+      configSchema.safeParse({
+        ...base,
+        roles: { worker: { packet: "worker", kind: "codex" } },
+      }).success,
+    ).toBe(true);
+    const unknown = configSchema.safeParse({
+      ...base,
+      roles: { worker: { packet: "workr", kind: "codex" } },
+    });
+    expect(unknown.success).toBe(false);
+    if (!unknown.success)
+      expect(unknown.error.message).toContain("plan-partner");
+    for (const role of [
+      { packet: "worker", instructions: "x", kind: "codex" },
+      { kind: "codex" },
+    ]) {
+      const result = configSchema.safeParse({
+        ...base,
+        roles: { worker: role },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success)
+        expect(result.error.message).toContain("Set either packet");
+    }
   });
 
   it.each([
@@ -111,7 +162,7 @@ describe("loadConfig", () => {
     [
       "missing instructions",
       { roles: { worker: { kind: "codex" } } },
-      "roles.worker.instructions",
+      "Set either packet (plan-partner, worker or reviewer) or instructions (a project file), not both.",
     ],
     ["empty roles", { roles: {} }, "roles"],
     ["unknown plan partner", { plan_partner: "missing" }, "plan_partner"],

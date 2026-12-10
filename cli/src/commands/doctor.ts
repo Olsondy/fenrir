@@ -1,14 +1,20 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, stat } from "node:fs/promises";
+import { access, lstat, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { getAdapter } from "../adapters/index.js";
 import { detectRepo } from "../board/github.js";
-import { type FenrirConfig, loadConfig } from "../config/index.js";
+import {
+  CONFIG_PATH,
+  type FenrirConfig,
+  loadConfigWithMeta,
+} from "../config/index.js";
+import { resolveRoleFile, shadowedPacket } from "../config/roles.js";
 import { resolveCommand } from "../run/command.js";
 import { isRelativeCommandPath } from "../run/paths.js";
 import { projectFile, projectPaths } from "../run/store.js";
+import { bundledSkillDir } from "../skills/paths.js";
 
 const execute = promisify(execFile);
 
@@ -119,24 +125,65 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
 
   let config: FenrirConfig | undefined;
   try {
-    config = await loadConfig(root);
-    add("config", "ok", ".agents/fenrir.yaml is valid.");
+    const loaded = await loadConfigWithMeta(root);
+    config = loaded.config;
+    add(
+      "config",
+      loaded.legacy ? "warn" : "ok",
+      loaded.legacy
+        ? ".agents/fenrir.yaml is valid but deprecated. Run fenrir setup to move it to .fenrir/config.yaml."
+        : `${CONFIG_PATH} is valid.`,
+    );
   } catch (error) {
     add(
       "config",
       "fail",
       error instanceof Error
         ? error.message
-        : "Cannot load config. Fix .agents/fenrir.yaml using docs/cli.md.",
+        : "Cannot load config. Fix .fenrir/config.yaml using docs/cli.md.",
     );
   }
 
   if (config) {
     for (const [name, role] of Object.entries(config.roles)) {
       try {
-        await readableFile(projectFile(root, role.instructions));
-        add(`role.${name}`, "ok", "Role instructions are readable.");
+        const resolved = resolveRoleFile(root, role);
+        await readableFile(resolved.filePath);
+        if (resolved.source === "packet")
+          add(`role.${name}`, "ok", `Built-in ${resolved.packet} packet.`);
+        else {
+          const packet = shadowedPacket(resolved.filePath);
+          if (packet) {
+            const [projectText, builtInText] = await Promise.all([
+              readFile(resolved.filePath, "utf8"),
+              readFile(
+                join(bundledSkillDir("fenrir"), "roles", `${packet}.md`),
+                "utf8",
+              ),
+            ]);
+            if (
+              projectText.replace(/\r\n/g, "\n") !==
+              builtInText.replace(/\r\n/g, "\n")
+            ) {
+              add(
+                `role.${name}`,
+                "warn",
+                `${resolved.filePath} differs from the built-in ${packet} packet. Keep it if the change is intended, or use packet: ${packet}.`,
+              );
+              continue;
+            }
+          }
+          add(`role.${name}`, "ok", "Role instructions are readable.");
+        }
       } catch {
+        if ("packet" in role && role.packet !== undefined) {
+          add(
+            `role.${name}`,
+            "fail",
+            `Built-in ${role.packet} packet is missing from the installed fenrir. Reinstall fenrir.`,
+          );
+          continue;
+        }
         add(
           `role.${name}`,
           "fail",
