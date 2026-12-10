@@ -100,3 +100,15 @@ export function pickShown(
 ): BoardRoleConfig {
   return latest && latest.revision !== config.revision ? latest : config;
 }
+
+/**
+ * Row states once the server reports a newer file: errors and conflicts were
+ * about the file before it, so they go; a save still in flight stays.
+ */
+export function rowsForNewFile<T extends { phase: string }>(
+  rows: Record<string, T>,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(rows).filter(([, row]) => row.phase === "saving"),
+  );
+}

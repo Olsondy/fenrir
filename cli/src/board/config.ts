@@ -3,7 +3,26 @@ import { relative } from "node:path";
 import { parseDocument } from "yaml";
 import { type AgentKind, configRevision, findConfig } from "../config/index.js";
 import { configSchema, setsModel } from "../config/schema.js";
-import type { BoardRoleConfig } from "./types.js";
+import type { AgentLane, BoardRoleConfig } from "./types.js";
+
+/** Models each vendor's attempts ran with, newest attempt first, without repeats. */
+export function usedModels(
+  lanes: readonly Pick<
+    AgentLane,
+    "kind" | "model" | "started_at" | "dispatched_at"
+  >[],
+): Map<AgentKind, string[]> {
+  const at = (lane: (typeof lanes)[number]) =>
+    lane.started_at || lane.dispatched_at || "";
+  const used = new Map<AgentKind, string[]>();
+  for (const lane of [...lanes].sort((a, b) => at(b).localeCompare(at(a)))) {
+    if (!lane.model) continue;
+    const list = used.get(lane.kind) ?? [];
+    if (!list.includes(lane.model)) list.push(lane.model);
+    used.set(lane.kind, list);
+  }
+  return used;
+}
 
 export async function readRoleConfig(
   root: string,

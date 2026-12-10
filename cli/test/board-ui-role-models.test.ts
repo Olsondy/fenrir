@@ -4,8 +4,10 @@ import {
   parseModelInput,
   pickShown,
   readWriteToken,
+  rowsForNewFile,
   saveRoleModel,
 } from "../board-ui/lib/role-models.js";
+import { usedModels } from "../src/board/config.js";
 import type { BoardRoleConfig, BoardRoleEntry } from "../src/board/types.js";
 
 const entry = (over: Partial<BoardRoleEntry> = {}): BoardRoleEntry => ({
@@ -51,6 +53,35 @@ describe("role models", () => {
     expect(
       menuGroups(entry({ candidates: ["a", "b", "a"], used: ["b", "c", "c"] })),
     ).toEqual({ configured: ["a", "b"], used: ["c"] });
+  });
+
+  it("drops errors and conflicts when a newer file arrives, but keeps saves in flight", () => {
+    expect(
+      rowsForNewFile({
+        planner: { phase: "error" },
+        worker: { phase: "saving" },
+        reviewer: { phase: "conflict" },
+        other: { phase: "saved" },
+      }),
+    ).toEqual({ worker: { phase: "saving" } });
+  });
+
+  it("lists the models runs used, newest attempt first", () => {
+    const lane = (model: string | null, at: string, kind = "agy" as const) => ({
+      kind,
+      model,
+      started_at: at,
+      dispatched_at: at,
+    });
+    const used = usedModels([
+      lane("old", "2026-12-01T00:00:00Z"),
+      lane("new", "2026-12-09T00:00:00Z"),
+      lane(null, "2026-12-10T00:00:00Z"),
+      lane("old", "2026-12-02T00:00:00Z"),
+      lane("cx", "2026-12-05T00:00:00Z", "codex" as never),
+    ]);
+    expect(used.get("agy")).toEqual(["new", "old"]);
+    expect(used.get("codex")).toEqual(["cx"]);
   });
 
   it("shows a saved copy only until the overview carries the same file", () => {

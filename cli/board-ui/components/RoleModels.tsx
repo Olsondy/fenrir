@@ -5,6 +5,7 @@ import {
   menuGroups,
   parseModelInput,
   pickShown,
+  rowsForNewFile,
   saveRoleModel,
 } from "../lib/role-models.js";
 
@@ -205,7 +206,11 @@ export function RoleModels({
     [open, setOpen] = useState<string | null>(null),
     shown = pickShown(config, latest);
   // A newer file from the server replaces whatever this page last saved.
-  useEffect(() => setLatest(null), [config.revision]);
+  // It also clears errors and conflicts, which were about the file before it.
+  useEffect(() => {
+    setLatest(null);
+    setRows(rowsForNewFile);
+  }, [config.revision]);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(null);

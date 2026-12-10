@@ -97,6 +97,9 @@ function spliceRoleModel(
   return `${text.slice(0, begin)}${indent}model: ${scalarText(model)}\n${text.slice(begin)}`;
 }
 
+/** The alias expansions a config may use, as in loadConfig. */
+const ALIAS_LIMIT = 100;
+
 /** The new file text with only roles.<role>.model set (a string) or removed (null). */
 export function setRoleModel(
   text: string,
@@ -106,15 +109,20 @@ export function setRoleModel(
   const document = parseDocument(text);
   if (!document.hasIn(["roles", role]))
     throw new ConfigEditError("unknownRole", 404, `Unknown role "${role}".`);
-  const expected = parseDocument(rewriteRoleModel(text, role, model)).toJS();
+  const rewritten = rewriteRoleModel(text, role, model);
   const spliced = spliceRoleModel(text, role, model);
   // The splice must mean exactly what the Document edit means; otherwise use the latter.
-  if (
-    spliced !== null &&
-    isDeepStrictEqual(parseDocument(spliced).toJS(), expected)
-  )
-    return spliced;
-  return rewriteRoleModel(text, role, model);
+  if (spliced !== null) {
+    const meaning = (yaml: string) =>
+      parseDocument(yaml).toJS({ maxAliasCount: ALIAS_LIMIT });
+    try {
+      if (isDeepStrictEqual(meaning(spliced), meaning(rewritten)))
+        return spliced;
+    } catch {
+      // Unreadable either way: keep the Document edit, which validate() then judges.
+    }
+  }
+  return rewritten;
 }
 
 /** The validated config in `text`, or null for invalid YAML, aliases past the limit or schema errors. */
@@ -123,7 +131,7 @@ function validate(text: string): FenrirConfig | null {
   if (document.errors.length) return null;
   let input: unknown;
   try {
-    input = document.toJS({ maxAliasCount: 100 });
+    input = document.toJS({ maxAliasCount: ALIAS_LIMIT });
   } catch {
     return null;
   }

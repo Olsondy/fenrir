@@ -80,6 +80,22 @@ describe("setRoleModel", () => {
     expect(setRoleModel(CONFIG, "worker", "123")).toContain('model: "123"');
   });
 
+  it("splices a file that uses anchors and aliases", () => {
+    const aliases = Array.from({ length: 40 }, (_, n) => `x${n}: *args`).join(
+      "\n",
+    );
+    const text = CONFIG.replace(
+      "launch_args: [--sandbox, workspace-write]",
+      "launch_args: &args [--sandbox, workspace-write]",
+    ).concat(`extra:\n${aliases.replace(/^/gm, "  ")}\n`);
+    expect(setRoleModel(text, "planner", "model-b")).toBe(
+      text.replace(
+        "    packet: plan-partner\n",
+        "    model: model-b\n    packet: plan-partner\n",
+      ),
+    );
+  });
+
   it("refuses a role the file does not have", () => {
     expect(() => setRoleModel(CONFIG, "nobody", "m")).toThrow(ConfigEditError);
   });

@@ -7,13 +7,9 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
-import {
-  type AgentKind,
-  ConfigEditError,
-  editRoleModel,
-} from "../config/index.js";
+import { ConfigEditError, editRoleModel } from "../config/index.js";
 import { currentRun, validateId } from "../run/store.js";
-import { readRoleConfig } from "./config.js";
+import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
 import { buildRunDetail, sortRunSummaries } from "./model.js";
 import { renderBoardPage } from "./page.js";
@@ -195,15 +191,10 @@ export class BoardState {
       }
     }
     this.current = await currentRun(this.root).catch(() => null);
-    const used = new Map<AgentKind, string[]>();
-    for (const state of [...this.runs.values()].reverse())
-      for (const lane of [...state.detail.lanes].reverse())
-        if (lane.model) {
-          const list = used.get(lane.kind) ?? [];
-          if (!list.includes(lane.model)) list.push(lane.model);
-          used.set(lane.kind, list);
-        }
-    this.rolesConfig = await readRoleConfig(this.root, used);
+    this.rolesConfig = await readRoleConfig(
+      this.root,
+      usedModels([...this.runs.values()].flatMap((run) => run.detail.lanes)),
+    );
     return { runs: changed, overview: this.refreshOverview() };
   }
 
