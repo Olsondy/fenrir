@@ -20,7 +20,7 @@ skills/dev-sop-herdr/   First version: fixed roles (prd/design/frontend/backend/
 skills/fenrir/          New version: lite-mode host skill and role packets for the fenrir CLI; see skills/fenrir/SKILL.md
 cli/                   TypeScript CLI (@olsondy/fenrir); see docs/cli.md for setup
 docs/decisions/         Architecture decision records
-install.sh              Copies the skills into ~/.agents/skills
+install.sh              Copies the skills into ~/.agents/skills (for contributors; `fenrir setup` does the same)
 ```
 
 ## Install
@@ -28,12 +28,14 @@ install.sh              Copies the skills into ~/.agents/skills
 ```bash
 git clone https://github.com/Olsondy/fenrir.git
 cd fenrir
-./install.sh        # asks before overwriting an installed copy that differs
+pnpm install --frozen-lockfile && pnpm build
+npm install -g ./cli    # puts `fenrir` on PATH
+fenrir setup            # installs the skills and links them for Claude Code
 ```
 
-Skills are copied, not linked: edit them in this repo, commit, then run `./install.sh` again.
+Run `fenrir setup` again inside a project to create or migrate its configuration (`.fenrir/config.yaml`), and after upgrading fenrir. Contributors editing the skills can also use `./install.sh`.
 
-CLI setup and configuration: [CLI guide](docs/cli.md).
+Setup, configuration and commands: [CLI guide](docs/cli.md).
 
 ## License
 

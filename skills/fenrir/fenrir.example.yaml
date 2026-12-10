@@ -1,20 +1,21 @@
-# Copy to <project>/.agents/fenrir.yaml. Example for a fictitious project ("acme-shop").
-# Copy skills/fenrir/roles/ to <project>/.agents/fenrir/roles/ first; instruction paths are project-relative.
+# <project>/.fenrir/config.yaml for a fictitious project ("acme-shop"). `fenrir setup` drafts one.
+# `packet` uses a built-in role packet that updates with fenrir. To change a packet, copy it from
+# this skill's roles/ to <project>/.fenrir/roles/ and use `instructions: <project-relative path>`.
 # Launch args are explicit per role. fenrir adds only the flags an adapter needs for
 # headless mode, structured output and resume; it never adds sandbox or permission flags.
 
 roles:
   planner:                     # plan partner: a second vendor, read-only
-    instructions: .agents/fenrir/roles/plan-partner.md
+    packet: plan-partner
     kind: agy
     launch_args: []
   worker:                      # task cards: edits only inside its worktree
-    instructions: .agents/fenrir/roles/worker.md
+    packet: worker
     kind: codex
     # model: example-model     # optional; omit to use the vendor's default model
     launch_args: [--sandbox, workspace-write]
   reviewer:                    # read-only; prefer a vendor other than the worker's
-    instructions: .agents/fenrir/roles/reviewer.md
+    packet: reviewer
     kind: codex
     launch_args: [--sandbox, read-only]
 

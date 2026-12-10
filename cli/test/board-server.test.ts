@@ -36,10 +36,10 @@ let board: BoardServer | undefined;
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-board-")));
   await exec("git", ["init", "-b", "main"], { cwd: root });
-  await mkdir(join(root, ".agents"));
+  await mkdir(join(root, ".fenrir"));
   await writeFile(join(root, "worker.md"), "Worker.");
   await writeFile(
-    join(root, ".agents/fenrir.yaml"),
+    join(root, ".fenrir/config.yaml"),
     stringify({
       roles: { worker: { kind: "codex", instructions: "worker.md" } },
       plan_partner: "worker",
@@ -489,7 +489,7 @@ describe("board server", () => {
       ".fenrir/runs/r1/logs/agent.log",
       ".fenrir/runs/r1/events.jsonl",
       "../outside.md",
-      ".agents/fenrir.yaml",
+      ".fenrir/config.yaml",
     ]) {
       expect(
         (await get(`/api/runs/r1/file?path=${encodeURIComponent(path)}`))

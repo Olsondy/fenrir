@@ -8,11 +8,11 @@ fenrir is an open-source workflow for multi-vendor coding agents. It ships skill
 - `skills/fenrir/` — new version skill (host + role packets).
 - `cli/` — the `fenrir` CLI (TypeScript, Node 22).
 - `docs/decisions/` — ADRs, numbered `NNNN-kebab-title.md`. Decisions that are expensive to reverse get an ADR.
-- `install.sh` — copies skills into `~/.agents/skills`. Every new skill directory must be registered in its `SKILLS` list.
+- `install.sh` — copies skills into `~/.agents/skills`; `fenrir setup` does the same from the CLI. Every new skill directory must be registered in `install.sh`'s `SKILLS` list and in `SKILL_ENTRIES` (`cli/src/skills/paths.ts`); a test keeps the two equal.
 
 ## Rules
 
-- This repo is the source of truth for the skills. Never edit an installed copy under `~/.agents/skills`; edit here, commit, run `./install.sh`.
+- This repo is the source of truth for the skills. Never edit an installed copy under `~/.agents/skills`; edit here, commit, run `./install.sh` or `fenrir setup`.
 - Skill and role files state rules only (do / don't). Incident history, dates and reasons go in `docs/notes/` or the ADR, not in role packets.
 - Core flows must not depend on third-party skills. Optional skills are declared in config, checked by `fenrir doctor`, and fall back to built-in instructions.
 - Nothing in this repo may name a private project, person, path or credential. Examples use fictitious projects.

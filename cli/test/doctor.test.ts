@@ -2,11 +2,13 @@ import { execFile } from "node:child_process";
 import {
   chmod,
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -18,6 +20,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import type { DoctorReport } from "../src/commands/doctor.js";
+import { bundledSkillDir } from "../src/skills/paths.js";
 import { scriptName, windows, withPath } from "./helpers/platform.js";
 import { within } from "./helpers/timing.js";
 
@@ -39,7 +42,7 @@ describe("doctor with non-billing fake executables", () => {
     calls = join(root, "calls.jsonl");
     bin = join(root, "bin with spaces");
     await mkdir(bin);
-    await mkdir(join(root, ".agents"));
+    await mkdir(join(root, ".fenrir"));
     await writeFile(join(root, "worker.md"), "Worker instructions.");
     for (const name of [...kinds, "gh"]) {
       const command = join(
@@ -66,7 +69,7 @@ describe("doctor with non-billing fake executables", () => {
 
   async function configure(overrides: Record<string, unknown> = {}) {
     await writeFile(
-      join(root, ".agents/fenrir.yaml"),
+      join(root, ".fenrir/config.yaml"),
       stringify({
         roles: Object.fromEntries(
           kinds.map((kind) => [kind, { kind, instructions: "worker.md" }]),
@@ -92,6 +95,8 @@ describe("doctor with non-billing fake executables", () => {
     cwd = root,
   ) {
     const env = withPath(bin, {
+      // Never the host's ~/.agents/skills.
+      FENRIR_SKILLS_DIR: join(root, ".skills-home"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
@@ -172,6 +177,70 @@ describe("doctor with non-billing fake executables", () => {
     expect(
       (await readdir(root)).filter((name) => !before.includes(name)),
     ).toEqual(["calls.jsonl"]);
+  });
+
+  it("reports built-in packets, shadowing role files and the legacy config path", async () => {
+    const packet = (name: string) =>
+      readFile(join(bundledSkillDir("fenrir"), "roles", `${name}.md`), "utf8");
+    await mkdir(join(root, ".fenrir/roles"), { recursive: true });
+    await writeFile(
+      join(root, ".fenrir/roles/worker.md"),
+      await packet("worker"),
+    );
+    await writeFile(
+      join(root, ".fenrir/roles/reviewer.md"),
+      "Edited reviewer.",
+    );
+    await configure({
+      roles: {
+        claude: { kind: "claude", packet: "worker" },
+        codex: { kind: "codex", instructions: ".fenrir/roles/worker.md" },
+        agy: { kind: "agy", instructions: ".fenrir/roles/reviewer.md" },
+      },
+    });
+    const check = async (name: string) =>
+      (JSON.parse((await cli()).stdout) as DoctorReport).checks.find(
+        (item) => item.name === name,
+      );
+    expect(await check("config")).toMatchObject({ status: "ok" });
+    expect(await check("role.claude")).toMatchObject({
+      status: "ok",
+      message: "Built-in worker packet.",
+    });
+    expect((await check("role.codex"))?.status).toBe("ok");
+    const shadowing = await check("role.agy");
+    expect(shadowing?.status).toBe("warn");
+    expect(shadowing?.message).toContain(
+      "differs from the built-in reviewer packet",
+    );
+
+    await mkdir(join(root, ".agents"), { recursive: true });
+    await rename(
+      join(root, ".fenrir/config.yaml"),
+      join(root, ".agents/fenrir.yaml"),
+    );
+    const legacy = await check("config");
+    expect(legacy?.status).toBe("warn");
+    expect(legacy?.message).toContain("Run fenrir setup");
+  });
+
+  it("reports installed skills that are missing or differ from the bundled ones", async () => {
+    const skills = join(root, ".skills-home");
+    await cp(bundledSkillDir("fenrir"), join(skills, "fenrir"), {
+      recursive: true,
+    });
+    const report = JSON.parse((await cli()).stdout) as DoctorReport;
+    const check = (name: string) =>
+      report.checks.find((item) => item.name === name);
+    expect(check("skills.fenrir")?.status).toBe("ok");
+    expect(check("skills.dev-sop")).toMatchObject({ status: "warn" });
+    expect(check("skills.dev-sop")?.message).toContain("run fenrir setup");
+
+    await writeFile(join(skills, "fenrir", "SKILL.md"), "edited");
+    const after = JSON.parse((await cli()).stdout) as DoctorReport;
+    expect(
+      after.checks.find((item) => item.name === "skills.fenrir"),
+    ).toMatchObject({ status: "warn" });
   });
 
   it("does not check gh without a GitHub remote", async () => {
@@ -321,7 +390,7 @@ describe("doctor with non-billing fake executables", () => {
   it.each(["missing", "invalid"])(
     "reports %s config while still checking Git and gh",
     async (mode) => {
-      const file = join(root, ".agents/fenrir.yaml");
+      const file = join(root, ".fenrir/config.yaml");
       if (mode === "missing") await rm(file);
       else await writeFile(file, "roles: [");
       const result = await cli();
@@ -426,13 +495,13 @@ describe("doctor with non-billing fake executables", () => {
   });
 
   it("prints exactly one text line per check, with actionable failures and warnings", async () => {
-    await writeFile(join(root, ".agents/fenrir.yaml"), "roles: [\n");
+    await writeFile(join(root, ".fenrir/config.yaml"), "roles: [\n");
     const result = await cli(false, { failedAuth: "gh" });
     expect(result.code).toBe(1);
     expect(result.stderr).toBe("");
     const lines = result.stdout.trim().split("\n");
-    // config, git, worktree, github.repo, gh.auth
-    expect(lines).toHaveLength(5);
+    // config, git, worktree, skills.dev-sop, skills.fenrir, github.repo, gh.auth
+    expect(lines).toHaveLength(7);
     expect(lines.every((line) => /^(ok|warn|fail) [^:]+: .+$/.test(line))).toBe(
       true,
     );

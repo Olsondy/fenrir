@@ -25,6 +25,7 @@ import {
   withRunLock,
   writeRun,
 } from "../src/run/store.js";
+import { bundledSkillDir } from "../src/skills/paths.js";
 import { windows } from "./helpers/platform.js";
 import { within, withinSeconds } from "./helpers/timing.js";
 
@@ -103,7 +104,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     launchArgs = [];
     await copyFile(fixture, command);
     await chmod(command, 0o755);
-    await mkdir(join(root, ".agents"));
+    await mkdir(join(root, ".fenrir"));
     await writeFile(join(root, "worker.md"), "Follow the worker instructions.");
     await writeFile(
       join(root, "task.txt"),
@@ -180,7 +181,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     model?: string,
   ) {
     await writeFile(
-      join(root, ".agents/fenrir.yaml"),
+      join(root, ".fenrir/config.yaml"),
       stringify({
         roles: {
           worker: {
@@ -400,11 +401,48 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it("creates a default run and reuses it on later dispatches", async () => {
     const first = await dispatch();
     const id = (
-      await readFile(join(root, ".fenrir/current-run"), "utf8")
+      await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")
     ).trim();
     await completed(id, first);
     await completed(id, await dispatch("feat/second"));
     expect((await readRun(root, id)).agents).toHaveLength(2);
+  });
+
+  it("sends the bundled packet for a packet role", async () => {
+    await configure();
+    const file = join(root, ".fenrir/config.yaml");
+    await writeFile(
+      file,
+      (await readFile(file, "utf8")).replace(
+        /instructions: worker\.md/,
+        "packet: worker",
+      ),
+    );
+    const agent = await completed(
+      "packet",
+      await dispatch("feat/packet", ["--run", "packet"]),
+    );
+    const receipt = JSON.parse(
+      await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+    );
+    const packet = await readFile(
+      join(bundledSkillDir("fenrir"), "roles", "worker.md"),
+      "utf8",
+    );
+    expect(receipt.args.at(-1)).toBe(
+      `${packet.trim()}\n\n${await readFile(join(root, "task.txt"), "utf8")}`,
+    );
+  });
+
+  it("continues a run named only by the legacy pointer", async () => {
+    await configure();
+    await mkdir(join(root, ".fenrir"), { recursive: true });
+    await writeFile(join(root, ".fenrir/current-run"), "older\n");
+    await completed("older", await dispatch());
+    expect((await readRun(root, "older")).agents).toHaveLength(1);
+    expect(
+      (await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")).trim(),
+    ).toBe("older");
   });
 
   it("leaves what Git tracks to the project", async () => {
@@ -860,7 +898,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "test",
       await dispatch("feat/task", ["--run", "test"]),
     );
-    await rm(join(root, ".agents/fenrir.yaml"));
+    await rm(join(root, ".fenrir/config.yaml"));
     const result = await cli(["watch", "--run", "test", "--timeout", "0"]);
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout).agent).toBe(agent.name);
@@ -945,7 +983,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
         });
         await withRunLock(root, () => writeRun(root, running));
       }
-      const lock = join(root, ".fenrir/state.lock");
+      const lock = join(root, ".fenrir/runs/.state.lock");
       await mkdir(lock);
       let released = false;
       let release = () => {};

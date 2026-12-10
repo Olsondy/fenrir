@@ -40,10 +40,10 @@ let root: string;
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-events-")));
   await exec("git", ["init", "-b", "main"], { cwd: root });
-  await mkdir(join(root, ".agents"));
+  await mkdir(join(root, ".fenrir"));
   await writeFile(join(root, "worker.md"), "Worker.");
   await writeFile(
-    join(root, ".agents/fenrir.yaml"),
+    join(root, ".fenrir/config.yaml"),
     stringify({
       roles: { worker: { kind: "codex", instructions: "worker.md" } },
       plan_partner: "worker",
@@ -117,7 +117,11 @@ describe("event log", () => {
       ["ls-files", "--others", "--exclude-standard", ".fenrir"],
       { cwd: root },
     );
-    expect(stdout.trim()).toBe(".fenrir/runs/local/events.jsonl");
+    // Nothing under .fenrir/ is hidden from Git: the config and the log both show.
+    expect(stdout.trim().split("\n").sort()).toEqual([
+      ".fenrir/config.yaml",
+      ".fenrir/runs/local/events.jsonl",
+    ]);
   });
 
   it("keeps every line whole with concurrent writer processes", async () => {
@@ -449,7 +453,7 @@ describe("task and mark commands", () => {
       "plan",
       "done",
       { run: "r1", ref: "../notes.md" },
-      join(root, ".agents"),
+      join(root, ".fenrir"),
     );
     const events = await readEvents(root, "r1");
     expect(events.map((event) => event.type)).toEqual([

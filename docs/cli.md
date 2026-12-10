@@ -10,8 +10,74 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`dispatch`, `status`, `watch`, `doctor`, `task`, `mark` and `board` are implemented. Help exits 0; usage and
+`setup`, `dispatch`, `status`, `watch`, `doctor`, `task`, `mark` and `board` are implemented. Help exits 0; usage and
 configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
+
+## Setup
+
+```sh
+fenrir setup              # skills, then the current project
+fenrir setup --dry-run    # show what would change, write nothing
+fenrir setup --yes        # apply without asking
+fenrir setup --skills-only
+fenrir setup --config-only
+```
+
+`setup` is the install entry, on Windows, macOS and Linux, without bash. Each
+line it prints has `ok`, `plan`, `warn` or `fail`, a name and a message.
+
+**Skills.** The CLI carries the `fenrir` and `dev-sop` skills: the published
+package bundles them, and a CLI installed or linked from a clone reads the
+clone's `skills/`. `setup` copies each one to `~/.agents/skills/<name>`
+(`FENRIR_SKILLS_DIR` overrides the directory). An installed copy that differs
+is listed file by file and replaced only after confirmation. Rerun `setup`
+after upgrading fenrir.
+
+**Claude Code.** When `~/.claude` exists or `claude` runs, `setup` links
+`~/.claude/skills/<name>` to the shared copy: a directory junction on Windows,
+which needs no administrator rights, and a symbolic link elsewhere
+(`FENRIR_CLAUDE_SKILLS_DIR` overrides the directory). A real directory there,
+such as a copy made by `install.sh`, is replaced by a link only after
+confirmation; a link to somewhere else is left alone. If a link cannot be
+created, `setup` copies the skill and warns that upgrades need another
+`setup`.
+
+**Project.** Inside a Git checkout, `setup` works on the main checkout:
+
+- With `.fenrir/config.yaml`, it validates it.
+- With only the legacy `.agents/fenrir.yaml`, it shows a migration and applies
+  it after confirmation:
+  - it writes `.fenrir/config.yaml`;
+  - a role file equal to a built-in packet becomes `packet: <name>` and the copy
+    is deleted;
+  - an edited role file moves to `.fenrir/roles/`;
+  - it deletes the legacy file, and `.agents/fenrir/` when that is left empty.
+
+  Other files under `.agents/` are untouched.
+- With no configuration, for example in a fresh clone where `.fenrir/` was not
+  committed, it detects which of `claude`, `codex` and `agy` run, drafts
+  `.fenrir/config.yaml` and writes it after confirmation.
+  - **Roles.** The worker is the first of codex, claude and agy that is
+    installed. The planner and reviewer prefer a different vendor.
+  - **Instructions.** Every role uses a built-in packet.
+  - **Launch args.** They are written out explicitly. Codex roles get
+    `--sandbox workspace-write` (worker) or `--sandbox read-only`, plus
+    `windows.sandbox="unelevated"` on Windows (see [Windows](#windows)).
+    Claude and agy roles get none. No drafted flag bypasses a sandbox.
+  - **Verification.** Commands come from the `lint`, `type-check`, `test` and
+    `build` scripts in `package.json`, run with the lockfile's package manager.
+
+Both configuration files at once is an error. Outside a Git checkout the
+project step is skipped. `setup` never writes Git ignore rules.
+
+Installing a missing skill or link needs no confirmation. Anything that
+replaces or deletes files, or creates the configuration, asks in a terminal
+and is applied with `--yes`. Without a terminal and without `--yes`, `setup`
+prints the plan, applies none of those items and exits 1. `--dry-run` writes
+nothing and exits 0. No installed agent CLI is exit 1.
+
+Run history is not carried between machines. A collaborator continues from
+branches, pull requests and issues.
 
 ## Doctor
 
@@ -37,7 +103,17 @@ Checks include:
 - Git repository discovery; write/search permissions on the current checkout,
   main checkout and `<main checkout>/.worktree`. If `.worktree` does not exist,
   its nearest existing parent must be writable. No directories are created.
-- Configuration validity and readable role instruction files inside the project.
+- Configuration validity. A valid legacy `.agents/fenrir.yaml` is `warn`, with
+  `fenrir setup` as the migration.
+- Role instructions:
+  - **Built-in packets** must be readable in the installed fenrir.
+  - **Project files** must be readable inside the project.
+  - **Shadowing files:** a project file named like a built-in packet
+    (`.fenrir/roles/worker.md`) whose content differs from that packet is
+    `warn`. Keep it if the change is intended.
+- `skills.fenrir` and `skills.dev-sop`: `warn` when the copy in
+  `~/.agents/skills` is missing or differs from the skills this fenrir
+  carries. Run `fenrir setup`. These checks never fail.
 - One binary and version check per distinct kind used by a role. Unused default
   `agents` entries are not probed. Executable overrides work as in dispatch.
   The command calls the adapter's `version()` and compares it with that
@@ -92,7 +168,8 @@ branch checked out. Two running agents cannot share a worktree, including across
 runs. Dependencies in new worktrees remain the host's responsibility.
 
 `--run <id>` selects or creates a named run on dispatch. Without it, dispatch
-reuses `.fenrir/current-run`, creating a generated run id on the first call.
+reuses the current run (`.fenrir/runs/.current-run`), creating a generated run
+id on the first call. A pointer at the older `.fenrir/current-run` is still read.
 Every dispatch updates this pointer. Status uses the same pointer; a missing
 run is an error when explicitly selected. With no current run, status exits 0
 and prints a message (JSON: `{"run":null,"agents":[]}`). Run and agent ids use
@@ -113,13 +190,23 @@ Run state is always stored under the main checkout:
 
 ```text
 .fenrir/
-  current-run
-  runs/<run-id>/
-    run.json
-    events.jsonl
-    logs/<agent>.log
-    messages/<agent>-<attempt>.txt
+  config.yaml          # configuration, see Configuration
+  roles/               # optional project role packets
+  runs/
+    .current-run
+    .state.lock/
+    <run-id>/
+      run.json
+      events.jsonl
+      logs/<agent>.log
+      messages/<agent>-<attempt>.txt
 ```
+
+Names starting with `.` are never run ids, so the pointer and the lock are not
+listed as runs. Whether `.fenrir/` is committed is the project's choice; fenrir
+writes no ignore rules. A project that shares its configuration but not its runs
+ignores `.fenrir/runs/`; ignoring all of `.fenrir/` keeps the configuration local
+too.
 
 `run.json` contains `{ "id": "<run-id>", "agents": [...] }`. Each agent has
 `name`, `role`, `kind`, `session_id`, `pid`, `worktree`, `log`, `status`,
@@ -139,7 +226,7 @@ without it count as 1), `task` is the `--task` id or `null`, and `model` is
 the role's configured model or `null` for the vendor default (absent in older
 records).
 
-State writers serialize through `.fenrir/state.lock` and replace JSON files
+State writers serialize through `.fenrir/runs/.state.lock` and replace JSON files
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
 `readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
 Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
@@ -176,7 +263,7 @@ fenrir watch
 fenrir watch --run example --timeout 60
 ```
 
-`watch` uses the selected run or `.fenrir/current-run`, including from a linked
+`watch` uses the selected run or the current run, including from a linked
 worktree. It returns the first unreported completion immediately, or polls every
 250 ms until an agent finishes. The dispatch caller may have exited before watch
 starts; completion and event consumption come from persisted state. Watch does
@@ -281,7 +368,7 @@ The log holds local paths, commands and message text.
 
 **Tasks.** `fenrir task add <task> --title <text> --owner <who> [--after <task>]...`
 registers a task. Task ids follow the run id rules; the owner is `host`, `user`
-or a role in `.agents/fenrir.yaml`; each `--after` task must already exist; a
+or a configured role; each `--after` task must already exist; a
 duplicate id or self-dependency is exit 1. `fenrir task set <task> <status>`
 records a status: `planned`, `ready`, `running`, `checking`, `rework`,
 `waiting-user`, `done`, `failed` or `dropped`. `failed` and `dropped` require
@@ -313,10 +400,10 @@ requirement's title, both for the tracking board; numbers are positive
 integers, deduplicated and sorted, and a blank title is exit 1. The latest
 mark that carries a title or issues replaces the earlier value.
 
-`task` and `mark` take `--run <id>` or use `.fenrir/current-run`, and need no
+`task` and `mark` take `--run <id>` or use the current run, and need no
 earlier dispatch: on a new run they create the run directory and event log but
 no `run.json`, and do not change `current-run`. `task add` and `task set`
-validate against the log under the state lock; `mark` only appends. `task add` reads `.agents/fenrir.yaml` for role names; `task set` and
+validate against the log under the state lock; `mark` only appends. `task add` reads the configuration for role names; `task set` and
 `mark` need no configuration.
 
 ## Board
@@ -441,21 +528,26 @@ change).
 
 ## Configuration
 
-Put configuration at `<project>/.agents/fenrir.yaml`. Paths in configuration are
-project-relative; executable overrides may also be binary names on PATH.
+Configuration is `<project>/.fenrir/config.yaml`; `fenrir setup` drafts it.
+Paths in configuration are project-relative; executable overrides may also be
+binary names on PATH.
+
+The legacy `<project>/.agents/fenrir.yaml` is still read when
+`.fenrir/config.yaml` does not exist, and `doctor` warns; `fenrir setup` moves
+it. Both files at once is an error.
 
 ```yaml
 roles:
   worker:
-    instructions: roles/worker.md
+    packet: worker
     kind: codex
     model: example-model
     launch_args: [--sandbox, workspace-write]
   planner:
-    instructions: roles/plan-partner.md
+    packet: plan-partner
     kind: agy
   reviewer:
-    instructions: roles/reviewer.md
+    instructions: .fenrir/roles/reviewer.md   # a project's own packet
     kind: codex
 plan_partner: planner
 review:
@@ -474,10 +566,15 @@ agents:
     command: gemini-wrapper
 ```
 
-- `roles` must contain at least one named role. Each role requires a non-empty
-  `instructions` path and a `kind` (`claude`, `codex` or `agy`). `launch_args` is
-  an array of strings, defaults to `[]`, and is preserved verbatim. The loader
-  does not add sandbox or permission arguments.
+- `roles` must contain at least one named role. Each role requires a `kind`
+  (`claude`, `codex` or `agy`) and exactly one source of instructions:
+  - `packet`: a built-in role packet (`plan-partner`, `worker` or `reviewer`),
+    read from the installed fenrir, so it updates with fenrir;
+  - `instructions`: a project file, usually under `.fenrir/roles/`. fenrir never
+    overwrites it. To change a packet, copy it from the skill's `roles/` there.
+
+  `launch_args` is an array of strings, defaults to `[]`, and is preserved
+  verbatim. The loader does not add sandbox or permission arguments.
 - `model` is optional. The adapter passes it as the vendor's model flag on new
   and resumed attempts; without it the vendor's default model applies and fenrir
   reads no vendor configuration. It must not start with `-`, and setting the
@@ -498,9 +595,12 @@ agents:
   command names. Empty documents, duplicate YAML keys and invalid types fail.
 
 The exported `@olsondy/fenrir/config` module provides `loadConfig(projectRoot?)`,
-`configSchema`, `agentKindSchema`, `FenrirConfig`, `AgentKind` and `ConfigError`.
-`loadConfig` defaults to the current directory, reads only that project's
-`.agents/fenrir.yaml`, and returns the validated config with defaults applied.
+`loadConfigWithMeta(projectRoot?)`, `findConfig(projectRoot?)`, `configSchema`,
+`agentKindSchema`, `FenrirConfig`, `AgentKind` and `ConfigError`.
+`loadConfig` defaults to the current directory, reads that project's
+`.fenrir/config.yaml` (or the legacy `.agents/fenrir.yaml`), and returns the
+validated config with defaults applied; `loadConfigWithMeta` also returns the
+file path and whether it is the legacy one.
 Failures throw `ConfigError` with the config file path, failing field paths and
 repair instructions; command handlers should print `error.message` to stderr
 and return exit 1. The loader checks configuration structure and role references;

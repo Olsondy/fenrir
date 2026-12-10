@@ -4,15 +4,16 @@ import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
+import { readRoleInstructions } from "../config/roles.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import {
   type AgentRecord,
-  atomicWrite,
   currentRun,
   git,
+  isValidId,
   projectFile,
   projectPaths,
   type RunRecord,
@@ -21,6 +22,7 @@ import {
   updateAgent,
   validateId,
   withRunLock,
+  writeCurrentRun,
   writeRun,
 } from "../run/store.js";
 import type { WorkerTask } from "../run/worker.js";
@@ -169,10 +171,10 @@ export async function dispatch(
     : undefined;
   if (!role)
     throw new Error(
-      `Unknown role "${options.role}". Choose a role from .agents/fenrir.yaml.`,
+      `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
     );
   const [instructions, prompt] = await Promise.all([
-    readFile(projectFile(root, role.instructions), "utf8"),
+    readRoleInstructions(root, role),
     readFile(resolve(cwd, options.promptFile), "utf8"),
   ]);
   if (!prompt.trim()) throw new Error("Prompt file is empty. Provide a task.");
@@ -223,7 +225,9 @@ export async function dispatch(
       if (error.code === "ENOENT") return [];
       throw error;
     });
-    for (const entry of runs.filter((entry) => entry.isDirectory())) {
+    for (const entry of runs.filter(
+      (entry) => entry.isDirectory() && isValidId(entry.name),
+    )) {
       const other =
         entry.name === id ? run : await readRunOrEmpty(root, entry.name);
       if (
@@ -274,7 +278,7 @@ export async function dispatch(
     if (previous) Object.assign(previous, agent);
     else run.agents.push(agent);
     await writeRun(root, run);
-    await atomicWrite(join(root, ".fenrir", "current-run"), `${id}\n`);
+    await writeCurrentRun(root, id);
     // The resumed vendor session reports some totals including earlier attempts.
     // Usage is observation: an unreadable event log only loses the baseline.
     const baseline = previous

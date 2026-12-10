@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseDocument } from "yaml";
 import { configSchema, type FenrirConfig } from "./schema.js";
@@ -6,6 +6,8 @@ import { configSchema, type FenrirConfig } from "./schema.js";
 export {
   type AgentKind,
   agentKindSchema,
+  BUILTIN_ROLE_PACKETS,
+  type BuiltinRolePacket,
   configSchema,
   type FenrirConfig,
 } from "./schema.js";
@@ -21,10 +23,60 @@ export class ConfigError extends Error {
   }
 }
 
+export const CONFIG_PATH = ".fenrir/config.yaml";
+export const LEGACY_CONFIG_PATH = ".agents/fenrir.yaml";
+
+export async function findConfig(
+  projectRoot = process.cwd(),
+): Promise<{ path: string; legacy: boolean }> {
+  const next = resolve(projectRoot, CONFIG_PATH);
+  const legacy = resolve(projectRoot, LEGACY_CONFIG_PATH);
+  const exists = async (path: string) => {
+    try {
+      await access(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw new ConfigError(
+        path,
+        `Cannot read config (${(error as NodeJS.ErrnoException).code ?? "unknown error"}). Check that the file is readable.`,
+        { cause: error },
+      );
+    }
+  };
+  const [hasNext, hasLegacy] = await Promise.all([
+    exists(next),
+    exists(legacy),
+  ]);
+  if (hasNext && hasLegacy)
+    throw new ConfigError(
+      next,
+      `Both ${CONFIG_PATH} and ${LEGACY_CONFIG_PATH} exist. Keep ${CONFIG_PATH} and delete ${LEGACY_CONFIG_PATH}.`,
+    );
+  if (hasNext) return { path: next, legacy: false };
+  if (hasLegacy) return { path: legacy, legacy: true };
+  throw new ConfigError(
+    next,
+    `Config file is missing. Run fenrir setup to create ${CONFIG_PATH}, or write it using docs/cli.md.`,
+  );
+}
+
+export interface LoadedConfig {
+  config: FenrirConfig;
+  path: string;
+  legacy: boolean;
+}
+
 export async function loadConfig(
   projectRoot = process.cwd(),
 ): Promise<FenrirConfig> {
-  const filePath = resolve(projectRoot, ".agents/fenrir.yaml");
+  return (await loadConfigWithMeta(projectRoot)).config;
+}
+
+export async function loadConfigWithMeta(
+  projectRoot = process.cwd(),
+): Promise<LoadedConfig> {
+  const { path: filePath, legacy } = await findConfig(projectRoot);
   let source: string;
   try {
     source = await readFile(filePath, "utf8");
@@ -33,7 +85,7 @@ export async function loadConfig(
     throw new ConfigError(
       filePath,
       code === "ENOENT"
-        ? "Config file is missing. Create .agents/fenrir.yaml using docs/cli.md."
+        ? `Config file is missing. Run fenrir setup to create ${CONFIG_PATH}, or write it using docs/cli.md.`
         : `Cannot read config (${code ?? "unknown error"}). Check that the file is readable.`,
       { cause: error },
     );
@@ -72,5 +124,5 @@ export async function loadConfig(
       `Invalid config:\n${details.join("\n")}\nFix the fields above using the schema in docs/cli.md.`,
     );
   }
-  return result.data;
+  return { config: result.data as FenrirConfig, path: filePath, legacy };
 }

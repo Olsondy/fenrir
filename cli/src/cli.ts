@@ -3,6 +3,7 @@ import { Command, CommanderError } from "commander";
 import { board } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
+import { setup } from "./commands/setup.js";
 import { status } from "./commands/status.js";
 import { mark, taskAdd, taskSet } from "./commands/task.js";
 import { watch } from "./commands/watch.js";
@@ -12,6 +13,18 @@ const program = new Command()
   .description("A vendor-neutral workflow for coding agents")
   .showHelpAfterError()
   .exitOverride();
+
+program
+  .command("setup")
+  .description("Install bundled skills and create project configuration")
+  .option("-y, --yes", "Apply writes without prompting")
+  .option("--dry-run", "Preview changes without writing")
+  .option("--skills-only", "Only install skills")
+  .option("--config-only", "Only create project configuration")
+  .action(async (options) => {
+    const result = await setup(options);
+    process.exitCode = result.exitCode;
+  });
 
 program
   .command("dispatch")

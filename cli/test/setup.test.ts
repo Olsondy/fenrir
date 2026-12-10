@@ -1,0 +1,492 @@
+import { execFile } from "node:child_process";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse, stringify } from "yaml";
+import type { AgentProbe } from "../src/adapters/probe.js";
+import { type SetupIO, setup } from "../src/commands/setup.js";
+import { configSchema, loadConfig } from "../src/config/index.js";
+import { samePath } from "../src/run/paths.js";
+import { draftConfig } from "../src/setup/draft.js";
+import { planMigration } from "../src/setup/migrate.js";
+import { checkInstalledSkills, skillDirs } from "../src/skills/install.js";
+import { bundledSkillDir, SKILL_ENTRIES } from "../src/skills/paths.js";
+
+const exec = promisify(execFile);
+const BYPASS =
+  /dangerously|--yolo|--full-auto|danger-full-access|bypassPermissions/;
+const probe = (
+  kind: AgentProbe["kind"],
+  auth: AgentProbe["auth"] = "ok",
+): AgentProbe => ({ kind, version: "1.0.0", auth });
+const packet = (name: string) =>
+  readFile(join(bundledSkillDir("fenrir"), "roles", `${name}.md`), "utf8");
+
+let home: string;
+let lines: string[];
+
+function io(overrides: Partial<SetupIO> = {}): Partial<SetupIO> {
+  return {
+    isTTY: false,
+    confirm: async () => {
+      throw new Error("Not asked in this test.");
+    },
+    out: (line) => lines.push(line),
+    home,
+    skillsDir: join(home, ".agents", "skills"),
+    claudeSkillsDir: join(home, ".claude", "skills"),
+    probeAgents: async () => [probe("codex"), probe("agy", "unchecked")],
+    ...overrides,
+  };
+}
+
+beforeEach(async () => {
+  home = await realpath(await mkdtemp(join(tmpdir(), "fenrir-setup-")));
+  await mkdir(join(home, ".claude"));
+  lines = [];
+});
+
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true });
+});
+
+describe("setup: skills", () => {
+  it("installs the bundled skills, links them for Claude Code, then reports them current", async () => {
+    expect(
+      (await setup({ yes: true, skillsOnly: true }, home, io())).exitCode,
+    ).toBe(0);
+    for (const { name } of SKILL_ENTRIES) {
+      const link = join(home, ".claude", "skills", name);
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(
+        samePath(
+          await realpath(link),
+          await realpath(join(home, ".agents", "skills", name)),
+        ),
+      ).toBe(true);
+    }
+    expect(
+      (await checkInstalledSkills(join(home, ".agents", "skills"))).map(
+        (skill) => skill.state,
+      ),
+    ).toEqual(SKILL_ENTRIES.map(() => "ok"));
+
+    lines = [];
+    expect((await setup({ skillsOnly: true }, home, io())).exitCode).toBe(0);
+    expect(lines.every((line) => line.startsWith("ok "))).toBe(true);
+  });
+
+  it("replaces a changed installed skill only with consent", async () => {
+    await setup({ yes: true, skillsOnly: true }, home, io());
+    const changed = join(home, ".agents", "skills", "fenrir", "SKILL.md");
+    await writeFile(changed, "edited");
+
+    lines = [];
+    expect((await setup({ skillsOnly: true }, home, io())).exitCode).toBe(1);
+    expect(await readFile(changed, "utf8")).toBe("edited");
+    expect(lines).toContain("  changed: SKILL.md");
+    expect(lines.at(-1)).toBe(
+      "Rerun with --yes to apply, or --dry-run to preview.",
+    );
+
+    expect(
+      (await setup({ skillsOnly: true, dryRun: true }, home, io())).exitCode,
+    ).toBe(0);
+    expect(await readFile(changed, "utf8")).toBe("edited");
+
+    await setup({ skillsOnly: true, yes: true }, home, io());
+    expect(await readFile(changed, "utf8")).toBe(
+      await readFile(join(bundledSkillDir("fenrir"), "SKILL.md"), "utf8"),
+    );
+  });
+
+  it("replaces an old Claude Code copy with a link only when the user agrees", async () => {
+    await setup({ yes: true, skillsOnly: true }, home, io());
+    const copy = join(home, ".claude", "skills", "fenrir");
+    await rm(copy, { recursive: true });
+    await mkdir(copy);
+    await writeFile(join(copy, "SKILL.md"), "old copy");
+
+    const declined = await setup(
+      { skillsOnly: true },
+      home,
+      io({ isTTY: true, confirm: async () => false }),
+    );
+    expect(declined.exitCode).toBe(0);
+    expect((await lstat(copy)).isSymbolicLink()).toBe(false);
+
+    await setup(
+      { skillsOnly: true },
+      home,
+      io({ isTTY: true, confirm: async () => true }),
+    );
+    expect((await lstat(copy)).isSymbolicLink()).toBe(true);
+  });
+
+  it("repairs a link whose target is gone and leaves a foreign link alone", async () => {
+    const claude = join(home, ".claude", "skills");
+    await mkdir(claude, { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    const gone = join(home, "gone");
+    await mkdir(elsewhere);
+    await mkdir(gone);
+    const type = process.platform === "win32" ? "junction" : "dir";
+    await symlink(gone, join(claude, "fenrir"), type);
+    await symlink(elsewhere, join(claude, "dev-sop"), type);
+    await rm(gone, { recursive: true });
+
+    await setup({ yes: true, skillsOnly: true }, home, io());
+    expect(
+      samePath(
+        await realpath(join(claude, "fenrir")),
+        await realpath(join(home, ".agents", "skills", "fenrir")),
+      ),
+    ).toBe(true);
+    expect(samePath(await realpath(join(claude, "dev-sop")), elsewhere)).toBe(
+      true,
+    );
+    expect(lines.some((line) => line.startsWith("warn claude.dev-sop"))).toBe(
+      true,
+    );
+  });
+
+  it("leaves Claude Code alone when it is not installed", async () => {
+    await rm(join(home, ".claude"), { recursive: true });
+    await setup(
+      { yes: true, skillsOnly: true },
+      home,
+      io({ probeAgents: async () => [probe("codex")] }),
+    );
+    await expect(lstat(join(home, ".claude"))).rejects.toThrow();
+  });
+
+  it("never touches the shared copy when Claude Code's directory links to it", async () => {
+    const shared = join(home, ".agents", "skills");
+    await mkdir(shared, { recursive: true });
+    await symlink(
+      shared,
+      join(home, ".claude", "skills"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(
+      (await setup({ yes: true, skillsOnly: true }, home, io())).exitCode,
+    ).toBe(0);
+    for (const { name } of SKILL_ENTRIES) {
+      const dir = join(shared, name);
+      expect((await lstat(dir)).isSymbolicLink()).toBe(false);
+      expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe(
+        await readFile(join(bundledSkillDir(name), "SKILL.md"), "utf8"),
+      );
+    }
+    expect(lines).toContain(
+      `ok claude.fenrir: ${join(home, ".claude", "skills", "fenrir")} is the shared copy.`,
+    );
+  });
+
+  it("treats blank skill directory settings as unset and resolves relative ones", () => {
+    const dirs = skillDirs(
+      { FENRIR_SKILLS_DIR: "  ", FENRIR_CLAUDE_SKILLS_DIR: "rel/claude" },
+      home,
+    );
+    expect(dirs.skillsDir).toBe(join(home, ".agents", "skills"));
+    expect(dirs.claudeSkillsDir).toBe(resolve("rel/claude"));
+  });
+
+  it("reports a missing bundled skill as an error, not as a missing installed copy", async () => {
+    const installed = join(home, "installed");
+    for (const { name } of SKILL_ENTRIES)
+      await mkdir(join(installed, name), { recursive: true });
+    await expect(
+      checkInstalledSkills(installed, (name) => join(home, "absent", name)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rejects --skills-only with --config-only", async () => {
+    expect(
+      (await setup({ skillsOnly: true, configOnly: true }, home, io()))
+        .exitCode,
+    ).toBe(1);
+  });
+});
+
+describe("setup: project", () => {
+  let root: string;
+  const ignoreFiles = async () =>
+    Promise.all(
+      [".gitignore", ".git/info/exclude"].map((file) =>
+        readFile(join(root, file), "utf8").catch(() => null),
+      ),
+    );
+
+  beforeEach(async () => {
+    root = join(home, "garden");
+    await mkdir(root);
+    await exec("git", ["init", "-b", "main"], { cwd: root });
+    await writeFile(join(root, ".gitignore"), "node_modules/\n");
+  });
+
+  it("drafts a configuration and writes it only when applied", async () => {
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { lint: "biome check", test: "vitest" } }),
+    );
+    await writeFile(join(root, "pnpm-lock.yaml"), "");
+    const before = await ignoreFiles();
+    const config = join(root, ".fenrir/config.yaml");
+
+    expect(
+      (await setup({ configOnly: true, dryRun: true }, root, io())).exitCode,
+    ).toBe(0);
+    await expect(readFile(config)).rejects.toThrow();
+    expect((await setup({ configOnly: true }, root, io())).exitCode).toBe(1);
+    await expect(readFile(config)).rejects.toThrow();
+
+    expect(
+      (await setup({ configOnly: true, yes: true }, root, io())).exitCode,
+    ).toBe(0);
+    const loaded = await loadConfig(root);
+    expect(loaded.roles.worker).toMatchObject({
+      packet: "worker",
+      kind: "codex",
+    });
+    expect(loaded.verification).toEqual({
+      lint: "pnpm lint",
+      test: "pnpm test",
+      full: ["pnpm lint", "pnpm test"],
+    });
+    expect(await ignoreFiles()).toEqual(before);
+  });
+
+  it("fails without any agent CLI and writes nothing", async () => {
+    const result = await setup(
+      { configOnly: true, yes: true },
+      root,
+      io({ probeAgents: async () => [] }),
+    );
+    expect(result.exitCode).toBe(1);
+    expect(lines.some((line) => line.startsWith("fail project:"))).toBe(true);
+    await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+  });
+
+  it("migrates a legacy configuration and its role copies", async () => {
+    const legacyRoles = join(root, ".agents/fenrir/roles");
+    await mkdir(legacyRoles, { recursive: true });
+    await writeFile(join(legacyRoles, "worker.md"), await packet("worker"));
+    await writeFile(
+      join(legacyRoles, "plan-partner.md"),
+      (await packet("plan-partner")).replace(/\n/g, "\r\n"),
+    );
+    await writeFile(join(legacyRoles, "reviewer.md"), "Our own reviewer.");
+    await writeFile(join(root, ".agents/other.yaml"), "kept: true\n");
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: {
+          planner: {
+            instructions: ".agents/fenrir/roles/plan-partner.md",
+            kind: "agy",
+            model: "example-model",
+          },
+          worker: {
+            instructions: ".agents/fenrir/roles/worker.md",
+            kind: "codex",
+          },
+          reviewer: {
+            instructions: ".agents/fenrir/roles/reviewer.md",
+            kind: "agy",
+          },
+          second: {
+            instructions: ".agents/fenrir/roles/reviewer.md",
+            kind: "agy",
+          },
+        },
+        plan_partner: "planner",
+        review: { role: "reviewer", max_cycles: 2 },
+      }),
+    );
+    const before = await ignoreFiles();
+
+    expect((await setup({ configOnly: true }, root, io())).exitCode).toBe(1);
+    await readFile(join(root, ".agents/fenrir.yaml"));
+
+    expect(
+      (await setup({ configOnly: true, yes: true }, root, io())).exitCode,
+    ).toBe(0);
+    const config = await loadConfig(root);
+    expect(config.roles.planner).toMatchObject({
+      packet: "plan-partner",
+      model: "example-model",
+    });
+    expect(config.roles.worker).toMatchObject({ packet: "worker" });
+    expect(config.roles.reviewer).toMatchObject({
+      instructions: ".fenrir/roles/reviewer.md",
+    });
+    expect(config.roles.second).toEqual(
+      expect.objectContaining({ instructions: ".fenrir/roles/reviewer.md" }),
+    );
+    expect(
+      await readFile(join(root, ".fenrir/roles/reviewer.md"), "utf8"),
+    ).toBe("Our own reviewer.");
+    expect(await readdir(join(root, ".agents"))).toEqual(["other.yaml"]);
+    expect(await ignoreFiles()).toEqual(before);
+  });
+
+  it("refuses to migrate when a role file is missing, and moves nothing", async () => {
+    const legacyRoles = join(root, ".agents/fenrir/roles");
+    await mkdir(legacyRoles, { recursive: true });
+    await writeFile(join(legacyRoles, "reviewer.md"), "Our own reviewer.");
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: {
+          reviewer: {
+            instructions: ".agents/fenrir/roles/reviewer.md",
+            kind: "agy",
+          },
+          custom: {
+            instructions: ".agents/fenrir/roles/custom.md",
+            kind: "agy",
+          },
+        },
+        plan_partner: "reviewer",
+        review: { role: "reviewer", max_cycles: 2 },
+      }),
+    );
+    expect(
+      (await setup({ configOnly: true, dryRun: true }, root, io())).exitCode,
+    ).toBe(1);
+    expect(
+      (await setup({ configOnly: true, yes: true }, root, io())).exitCode,
+    ).toBe(1);
+    expect(lines.join("\n")).toContain("roles.custom.instructions");
+    expect(await readFile(join(legacyRoles, "reviewer.md"), "utf8")).toBe(
+      "Our own reviewer.",
+    );
+    await readFile(join(root, ".agents/fenrir.yaml"));
+    await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+  });
+
+  it("writes project-relative role paths whatever form the root takes", async () => {
+    await mkdir(join(root, ".agents"), { recursive: true });
+    await writeFile(join(root, "mine.md"), "Mine.");
+    await writeFile(
+      join(root, ".agents/fenrir.yaml"),
+      stringify({
+        roles: { worker: { instructions: "mine.md", kind: "codex" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const plan = await planMigration(`${root}${sep}`);
+    expect(parse(plan.configText).roles.worker.instructions).toBe(
+      ".fenrir/roles/mine.md",
+    );
+  });
+
+  it("refuses to choose between two configuration files", async () => {
+    await mkdir(join(root, ".agents"));
+    await mkdir(join(root, ".fenrir"));
+    await writeFile(join(root, ".agents/fenrir.yaml"), "roles: {}\n");
+    await writeFile(join(root, ".fenrir/config.yaml"), "roles: {}\n");
+    expect(
+      (await setup({ configOnly: true, yes: true }, root, io())).exitCode,
+    ).toBe(1);
+    expect(lines.join("\n")).toContain("Both .fenrir/config.yaml");
+  });
+
+  it("skips the project step outside a Git checkout", async () => {
+    const outside = join(home, "plain");
+    await mkdir(outside);
+    expect((await setup({ configOnly: true }, outside, io())).exitCode).toBe(0);
+    expect(lines).toEqual(["ok project: not in a Git checkout; skipped."]);
+  });
+});
+
+describe("draftConfig", () => {
+  const roles = (probes: AgentProbe[], platform: NodeJS.Platform = "linux") => {
+    const text = draftConfig({ probes, platform });
+    expect(text).not.toMatch(BYPASS);
+    const config = configSchema.parse(parse(text));
+    return Object.fromEntries(
+      Object.entries(config.roles).map(([name, role]) => [name, role.kind]),
+    );
+  };
+
+  it("puts a second vendor on planning and review when there is one", () => {
+    expect(roles([probe("claude"), probe("codex"), probe("agy")])).toEqual({
+      planner: "agy",
+      worker: "codex",
+      reviewer: "agy",
+    });
+    expect(roles([probe("claude"), probe("agy")])).toEqual({
+      planner: "agy",
+      worker: "claude",
+      reviewer: "agy",
+    });
+    expect(
+      roles([probe("codex"), probe("agy", "failed"), probe("claude")]),
+    ).toEqual({ planner: "claude", worker: "codex", reviewer: "claude" });
+    expect(roles([probe("agy")])).toEqual({
+      planner: "agy",
+      worker: "agy",
+      reviewer: "agy",
+    });
+  });
+
+  it("writes explicit sandbox args, with the unelevated sandbox on Windows", () => {
+    const linux = configSchema.parse(
+      parse(draftConfig({ probes: [probe("codex")], platform: "linux" })),
+    );
+    expect(linux.roles.worker?.launch_args).toEqual([
+      "--sandbox",
+      "workspace-write",
+    ]);
+    expect(linux.roles.reviewer?.launch_args).toEqual([
+      "--sandbox",
+      "read-only",
+    ]);
+    const win = configSchema.parse(
+      parse(draftConfig({ probes: [probe("codex")], platform: "win32" })),
+    );
+    expect(win.roles.worker?.launch_args).toEqual([
+      "--sandbox",
+      "workspace-write",
+      "-c",
+      'windows.sandbox="unelevated"',
+    ]);
+  });
+
+  it("names the supported CLIs when none is installed", () => {
+    expect(() => draftConfig({ probes: [], platform: "linux" })).toThrow(
+      /claude, codex or agy/,
+    );
+  });
+});
+
+describe("packaging", () => {
+  it("stages the same skills as SKILL_ENTRIES", async () => {
+    const script = await readFile(
+      join(import.meta.dirname, "..", "scripts", "stage-skills.mjs"),
+      "utf8",
+    );
+    const staged = [
+      ...script.matchAll(/\[join\(root, "skills", "([^"]+)"\), "([^"]+)"\]/g),
+    ].map((match) => ({ source: `skills/${match[1]}`, name: match[2] }));
+    expect(
+      staged,
+      "Update scripts/stage-skills.mjs with SKILL_ENTRIES.",
+    ).toEqual(SKILL_ENTRIES);
+  });
+});
