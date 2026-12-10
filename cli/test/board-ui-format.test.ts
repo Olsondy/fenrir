@@ -37,7 +37,13 @@ describe("board formatting", () => {
     for (const url of [
       "https://github.com/my-org/my-repo/pull/42",
       "https://github.com/acme/fenrir/blob/feat/board-run-page/cli/views/RunView.tsx",
-      "https://example.com/a~b/c?d=e/f#g/h",
+      // Every case carries a path long enough that tidy() would shorten it.
+      "https://example.com/a~b/c?d=e/f/g/h#i/j/k/l",
+      "https://example.com/view?path=src/a/b/c.ts",
+      "https://example.com/login?next=/one/two/three",
+      "http://127.0.0.1:4317/api/runs/demo/file?path=.fenrir/runs/demo/receipts/1.md",
+      "https://example.com/wiki/Foo_(a/b/c/d)",
+      "https://example.com/a;b/c/d/e,f/g/h/i",
       "file:///D:/one/two/three/file.ts",
     ]) {
       expect(tidyPaths(`open ${url} now`)).toBe(`open ${url} now`);

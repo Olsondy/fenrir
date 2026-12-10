@@ -60,10 +60,11 @@ export function tidy(text: string): string {
 }
 export function tidyPaths(text: string): string {
   return text.replace(
-    // Only whole tokens: a path starts after whitespace, a quote, "=", "(", "[", "<", "," or ";".
-    // A URL ("https://…") fails both branches at its start, so no part of it is ever matched.
-    /(?<![^\s"'=([<,;])(?:(?:[A-Za-z]:[\\/]|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
-    tidy,
+    // A URL ("scheme://…" up to whitespace, a quote or "<") is consumed whole by the first
+    // alternative and returned as is, so the path alternative never starts inside one.
+    // A path starts only after whitespace, a quote, "=", "(", "[", "<", "," or ";".
+    /([A-Za-z][\w+.-]*:\/\/[^\s"'<>]*)|(?<![^\s"'=([<,;])(?:(?:[A-Za-z]:[\\/]|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
+    (match, url: string | undefined) => url ?? tidy(match),
   );
 }
 export function githubUrl(url: string | null | undefined): string | null {
