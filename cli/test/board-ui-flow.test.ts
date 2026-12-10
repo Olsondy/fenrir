@@ -95,6 +95,25 @@ describe("board flow", () => {
     expect(flowSteps(d)[0]?.index).toBe(1);
     expect(replayCaption(d, 1, t, 0).text).toContain("Build");
   });
+  it("shortens activity paths before truncating the caption", () => {
+    const d = detail([]);
+    d.lanes = [
+      {
+        role: "worker",
+        kind: "codex",
+        status: "running",
+        activities: [
+          {
+            kind: "command",
+            summary: `read /${"long/".repeat(30)}src/file.ts`,
+          },
+        ],
+      },
+    ] as RunDetail["lanes"];
+    const text = caption(d, 0, translator("en")).text;
+    expect(text).toContain("…/src/file.ts");
+    expect(text).not.toContain("long/long");
+  });
   it("keeps effect attributes tied to the running item's age", () => {
     const state = graphState(detail([task("a", "host", [], 0)]));
     expect(stateKey(state)).toContain("a");

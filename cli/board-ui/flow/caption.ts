@@ -1,5 +1,5 @@
 import type { FlowStep, RunDetail } from "../../src/board/types.js";
-import { ago, short } from "../lib/format.js";
+import { ago, short, tidyPaths } from "../lib/format.js";
 import type { Translate } from "../lib/i18n.js";
 
 const phases = ["plan", "signoff", "build", "review", "ci", "merge"];
@@ -34,7 +34,7 @@ export function caption(
             role: l.role,
             kind: l.kind,
             verb: t(`verb.${a.kind}`),
-            what: short(a.summary, 90),
+            what: short(tidyPaths(a.summary), 90),
           })
         : t("cap.started", { role: l.role, kind: l.kind }),
     };

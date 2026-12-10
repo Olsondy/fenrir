@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dur, githubUrl, money, tidy, tokens } from "../board-ui/lib/format.js";
+import {
+  dur,
+  githubUrl,
+  money,
+  tidy,
+  tidyPaths,
+  tokens,
+} from "../board-ui/lib/format.js";
 
 describe("board formatting", () => {
   it("formats durations, usage, paths and links", () => {
@@ -14,5 +21,13 @@ describe("board formatting", () => {
     expect(tidy("/a/b/c/d.ts")).toBe("…/c/d.ts");
     expect(githubUrl("https://github.com/a/b")).toBe("https://github.com/a/b");
     expect(githubUrl("https://example.com")).toBeNull();
+  });
+  it("shortens paths within commands while preserving other text", () => {
+    expect(
+      tidyPaths("copy C:\\one\\two\\three\\file.ts /one/two/three/file.ts"),
+    ).toBe("copy …/three\\file.ts …/three/file.ts");
+    expect(tidyPaths("open \\one\\two\\three\\file.ts and /one/two")).toBe(
+      "open …/three\\file.ts and /one/two",
+    );
   });
 });

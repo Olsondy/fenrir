@@ -58,6 +58,12 @@ export function tidy(text: string): string {
   const match = /[\\/]/.exec(text);
   return `…/${parts.slice(-2).join(match?.[0] ?? "/")}`;
 }
+export function tidyPaths(text: string): string {
+  return text.replace(
+    /(?<![\w:/\\])(?:(?:[A-Za-z]:\\|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
+    tidy,
+  );
+}
 export function githubUrl(url: string | null | undefined): string | null {
   return url?.startsWith("https://github.com/") ? url : null;
 }
