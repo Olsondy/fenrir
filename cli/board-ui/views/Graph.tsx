@@ -210,7 +210,7 @@ export function Graph({
   if (!all.length) return <div class="muted">{t("noTasks")}</div>;
   return (
     <div class="canvas" ref={canvas}>
-      <div class="stage" style={{ width, height }}>
+      <div class="stage" style={{ width: `${width}px`, height: `${height}px` }}>
         <svg
           width={width}
           height={height}

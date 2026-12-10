@@ -30,4 +30,15 @@ describe("board formatting", () => {
       "open …/three\\file.ts and /one/two",
     );
   });
+  it("keeps URLs whole and shortens forward-slash drive and dotted paths", () => {
+    expect(tidyPaths("open https://github.com/acme/repo/pull/42 now")).toBe(
+      "open https://github.com/acme/repo/pull/42 now",
+    );
+    expect(tidyPaths("edit C:/one/two/three/file.ts")).toBe(
+      "edit …/three/file.ts",
+    );
+    expect(tidyPaths("read .fenrir/runs/demo/plan.md")).toBe(
+      "read …/demo/plan.md",
+    );
+  });
 });

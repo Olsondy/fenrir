@@ -148,7 +148,9 @@ export function RunView({
     return () => clearTimeout(timer);
   }, [playing, replay, speed]);
   // A restart is a jump, not a step: no effects carry over from the end.
+  // Every replay start shows the graph, whichever control started it.
   const restart = () => {
+    setView("graph");
     void seek(0)
       .then(() => setPlaying(true))
       .catch(() => setPlaying(false));
@@ -254,7 +256,11 @@ export function RunView({
                 {(["graph", "list"] as const).map((v) => (
                   <button
                     type="button"
-                    aria-pressed={view === v ? "true" : "false"}
+                    // A replay always shows the graph; the switch waits until it ends.
+                    disabled={Boolean(replay)}
+                    aria-pressed={
+                      (replay ? "graph" : view) === v ? "true" : "false"
+                    }
                     onClick={() => setView(v)}
                   >
                     {t(v === "graph" ? "viewGraph" : "viewList")}
@@ -267,12 +273,7 @@ export function RunView({
                   class="tool"
                   data-play="true"
                   aria-pressed="false"
-                  onClick={() => {
-                    setView("graph");
-                    void seek(0)
-                      .then(() => setPlaying(true))
-                      .catch(() => setPlaying(false));
-                  }}
+                  onClick={restart}
                 >
                   <Icon name="play" />
                   {t("replay")}

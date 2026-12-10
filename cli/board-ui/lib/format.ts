@@ -60,7 +60,8 @@ export function tidy(text: string): string {
 }
 export function tidyPaths(text: string): string {
   return text.replace(
-    /(?<![\w:/\\])(?:(?:[A-Za-z]:\\|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
+    // Not inside a word, a URL ("https://", "github.com/…") or another path.
+    /(?<![\w:/\\.])(?:(?:[A-Za-z]:[\\/]|\\|\/)(?:[^\s\\/"'<>|]+[\\/]){2,}[^\s\\/"'<>|]+|(?:[^\s\\/"'<>|:]+[\\/]){2,}[^\s\\/"'<>|:]+)/g,
     tidy,
   );
 }

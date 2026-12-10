@@ -162,11 +162,6 @@ html[data-motion="live"] .strip .dot-s.live::after {
 .dock-body .lane {
   margin: 0 0 16px;
 }
-.dock-sub {
-  font: 700 15px var(--sans);
-  color: var(--text-2);
-  margin: 4px 2px 10px;
-}
 
 /* The selected task on top of the dock. */
 .task-detail {
@@ -216,7 +211,7 @@ html[data-motion="live"] .strip .dot-s.live::after {
 }
 
 /* Per-lane stats: model, tokens, cost, context. */
-.lane .stats {
+.lane-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -225,13 +220,13 @@ html[data-motion="live"] .strip .dot-s.live::after {
   font: 11.5px var(--mono);
   color: var(--text-2);
 }
-.lane .stats .ctx {
+.lane-meta .ctx {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   margin-left: auto;
 }
-.lane .stats .ctx-bar {
+.lane-meta .ctx-bar {
   display: block;
   width: 54px;
   height: 7px;
@@ -239,7 +234,7 @@ html[data-motion="live"] .strip .dot-s.live::after {
   border-radius: 4px;
   overflow: hidden;
 }
-.lane .stats .ctx-bar i {
+.lane-meta .ctx-bar i {
   display: block;
   height: 100%;
   background: var(--cobalt);
@@ -295,7 +290,7 @@ html[data-motion="live"] .strip .dot-s.live::after {
   max-width: 100%;
   padding: 0 4px;
   color: var(--text-2);
-  background: var(--lane-fill);
+  background: var(--bg);
   white-space: nowrap;
 }
 .lane-label-row .n,
