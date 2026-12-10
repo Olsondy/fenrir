@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rm,
   stat,
@@ -168,6 +169,66 @@ function events(
   });
 }
 
+/** A model write as the page sends it; `headers` overrides or removes (null) the page's headers. */
+function patch(
+  path: string,
+  body: string,
+  headers: Record<string, string | null> = {},
+) {
+  const server = board as BoardServer;
+  const all: Record<string, string> = {};
+  for (const [key, value] of Object.entries({
+    Host: `127.0.0.1:${server.port}`,
+    Origin: `http://127.0.0.1:${server.port}`,
+    "Content-Type": "application/json",
+    "X-Fenrir-Token": token,
+    ...headers,
+  }))
+    if (value !== null) all[key] = value;
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: server.port,
+        path,
+        method: "PATCH",
+        headers: all,
+        timeout: within(0.3),
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, body: text }),
+        );
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("request timed out")));
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+let token = "";
+/** Starts the board and reads the token and revision the page would use. */
+async function startWritable() {
+  await start();
+  token =
+    /<meta name="fenrir-write-token" content="([0-9a-f]+)">/.exec(
+      (await get("/")).body,
+    )?.[1] ?? "";
+  return revision();
+}
+async function revision(): Promise<string> {
+  const overview = JSON.parse(
+    (await get("/api/overview")).body,
+  ) as BoardOverview;
+  return overview.roles_config.revision ?? "";
+}
+
 async function listing(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
   return Promise.all(
@@ -300,6 +361,119 @@ describe("board specs", () => {
     const overview = JSON.parse(seen[0]?.data ?? "{}");
     expect(overview.runs.map((r: { id: string }) => r.id)).toEqual(["r1"]);
     expect(overview.specs).toEqual([]);
+  });
+});
+
+describe("board model write", () => {
+  const config = () => readFile(join(root, ".fenrir/config.yaml"), "utf8");
+  const path = "/api/config/roles/worker/model";
+
+  it("embeds a token in the live page and none in a snapshot", async () => {
+    await startWritable();
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    const { renderBoardPage } = await import("../src/board/page.js");
+    const overview = JSON.parse((await get("/api/overview")).body);
+    expect(
+      renderBoardPage({
+        writeToken: token,
+        snapshot: { overview, runs: {}, specs: {} },
+      }),
+    ).not.toContain('<meta name="fenrir-write-token"');
+  });
+
+  it("sets and clears a role's model, and tells open pages", async () => {
+    const rev = await startWritable();
+    const seen = events(
+      "/api/events",
+      (name, data) => name === "overview" && data.includes('"model":"model-x"'),
+    );
+    const set = await patch(
+      path,
+      JSON.stringify({ model: "model-x", revision: rev }),
+    );
+    expect(set.status).toBe(200);
+    expect(JSON.parse(set.body).roles_config.roles[0]).toMatchObject({
+      name: "worker",
+      model: "model-x",
+    });
+    expect(await config()).toContain("model: model-x");
+    await seen;
+
+    const clear = await patch(
+      path,
+      JSON.stringify({ model: null, revision: await revision() }),
+    );
+    expect(clear.status).toBe(200);
+    expect(await config()).not.toContain("model:");
+  });
+
+  it("refuses every request that is not the page's own, and changes nothing", async () => {
+    const rev = await startWritable();
+    const before = await config();
+    const body = JSON.stringify({ model: "model-x", revision: rev });
+    const cases: [number, Promise<{ status: number }>][] = [
+      [403, patch(path, body, { Origin: null })],
+      [403, patch(path, body, { Origin: "http://evil.example" })],
+      [403, patch(path, body, { "X-Fenrir-Token": null })],
+      [403, patch(path, body, { "X-Fenrir-Token": "0".repeat(64) })],
+      [403, patch(path, body, { Host: "evil.example:80" })],
+      [415, patch(path, body, { "Content-Type": "text/plain" })],
+      [
+        413,
+        patch(path, JSON.stringify({ model: "m".repeat(5000), revision: rev })),
+      ],
+      [400, patch(path, "{not json")],
+      [400, patch(path, JSON.stringify({ model: 1, revision: rev }))],
+      [400, patch("/api/config/roles/%E0%A4%A/model", body)],
+      [404, patch("/api/config/roles/nobody/model", body)],
+      [422, patch(path, JSON.stringify({ model: "-m", revision: rev }))],
+      [
+        409,
+        patch(
+          path,
+          JSON.stringify({ model: "model-x", revision: "0".repeat(64) }),
+        ),
+      ],
+      [405, patch("/api/overview", body)],
+    ];
+    for (const [status, response] of cases)
+      expect((await response).status).toBe(status);
+    expect(await config()).toBe(before);
+    // The board still answers after every refusal.
+    expect((await get("/api/overview")).status).toBe(200);
+  });
+
+  it("returns the file as it is now on a conflict, and shows hand edits to open pages", async () => {
+    const rev = await startWritable();
+    const seen = events(
+      "/api/events",
+      (name, data) => name === "overview" && data.includes('"model":"by-hand"'),
+    );
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      (await config()).replace(
+        "kind: codex",
+        "kind: codex\n    model: by-hand",
+      ),
+    );
+    await seen;
+    const conflict = await patch(
+      path,
+      JSON.stringify({ model: "model-x", revision: rev }),
+    );
+    expect(conflict.status).toBe(409);
+    expect(JSON.parse(conflict.body).roles_config.roles[0].model).toBe(
+      "by-hand",
+    );
+  });
+
+  it("writes only the config file: no run state and no state lock", async () => {
+    const rev = await startWritable();
+    const runs = await listing(join(root, ".fenrir/runs"));
+    await patch(path, JSON.stringify({ model: "model-x", revision: rev }));
+    await board?.close();
+    board = undefined;
+    expect(await listing(join(root, ".fenrir/runs"))).toEqual(runs);
   });
 });
 

@@ -1,0 +1,157 @@
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  ConfigEditError,
+  configRevision,
+  editRoleModel,
+  setRoleModel,
+} from "../src/config/index.js";
+
+const CONFIG = `# Team profile for acme-shop.
+roles:
+  # plan partner: a second vendor
+  planner:
+    packet: plan-partner
+    kind: agy
+    launch_args: []
+  worker:
+    packet: worker
+    kind: codex
+    model: model-a   # the worker's model
+    launch_args: [--sandbox, workspace-write]
+  pinned:
+    packet: reviewer
+    kind: codex
+    launch_args: [--model, model-z]
+plan_partner: planner
+review:
+  role: planner
+  max_cycles: 2
+`;
+
+/** Lines that differ between two texts, in order. */
+function changedLines(before: string, after: string): string[] {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  return [
+    ...a.filter((line) => !b.includes(line)).map((line) => `- ${line}`),
+    ...b.filter((line) => !a.includes(line)).map((line) => `+ ${line}`),
+  ];
+}
+
+describe("setRoleModel", () => {
+  it("changes only the model line and keeps every comment", () => {
+    expect(
+      changedLines(CONFIG, setRoleModel(CONFIG, "planner", "model-b")),
+    ).toEqual(["+     model: model-b"]);
+    expect(
+      changedLines(CONFIG, setRoleModel(CONFIG, "worker", "model-c")),
+    ).toEqual([
+      "-     model: model-a   # the worker's model",
+      "+     model: model-c   # the worker's model",
+    ]);
+    expect(changedLines(CONFIG, setRoleModel(CONFIG, "worker", null))).toEqual([
+      "-     model: model-a   # the worker's model",
+    ]);
+  });
+
+  it("leaves flow sequences and spacing elsewhere exactly as written", () => {
+    for (const [role, model] of [
+      ["planner", "model-b"],
+      ["worker", null],
+      ["worker", "123"],
+    ] as const) {
+      const after = setRoleModel(CONFIG, role, model);
+      expect(after).toContain("launch_args: [--sandbox, workspace-write]");
+      expect(after).toContain("launch_args: [--model, model-z]");
+      expect(after.startsWith("# Team profile for acme-shop.")).toBe(true);
+    }
+    // A value YAML would read as another type is quoted.
+    expect(setRoleModel(CONFIG, "worker", "123")).toContain('model: "123"');
+  });
+
+  it("refuses a role the file does not have", () => {
+    expect(() => setRoleModel(CONFIG, "nobody", "m")).toThrow(ConfigEditError);
+  });
+});
+
+describe("editRoleModel", () => {
+  let root: string;
+  let file: string;
+  const edit = (role: string, model: string | null, revision?: string) =>
+    editRoleModel(root, role, model, {
+      expectedRevision: revision ?? configRevision(CONFIG),
+    });
+  const rejects = async (promise: Promise<unknown>, code: string) => {
+    await expect(promise).rejects.toMatchObject({ code });
+    expect(await readFile(file, "utf8")).toBe(CONFIG);
+  };
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "fenrir-edit-"));
+    await mkdir(join(root, ".fenrir"));
+    file = join(root, ".fenrir/config.yaml");
+    await writeFile(file, CONFIG);
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("writes the new model atomically and returns the new revision", async () => {
+    const result = await edit("planner", "model-b");
+    const text = await readFile(file, "utf8");
+    expect(text).toContain("model: model-b");
+    expect(result).toMatchObject({
+      legacy: false,
+      revision: configRevision(text),
+    });
+    expect(await readdir(join(root, ".fenrir"))).toEqual(["config.yaml"]);
+  });
+
+  it("keeps the file's permissions", async () => {
+    if (process.platform === "win32") return;
+    const { chmod } = await import("node:fs/promises");
+    await chmod(file, 0o640);
+    await edit("planner", "model-b");
+    expect((await stat(file)).mode & 0o777).toBe(0o640);
+  });
+
+  it("refuses a stale revision, unknown roles, bad names and models set in launch_args", async () => {
+    await rejects(edit("planner", "model-b", "0".repeat(64)), "configConflict");
+    await rejects(edit("nobody", "model-b"), "unknownRole");
+    await rejects(edit("planner", "-m"), "invalidModel");
+    await rejects(edit("planner", "a\u0007b"), "invalidModel");
+    await rejects(edit("pinned", "model-b"), "modelInLaunchArgs");
+  });
+
+  it("edits the legacy file in place and never creates run state", async () => {
+    await rm(join(root, ".fenrir"), { recursive: true });
+    await mkdir(join(root, ".agents"));
+    const legacy = join(root, ".agents/fenrir.yaml");
+    await writeFile(legacy, CONFIG);
+    const result = await edit("worker", null);
+    expect(result.legacy).toBe(true);
+    expect(await readFile(legacy, "utf8")).not.toContain("model-a");
+    await expect(stat(join(root, ".fenrir"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("reports a missing configuration", async () => {
+    await rm(file);
+    await expect(edit("planner", "m")).rejects.toMatchObject({
+      code: "configMissing",
+      status: 422,
+    });
+  });
+});

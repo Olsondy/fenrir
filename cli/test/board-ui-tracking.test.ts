@@ -30,6 +30,14 @@ const overview = (
       ...columns,
     },
   },
+  roles_config: {
+    status: "missing",
+    path: null,
+    legacy: false,
+    revision: null,
+    roles: [],
+    error: null,
+  },
 });
 
 const card = (patch: Partial<TrackingCard>): TrackingCard => ({

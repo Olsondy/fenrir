@@ -1,6 +1,24 @@
 import { z } from "zod";
 
 const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
+/** True for C0 control characters and DEL, which a model name never contains. */
+export function hasControlCharacter(text: string): boolean {
+  return [...text].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 0x20 || code === 0x7f;
+  });
+}
+
+export const modelNameSchema = z
+  .string()
+  .refine((model) => !hasControlCharacter(model), {
+    message: "Model names must not contain control characters.",
+  })
+  .trim()
+  .min(1, "Provide a non-empty string.")
+  .refine((model) => !model.startsWith("-"), {
+    message: "Set model to a model name; it must not start with '-'.",
+  });
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
 export const BUILTIN_ROLE_PACKETS = [
@@ -18,7 +36,7 @@ function codexOverride(args: readonly string[], index: number): string {
 }
 
 /** Launch args that already choose a model; `model` must not be set twice. */
-function setsModel(kind: AgentKind, args: readonly string[]): boolean {
+export function setsModel(kind: AgentKind, args: readonly string[]): boolean {
   return args.some((arg, index) => {
     const flag = arg.split("=")[0];
     if (flag === "--model") return true;
@@ -35,11 +53,7 @@ const roleSchema = z
     instructions: nonEmptyString.optional(),
     kind: agentKindSchema,
     /** Passed as the vendor's model flag; without it the vendor default applies. */
-    model: nonEmptyString
-      .refine((model) => !model.startsWith("-"), {
-        message: "Set model to a model name; it must not start with '-'.",
-      })
-      .optional(),
+    model: modelNameSchema.optional(),
     launch_args: z.array(z.string()).default([]),
   })
   .superRefine((role, context) => {
@@ -60,7 +74,11 @@ const roleSchema = z
     }
   });
 
-const agentSchema = z.strictObject({ command: nonEmptyString });
+const agentSchema = (kind: AgentKind) =>
+  z.strictObject({
+    command: nonEmptyString.default(kind),
+    models: z.array(modelNameSchema).default([]),
+  });
 const verificationCommand = z.union([
   nonEmptyString,
   z.array(nonEmptyString).min(1, "Provide at least one verification command."),
@@ -108,9 +126,12 @@ export const configSchema = z
       .prefault({}),
     agents: z
       .strictObject({
-        claude: agentSchema.default({ command: "claude" }),
-        codex: agentSchema.default({ command: "codex" }),
-        agy: agentSchema.default({ command: "agy" }),
+        claude: agentSchema("claude").default({
+          command: "claude",
+          models: [],
+        }),
+        codex: agentSchema("codex").default({ command: "codex", models: [] }),
+        agy: agentSchema("agy").default({ command: "agy", models: [] }),
       })
       .prefault({}),
   })

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   createServer,
   type IncomingMessage,
@@ -6,7 +7,13 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
+import {
+  type AgentKind,
+  ConfigEditError,
+  editRoleModel,
+} from "../config/index.js";
 import { currentRun, validateId } from "../run/store.js";
+import { readRoleConfig } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
 import { buildRunDetail, sortRunSummaries } from "./model.js";
 import { renderBoardPage } from "./page.js";
@@ -19,11 +26,19 @@ import {
 import { buildTrackingBoard } from "./tracking.js";
 import type {
   BoardOverview,
+  BoardRoleConfig,
   RunDetail,
   RunSnapshot,
   SpecDetail,
   TrackerStatus,
 } from "./types.js";
+import {
+  checkWriteRequest,
+  parseModelBody,
+  readBody,
+  roleModelPath,
+  WriteRequestError,
+} from "./write.js";
 
 /** Where specs come from; the default reads GitHub through gh. */
 export interface TrackerSource {
@@ -122,6 +137,14 @@ class BoardState {
     issues: [],
     details: new Map(),
   };
+  rolesConfig: BoardRoleConfig = {
+    status: "missing",
+    path: null,
+    legacy: false,
+    revision: null,
+    roles: [],
+    error: null,
+  };
   private readonly specJson = new Map<number, string>();
 
   constructor(
@@ -155,6 +178,15 @@ class BoardState {
       }
     }
     this.current = await currentRun(this.root).catch(() => null);
+    const used = new Map<AgentKind, string[]>();
+    for (const state of [...this.runs.values()].reverse())
+      for (const lane of [...state.detail.lanes].reverse())
+        if (lane.model) {
+          const list = used.get(lane.kind) ?? [];
+          if (!list.includes(lane.model)) list.push(lane.model);
+          used.set(lane.kind, list);
+        }
+    this.rolesConfig = await readRoleConfig(this.root, used);
     return { runs: changed, overview: this.refreshOverview() };
   }
 
@@ -196,6 +228,7 @@ class BoardState {
       specs,
       loose,
       tracking,
+      rolesConfig: this.rolesConfig,
     });
     const changed = comparable !== this.overviewJson;
     if (changed || !this.overview) {
@@ -209,6 +242,7 @@ class BoardState {
         specs,
         loose,
         tracking,
+        roles_config: this.rolesConfig,
       };
     }
     return changed;
@@ -281,8 +315,10 @@ export async function startBoardServer(
   const state = new BoardState(options.root, warn);
   await state.poll();
   const clients = new Set<Client>();
+  let writeChain: Promise<void> = Promise.resolve();
   let stopped = false;
-  const page = renderBoardPage();
+  const writeToken = randomBytes(32).toString("hex");
+  const page = renderBoardPage({ writeToken });
   let port = 0;
 
   /** Every SSE write goes through here; a client that cannot be written to is dropped. */
@@ -302,9 +338,10 @@ export async function startBoardServer(
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const head = req.method === "HEAD";
-    if (req.method !== "GET" && !head) {
+    const patch = req.method === "PATCH";
+    if (req.method !== "GET" && !head && !patch) {
       res.setHeader("Allow", "GET, HEAD");
-      return error(res, 405, "The board is read-only.", head);
+      return error(res, 405, "Method not allowed.", head);
     }
     // Only the loopback names are accepted, so a page on another site cannot
     // reach the board through a DNS name pointing at 127.0.0.1.
@@ -319,6 +356,23 @@ export async function startBoardServer(
       return error(res, 400, "Malformed request target.", head);
     }
     const parts = url.pathname.split("/").filter(Boolean);
+    let role: string | null;
+    try {
+      role = roleModelPath(url.pathname);
+    } catch (cause) {
+      return error(res, 400, (cause as Error).message, head);
+    }
+    if (patch) {
+      if (role === null) {
+        res.setHeader("Allow", "GET, HEAD");
+        return error(res, 405, "Method not allowed.", head);
+      }
+      res.setHeader("Allow", "PATCH");
+      // Writes run one at a time, so two pages cannot interleave read and replace.
+      const target = role;
+      writeChain = writeChain.then(() => patchRole(req, res, target));
+      return;
+    }
     if (url.pathname === "/") {
       res.writeHead(200, pageHeaders);
       return res.end(head ? undefined : page);
@@ -355,6 +409,43 @@ export async function startBoardServer(
       }
     }
     return error(res, 404, "Not found.", head);
+  };
+
+  /** The one write the board makes (ADR 0007): a role's model in the config file. */
+  const patchRole = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    role: string,
+  ): Promise<void> => {
+    const reply = (status: number, body: unknown) =>
+      send(res, status, JSON.stringify(body), false);
+    try {
+      checkWriteRequest(req, writeToken);
+      const { model, revision } = parseModelBody(await readBody(req));
+      await editRoleModel(options.root, role, model, {
+        expectedRevision: revision,
+      });
+      await state.poll();
+      for (const client of clients)
+        event(client, "overview", JSON.stringify(state.overview));
+      reply(200, { roles_config: state.overview?.roles_config, role });
+    } catch (cause) {
+      if (cause instanceof WriteRequestError)
+        return reply(cause.status, { error: cause.message });
+      if (cause instanceof ConfigEditError) {
+        // The page reloads from the file as it is now.
+        await state.poll().catch(() => undefined);
+        return reply(cause.status, {
+          error: cause.message,
+          code: cause.code,
+          roles_config: state.overview?.roles_config,
+        });
+      }
+      warn(
+        `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      reply(500, { error: "The config could not be updated." });
+    }
   };
 
   const runDetail = (

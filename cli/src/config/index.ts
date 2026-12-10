@@ -4,12 +4,20 @@ import { parseDocument } from "yaml";
 import { configSchema, type FenrirConfig } from "./schema.js";
 
 export {
+  ConfigEditError,
+  configRevision,
+  editRoleModel,
+  setRoleModel,
+} from "./edit.js";
+export {
   type AgentKind,
   agentKindSchema,
   BUILTIN_ROLE_PACKETS,
   type BuiltinRolePacket,
   configSchema,
   type FenrirConfig,
+  modelNameSchema,
+  setsModel,
 } from "./schema.js";
 
 export class ConfigError extends Error {

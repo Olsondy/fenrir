@@ -16,7 +16,7 @@ function parsePort(value: string): number {
   return port;
 }
 
-/** Starts the read-only board for the current repository; resolves once it listens. */
+/** Starts the local board for the current repository; resolves once it listens. */
 export async function board(
   options: BoardOptions,
   cwd = process.cwd(),
