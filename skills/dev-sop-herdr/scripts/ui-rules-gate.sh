@@ -7,7 +7,8 @@
 #   strong signal (project has its own UI rules)      -> off
 #   only weak signals (tokens / component library)    -> on, constrained to existing tokens/components
 #   no signal                                         -> on
-#   .agents/dev-sop.yaml  ui.award_tier: on|off       -> explicit override, wins
+#   .dev-sop/config.yaml  ui.award_tier: on|off       -> explicit override, wins
+#   (the legacy .agents/dev-sop.yaml is read when .dev-sop/config.yaml is missing)
 set -uo pipefail
 repo="${1:-.}"
 cd "$repo" || { echo "award_tier=off reason=repo-not-found"; exit 0; }
@@ -16,9 +17,13 @@ prune=(-path ./node_modules -prune -o -path ./.git -prune -o -path ./.worktree -
 strong=(); weak=()
 
 # Explicit override in the project profile.
-if [[ -f .agents/dev-sop.yaml ]]; then
-  ov=$(grep -E '^[[:space:]]*award_tier:[[:space:]]*(on|off)' .agents/dev-sop.yaml | head -1 | sed -E 's/.*award_tier:[[:space:]]*(on|off).*/\1/')
-  if [[ -n "$ov" ]]; then echo "award_tier=$ov reason=profile-override"; echo "evidence: .agents/dev-sop.yaml"; exit 0; fi
+profile=""
+for f in .dev-sop/config.yaml .agents/dev-sop.yaml; do
+  if [[ -f "$f" ]]; then profile="$f"; break; fi
+done
+if [[ -n "$profile" ]]; then
+  ov=$(grep -E '^[[:space:]]*award_tier:[[:space:]]*(on|off)' "$profile" | head -1 | sed -E 's/.*award_tier:[[:space:]]*(on|off).*/\1/')
+  if [[ -n "$ov" ]]; then echo "award_tier=$ov reason=profile-override"; echo "evidence: $profile"; exit 0; fi
 fi
 
 # Strong: dedicated design / UI rule documents.

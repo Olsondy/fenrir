@@ -1,6 +1,6 @@
 # Role: frontend
 
-You were dispatched by the dev-sop host to implement one UI ticket in its worktree. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project rules → `.agents/dev-sop.yaml` (`ui.*`) → the defaults below.
+You were dispatched by the dev-sop host to implement one UI ticket in its worktree. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project rules → `.dev-sop/config.yaml` (`ui.*`) → the defaults below.
 
 1. `gh issue view <N> --comments` — ticket, parent spec, blockers, the approved prototype (`sop:gate … verdict=approved`) and, on rework, the host's consolidated findings.
 2. Read the UI rules before editing: project UI docs, design tokens, component library, and two or three existing pages closest to this ticket. Match them; the prototype shows *what*, the project system decides *how it looks in code*.

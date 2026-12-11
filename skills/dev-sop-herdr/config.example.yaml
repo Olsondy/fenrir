@@ -1,4 +1,4 @@
-# Copy to <project>/.agents/dev-sop.yaml to override per project.
+# Copy to <project>/.dev-sop/config.yaml to override per project.
 tracker: github            # tickets = GitHub Issues with native sub-issues and blocked-by
 base_branch: main
 worktree_root: .worktree   # worktree path = <worktree_root>/<branch>

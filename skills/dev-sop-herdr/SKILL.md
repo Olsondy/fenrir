@@ -15,9 +15,9 @@ gh auth status                        # tracker access
 herdr status                          # server reachable
 ```
 
-Load config: project `.agents/dev-sop.yaml` if it exists, else [config.example.yaml](config.example.yaml). Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), issue-tracker conventions and verification rules; they override defaults here.
+Load config: project `.dev-sop/config.yaml` if it exists, else the legacy `.agents/dev-sop.yaml`, else [config.example.yaml](config.example.yaml). If only the legacy file exists, use it and offer the user to move it with `git mv .agents/dev-sop.yaml .dev-sop/config.yaml`; commit the move only after approval. If both exist, stop and ask the user which one to keep. Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), issue-tracker conventions and verification rules; they override defaults here.
 
-Rule lookup for every role is project rules → project profile → skill defaults ([references/project-profile.md](references/project-profile.md)). If `.agents/dev-sop.yaml` is missing, draft it by detection as that file describes, show it to the user, and commit it only after approval.
+Rule lookup for every role is project rules → project profile → skill defaults ([references/project-profile.md](references/project-profile.md)). If neither file exists, draft `.dev-sop/config.yaml` by detection as that file describes, show it to the user, and commit it only after approval.
 
 Run `scripts/ui-rules-gate.sh <repo>` once per loop start and include its first line (`award_tier=on|off …`) in every frontend and design dispatch prompt. Never set it to `on` yourself when the script says `off`.
 

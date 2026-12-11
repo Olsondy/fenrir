@@ -3,14 +3,14 @@
 Every role resolves a rule in this order and stops at the first hit:
 
 1. **Project rules** — `AGENTS.md` / `CLAUDE.md` and the docs they point to (UI rules, verification matrix, tracker conventions).
-2. **Project profile** — `<repo>/.agents/dev-sop.yaml` (schema: [config.example.yaml](../config.example.yaml)).
+2. **Project profile** — `<repo>/.dev-sop/config.yaml` (schema: [config.example.yaml](../config.example.yaml)). A repo that only has the legacy `<repo>/.agents/dev-sop.yaml` uses that file until the host moves it.
 3. **Skill defaults** — the "Defaults" sections in `roles/<role>.md`.
 
 When a role uses a default, it says so in its report (`Verification` or `Open questions`) so gaps in the project rules become visible.
 
 ## Creating the profile (host, first run in a repo)
 
-If `.agents/dev-sop.yaml` is missing, the host drafts one before Phase A and shows it to the user; it is committed only after the user approves. Detect, don't guess:
+If the repo has no profile, the host drafts `.dev-sop/config.yaml` before Phase A and shows it to the user; it is committed only after the user approves. Detect, don't guess:
 
 | Field | How to detect |
 | --- | --- |

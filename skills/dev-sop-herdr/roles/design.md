@@ -1,6 +1,6 @@
 # Role: design
 
-You were dispatched by the dev-sop host. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project UI rules → `.agents/dev-sop.yaml` (`ui.*`, `roles.design.prototype_dir`) → the defaults below.
+You were dispatched by the dev-sop host. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project UI rules → `.dev-sop/config.yaml` (`ui.*`, `roles.design.prototype_dir`) → the defaults below.
 
 ## Mode 1 — prototype (`sop:design`)
 

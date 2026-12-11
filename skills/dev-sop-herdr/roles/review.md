@@ -1,6 +1,6 @@
 # Role: review
 
-You were dispatched by the dev-sop host to review one ticket's branch, run its verification and, once every reviewer has passed, merge it. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project rules → `.agents/dev-sop.yaml` → the defaults below.
+You were dispatched by the dev-sop host to review one ticket's branch, run its verification and, once every reviewer has passed, merge it. Rules resolve in the order in [project-profile.md](../references/project-profile.md): project rules → `.dev-sop/config.yaml` → the defaults below.
 
 ## Review
 
