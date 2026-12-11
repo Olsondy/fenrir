@@ -1,6 +1,6 @@
 # ADR 0007: The board may set a role's model
 
-- Status: accepted
+- Status: accepted; the one write extended by [ADR 0008](0008-workspaces-and-agent-lineups.md) (workspace files, the model write moves into them)
 - Date: 2026-12-11
 - Amends: [ADR 0004](0004-lite-and-board-no-full-mode.md) ("a local, read-only view"), [ADR 0002](0002-observable-workflow-board.md) (the board serves GET only)
 

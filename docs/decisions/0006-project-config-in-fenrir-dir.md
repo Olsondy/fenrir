@@ -1,6 +1,6 @@
 # ADR 0006: Project configuration lives in `.fenrir/`, role packets come from the installed package
 
-- Status: accepted
+- Status: accepted; roles move into workspace files by [ADR 0008](0008-workspaces-and-agent-lineups.md)
 - Date: 2026-12-10
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (configuration path), [ADR 0003](0003-project-owns-run-directory-tracking.md) (what `.fenrir/` holds)
 
