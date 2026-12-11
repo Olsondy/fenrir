@@ -571,7 +571,7 @@ file is replaced (written to a temporary file beside it, then renamed).
 
 - **What the file holds:** the overview, every run with its details and its
   event log, and the specs as of the export. With `--run` or `--spec` the file
-  opens on that page when its address has no `#run=` or `#spec=`; a run or spec
+  opens on that page when its address has no `#` part; a run or spec
   that is not on the board opens the overview, with a warning.
 - **Offline:** the file needs no server and loads nothing from the network; its
   Content-Security-Policy is a `<meta>` tag that allows no connections. Replay

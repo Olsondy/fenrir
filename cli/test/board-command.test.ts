@@ -202,27 +202,34 @@ describe("fenrir board --out", () => {
     expect(warnings).toHaveLength(2);
   });
 
-  it("warns once when GitHub specs could not be read", async () => {
-    const tracker: TrackerSource = {
-      poll: async () => ({
-        status: {
-          state: "gh-missing",
-          repo: null,
-          synced_at: null,
-          error: null,
-        },
-        specs: [],
-        loose: [],
-        issues: [],
-        details: new Map(),
-      }),
-    };
-    const { path } = await write({ out: "board.html" }, root, tracker);
-    expect(warnings).toEqual(["GitHub specs not included: gh-missing"]);
-    expect(embedded(await readFile(path, "utf8")).overview.tracker.state).toBe(
-      "gh-missing",
-    );
-  });
+  it.each([
+    ["gh-missing", ["GitHub specs not included: GitHub CLI not installed."]],
+    [
+      "gh-unauthenticated",
+      ["GitHub specs not included: GitHub CLI not logged in."],
+    ],
+    ["error", ["GitHub specs not included: Specs could not be synced."]],
+    ["not-github", []],
+    ["ok", []],
+  ] as const)(
+    "warns about GitHub specs only when they could not be read (%s)",
+    async (state, expected) => {
+      const tracker: TrackerSource = {
+        poll: async () => ({
+          status: { state, repo: null, synced_at: null, error: null },
+          specs: [],
+          loose: [],
+          issues: [],
+          details: new Map(),
+        }),
+      };
+      const { path } = await write({ out: "board.html" }, root, tracker);
+      expect(warnings).toEqual(expected);
+      expect(
+        embedded(await readFile(path, "utf8")).overview.tracker.state,
+      ).toBe(state);
+    },
+  );
 
   it("writes relative to a linked worktree it runs from", async () => {
     const worktree = join(root, ".worktree", "feat", "x");
@@ -247,8 +254,10 @@ describe("fenrir board --out", () => {
     [{ out: "board.html", spec: "0" }, "Invalid spec"],
     [{ out: "existing" }, "is a directory"],
     [{ out: join("missing", "board.html") }, "missing does not exist."],
+    [{ out: join("afile", "board.html") }, "afile does not exist."],
   ])("rejects %j and writes nothing", async (options, message) => {
     await mkdir(join(root, "existing"));
+    await writeFile(join(root, "afile"), "");
     const before = await listing();
     const error = await write(options).catch((cause: Error) => cause);
     expect(error).toBeInstanceOf(Error);

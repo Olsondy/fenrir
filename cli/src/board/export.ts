@@ -3,6 +3,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { retryTransient } from "../run/store.js";
 import { BoardState, type TrackerSource } from "./server.js";
+import { BOARD_STRINGS } from "./strings.js";
 import type {
   BoardSnapshot,
   BoardStart,
@@ -26,8 +27,13 @@ export async function collectBoardSnapshot(options: {
   await state.poll();
   if (options.tracker) {
     state.setTracker(await options.tracker.poll());
+    // No GitHub remote is not a failure: the live board shows no specs either.
     const tracker = state.overview?.tracker.state;
-    if (tracker !== "ok") warn(`GitHub specs not included: ${tracker}`);
+    if (tracker && tracker !== "ok" && tracker !== "not-github") {
+      warn(
+        `GitHub specs not included: ${BOARD_STRINGS.en[`tracker.${tracker}`]}.`,
+      );
+    }
   } else {
     // Without a tracker the page shows no specs rather than waiting for them.
     state.setTracker({

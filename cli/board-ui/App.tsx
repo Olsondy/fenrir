@@ -9,21 +9,16 @@ import {
   translator,
 } from "./lib/i18n.js";
 import { frameLoader } from "./lib/replay.js";
-import { type BoardRoute, parseHash } from "./lib/router.js";
+import { type BoardRoute, initialRoute, parseHash } from "./lib/router.js";
 import { readSnapshot, useBoardData } from "./lib/store.js";
 import { runHeading } from "./lib/tracking.js";
 import { RunView } from "./views/RunView.js";
 import { SpecView, WaitingView } from "./views/SpecView.js";
 import { TrackingHome } from "./views/TrackingHome.js";
 
-/** The page to open: the URL's hash, else the page a static export was asked to open on. */
-function initialRoute(hash: string): BoardRoute {
-  const start = hash ? undefined : readSnapshot()?.start;
-  return start ?? parseHash(hash);
-}
 export function App() {
   const [route, setRoute] = useState<BoardRoute>(() =>
-      initialRoute(location.hash),
+      initialRoute(location.href, readSnapshot()?.start),
     ),
     [lang, setLangState] = useState<Lang>(initialLang),
     [file, setFile] = useState<{ run: string; path: string } | null>(null);

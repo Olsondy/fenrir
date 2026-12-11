@@ -23,3 +23,12 @@ export function routeHash(route: BoardRoute): string {
       ? `#run=${encodeURIComponent(route.id)}`
       : `#spec=${route.number}`;
 }
+/**
+ * The page to open first: the address's hash, else the page a static export was asked to open
+ * on. Any `#`, even a bare one left by going home, counts as a hash, so a reload stays put.
+ */
+export function initialRoute(href: string, start?: BoardRoute): BoardRoute {
+  const at = href.indexOf("#");
+  if (at === -1) return start ?? { kind: "home" };
+  return parseHash(href.slice(at));
+}

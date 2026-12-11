@@ -79,7 +79,9 @@ async function pathKind(
   try {
     return (await stat(target)).isDirectory() ? "directory" : "other";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    // ENOTDIR: a part of the path is a file, so nothing can be written there.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
     throw error;
   }
 }
