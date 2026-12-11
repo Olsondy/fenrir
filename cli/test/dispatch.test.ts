@@ -323,7 +323,9 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(receipt.cwd).toBe(join(root, ".worktree/feat/task"));
     expect(receipt.args).toContain("--sandbox");
     expect(receipt.args).not.toContain("--yolo");
-    expect(receipt.args.at(-1)).toBe(
+    // The prompt arrives on stdin; argv ends with codex's stdin marker.
+    expect(receipt.args.at(-1)).toBe("-");
+    expect(receipt.stdin).toBe(
       `Follow the worker instructions.\n\n${await readFile(join(root, "task.txt"), "utf8")}`,
     );
     expect((await cli(["status", "--run", "test"])).stdout).toContain(
@@ -429,7 +431,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       join(bundledSkillDir("fenrir"), "roles", "worker.md"),
       "utf8",
     );
-    expect(receipt.args.at(-1)).toBe(
+    expect(receipt.stdin).toBe(
       `${packet.trim()}\n\n${await readFile(join(root, "task.txt"), "utf8")}`,
     );
   });
@@ -443,6 +445,76 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(
       (await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")).trim(),
     ).toBe("older");
+  });
+
+  it.each(["codex", "claude", "agy"])(
+    "hands %s a prompt far over the Windows command-line limit on stdin",
+    async (kind) => {
+      await configure(kind);
+      const long = `Task.\n${"filler that the agent ignores. ".repeat(1700)}END`;
+      await writeFile(join(root, "task.txt"), long);
+      const agent = await completed(
+        "big",
+        await dispatch(`feat/big-${kind}`, ["--run", "big"]),
+      );
+      const receipt = JSON.parse(
+        await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+      );
+      const prompt = `Follow the worker instructions.\n\n${long}`;
+      expect(prompt.length).toBeGreaterThan(50_000);
+      expect(
+        kind === "agy"
+          ? JSON.parse(receipt.stdin).message.content
+          : receipt.stdin,
+      ).toBe(prompt);
+      expect(receipt.args.join(" ")).not.toContain("filler");
+    },
+  );
+
+  it("attaches status, commits and diff for a reviewer, and refuses a bad base first", async () => {
+    await configure();
+    const result = await dispatch("feat/review", [
+      "--run",
+      "review",
+      "--attach-diff",
+      "main",
+    ]);
+    const agent = await completed("review", result);
+    const receipt = JSON.parse(
+      await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+    );
+    expect(receipt.stdin).toContain("## Review inputs");
+    expect(receipt.stdin).toContain("### Worktree status");
+    expect(receipt.stdin).toContain("git diff main...HEAD");
+    // Nothing but the fake agent's own receipt was written to the worktree.
+    expect(
+      (await git("-C", agent.worktree, "status", "--short")).stdout.trim(),
+    ).toBe("?? receipt.json");
+
+    for (const base of ["--output=x", "no-such-branch"]) {
+      const refused = await dispatch("feat/refused", [
+        "--run",
+        "refused",
+        "--attach-diff",
+        base,
+      ]);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("--attach-diff");
+    }
+    await expect(readRun(root, "refused")).rejects.toThrow();
+  });
+
+  it("records the exit of an agent that quits without reading its prompt", async () => {
+    launchArgs = ["--fake-ignore-stdin"];
+    await configure();
+    // Larger than a pipe buffer, so writing it meets the closed pipe.
+    await writeFile(join(root, "task.txt"), "x".repeat(1024 * 1024));
+    const agent = await completed(
+      "early",
+      await dispatch("feat/early", ["--run", "early"]),
+    );
+    expect(agent.exit_code).toBe(0);
+    expect(agent.ended_at).not.toBeNull();
   });
 
   it("leaves what Git tracks to the project", async () => {

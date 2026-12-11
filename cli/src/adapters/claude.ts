@@ -86,6 +86,13 @@ export function createClaudeAdapter(command = "claude"): Adapter {
       requireSessionId(sessionId);
       return build(prompt, opts, sessionId);
     },
+    buildInvocation(prompt, opts) {
+      return { argv: build("", opts).slice(0, -2), stdin: prompt };
+    },
+    buildResumeInvocation(sessionId, prompt, opts) {
+      requireSessionId(sessionId);
+      return { argv: build("", opts, sessionId).slice(0, -2), stdin: prompt };
+    },
     parseSessionId(stream) {
       for (const event of events(stream)) {
         if (event.type === "system" || event.type === "result") {

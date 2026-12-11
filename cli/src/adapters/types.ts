@@ -9,6 +9,12 @@ export interface AdapterOptions {
   outputFile?: string;
 }
 
+/** argv without the prompt (executable first; spawn with shell: false) and the exact stdin text that carries it. */
+export interface AgentInvocation {
+  argv: string[];
+  stdin: string;
+}
+
 export interface AdapterResult {
   ok: boolean;
   finalMessage: string;
@@ -58,6 +64,12 @@ export interface Adapter {
     prompt: string,
     opts?: AdapterOptions,
   ): string[];
+  buildInvocation(task: string, opts?: AdapterOptions): AgentInvocation;
+  buildResumeInvocation(
+    sessionId: string,
+    prompt: string,
+    opts?: AdapterOptions,
+  ): AgentInvocation;
   /** Accepts accumulated stdout, including an incomplete last JSONL record. */
   parseSessionId(stream: string): string | null;
   parseResult(exitCode: number | null, output: string): AdapterResult;

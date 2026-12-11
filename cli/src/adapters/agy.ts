@@ -20,7 +20,12 @@ import {
   tokenCounts,
   usageReporter,
 } from "./shared.js";
-import type { Adapter, AdapterOptions, StreamParserOptions } from "./types.js";
+import type {
+  Adapter,
+  AdapterOptions,
+  AgentInvocation,
+  StreamParserOptions,
+} from "./types.js";
 
 /** agy's input excludes cache reads; fenrir's input includes them. */
 function agyCounts(raw: RecordValue): TokenUsage {
@@ -50,6 +55,21 @@ export function createAgyAdapter(command = "agy"): Adapter {
     ];
   }
 
+  function invocation(
+    prompt: string,
+    opts?: AdapterOptions,
+    sessionId?: string,
+  ): AgentInvocation {
+    return {
+      argv: [
+        ...build("", opts, sessionId).slice(0, -2),
+        "--input-format",
+        "stream-json",
+      ],
+      stdin: `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
+    };
+  }
+
   const adapter: Adapter = {
     kind: "agy",
     command,
@@ -58,6 +78,11 @@ export function createAgyAdapter(command = "agy"): Adapter {
     buildResume(sessionId, prompt, opts) {
       requireSessionId(sessionId);
       return build(prompt, opts, sessionId);
+    },
+    buildInvocation: invocation,
+    buildResumeInvocation(sessionId, prompt, opts) {
+      requireSessionId(sessionId);
+      return invocation(prompt, opts, sessionId);
     },
     parseSessionId(stream) {
       for (const event of events(stream)) {

@@ -14,6 +14,7 @@ export type {
   Adapter,
   AdapterOptions,
   AdapterResult,
+  AgentInvocation,
   StreamParseResult,
   StreamParser,
   StreamParserOptions,

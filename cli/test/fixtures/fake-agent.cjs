@@ -11,7 +11,16 @@ const kind = args.includes("exec")
     ? "claude"
     : "agy";
 const session = "fake-session";
-const receipt = { args, kind, cwd: process.cwd() };
+// The prompt arrives on stdin. --fake-ignore-stdin exits without reading it,
+// as an agent that fails at startup would.
+if (args.includes("--fake-ignore-stdin")) process.exit(0);
+let stdin = "";
+try {
+  stdin = fs.readFileSync(0, "utf8");
+} catch {
+  stdin = "";
+}
+const receipt = { args, kind, cwd: process.cwd(), stdin };
 const resumed =
   args.includes("resume") ||
   args.includes("--resume") ||

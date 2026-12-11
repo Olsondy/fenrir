@@ -1,16 +1,14 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { getAdapter } from "../src/adapters/index.js";
+import { type AgentInvocation, getAdapter } from "../src/adapters/index.js";
 import { configSchema } from "../src/config/index.js";
 import { resolveCommand } from "../src/run/command.js";
 import { scriptName } from "./helpers/platform.js";
 import { liveCallTimeoutMs, liveTestTimeoutMs } from "./helpers/timing.js";
 
-const execute = promisify(execFile);
 const kinds = ["claude", "codex", "agy"] as const;
 const sessionId = "00000000-0000-4000-8000-000000000004";
 const temporaryDirectories: string[] = [];
@@ -109,8 +107,63 @@ describe.each(kinds)("%s adapter", (kind) => {
       expect(() =>
         adapter.buildResume(id, "prompt", { outputFile: "final.txt" }),
       ).toThrow("session id");
+      expect(() =>
+        adapter.buildResumeInvocation(id, "prompt", {
+          outputFile: "final.txt",
+        }),
+      ).toThrow("session id");
     }
   });
+
+  it.each(["short", "long"])(
+    "carries a %s prompt on stdin and preserves fresh and resumed argv positions",
+    (size) => {
+      const prompt =
+        "--literal 'single' \"double\" `backtick`\nnext line" +
+        (size === "long" ? "x".repeat(50_000) : "");
+      const opts = {
+        launchArgs: ["--custom", "value with spaces"],
+        model: "model-x",
+        outputFile: "final message.txt",
+      };
+      const pairs = [
+        [
+          adapter.buildInvocation(prompt, opts),
+          adapter.buildCommand(prompt, opts),
+        ],
+        [
+          adapter.buildResumeInvocation(sessionId, prompt, opts),
+          adapter.buildResume(sessionId, prompt, opts),
+        ],
+      ] as const;
+      for (const [invocation, legacy] of pairs) {
+        const expected =
+          kind === "codex"
+            ? [...legacy.slice(0, -1), "-"]
+            : kind === "claude"
+              ? legacy.slice(0, -2)
+              : [...legacy.slice(0, -2), "--input-format", "stream-json"];
+        expect(invocation.argv).toEqual(expected);
+        expect(invocation.argv).not.toContain(prompt);
+        expect(invocation.argv.slice(1, 3)).toEqual(opts.launchArgs);
+        if (kind === "agy") {
+          expect(invocation.argv).not.toContain("-p");
+          expect(invocation.stdin).toBe(
+            JSON.stringify({ event: "user", message: { content: prompt } }) +
+              "\n",
+          );
+          expect(JSON.parse(invocation.stdin)).toEqual({
+            event: "user",
+            message: { content: prompt },
+          });
+          expect(invocation.stdin.split("\n")).toHaveLength(2);
+          expect(invocation.stdin.endsWith("\n")).toBe(true);
+        } else {
+          expect(invocation.stdin).toBe(prompt);
+        }
+      }
+    },
+  );
 
   it("ignores malformed and unrecognized activity lines without throwing", () => {
     const parser = adapter.createActivityParser();
@@ -250,6 +303,10 @@ describe("command contracts", () => {
       "fix",
     ]);
     expect(() => adapter.buildCommand("prompt")).toThrow("opts.outputFile");
+    expect(() => adapter.buildInvocation("prompt")).toThrow("opts.outputFile");
+    expect(() => adapter.buildResumeInvocation(sessionId, "prompt")).toThrow(
+      "opts.outputFile",
+    );
   });
 
   it("builds agy headless and conversation flags", () => {
@@ -295,6 +352,14 @@ describe("command contracts", () => {
       ).toBe(command);
       expect(
         adapter.buildResume(sessionId, "fix", { outputFile: "final.txt" })[0],
+      ).toBe(command);
+      expect(
+        adapter.buildInvocation("prompt", { outputFile: "final.txt" }).argv[0],
+      ).toBe(command);
+      expect(
+        adapter.buildResumeInvocation(sessionId, "fix", {
+          outputFile: "final.txt",
+        }).argv[0],
       ).toBe(command);
       expect(await adapter.version()).toBe("1.2.3");
     },
@@ -391,19 +456,35 @@ describe.skipIf(
       console.info(
         `${kind}: ${version} (tested range ${adapter.testedVersionRange})`,
       );
-      async function run(argv: string[]) {
+      async function run({ argv, stdin }: AgentInvocation) {
         // Through fenrir's resolver, as dispatch does: on Windows vendor CLIs
         // are often npm `.cmd` wrappers that cannot be spawned directly.
         const [command, ...args] = await resolveCommand(argv);
         if (!command) throw new Error("Missing executable");
-        const execution = execute(command, args, {
-          timeout: liveCallTimeoutMs,
-          maxBuffer: 4 * 1024 * 1024,
-          encoding: "utf8",
-          shell: false,
+        const stdout = await new Promise<string>((resolve, reject) => {
+          const child = spawn(command, args, {
+            timeout: liveCallTimeoutMs,
+            shell: false,
+          });
+          let output = "";
+          let errors = "";
+          child.stdout.setEncoding("utf8");
+          child.stderr.setEncoding("utf8");
+          child.stdout.on("data", (chunk: string) => {
+            output += chunk;
+          });
+          child.stderr.on("data", (chunk: string) => {
+            errors += chunk;
+          });
+          child.on("error", reject);
+          child.stdin.on("error", reject);
+          child.on("close", (code, signal) => {
+            if (code === 0) resolve(output);
+            else
+              reject(new Error(`Agent exited ${code} (${signal}): ${errors}`));
+          });
+          child.stdin.end(stdin);
         });
-        execution.child.stdin?.end();
-        const { stdout } = await execution;
         const parser = adapter.createActivityParser();
         expect(
           stdout.split(/\r?\n/).flatMap((line) => parser.parse(line)).length,
@@ -415,12 +496,15 @@ describe.skipIf(
         return stdout;
       }
       const prompt =
-        "Do not use tools or modify files. Reply with only the token FENRIR_SMOKE_OK";
-      const output = await run(adapter.buildCommand(prompt, opts));
+        "Do not use tools or modify files. Reply with only the token FENRIR_SMOKE_OK. Ignore the filler below.\n" +
+        "Filler to ignore.\n".repeat(3_000);
+      const output = await run(adapter.buildInvocation(prompt, opts));
       const id = adapter.parseSessionId(output);
       expect(id).toBeTruthy();
       if (!id) throw new Error("No session id in agent output");
-      const resumed = await run(adapter.buildResume(id, prompt, opts));
+      const resumed = await run(
+        adapter.buildResumeInvocation(id, prompt, opts),
+      );
       expect(adapter.parseSessionId(resumed)).toBe(id);
       if (kind === "codex") {
         expect((await readFile(opts.outputFile, "utf8")).trim()).toBe(

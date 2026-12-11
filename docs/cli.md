@@ -155,8 +155,9 @@ fenrir dispatch --role worker --branch feat/example --prompt-file card.md --run 
 `dispatch` prints one generated agent name and exits after a detached monitor
 has launched the configured command. The monitor survives the dispatch caller,
 streams stdout and stderr to the agent log, records the session id when it
-becomes available, and persists completion after the command closes. Stdin is
-closed and commands run without a shell. Role instructions are read from the
+becomes available, and persists completion after the command closes. The
+prompt is written to the command's stdin, which is then closed; commands run
+without a shell. Role instructions are read from the
 main checkout and prepended to the task prompt; `--prompt-file` is relative to
 the caller's directory. Relative executable paths resolve from the main checkout.
 Only the role's configured `launch_args` and `model` are passed to the adapter.
@@ -185,6 +186,31 @@ it cannot resume a different vendor's session.
 `--task <id>` links the attempt to a task registered with `fenrir task add` in
 the same run; an unknown task is exit 1. A resume stays on the previous
 attempt's task: omitting `--task` keeps it, naming a different one is exit 1.
+
+The prompt (role instructions, then the prompt file) reaches the agent on its
+stdin, which is then closed; nothing about it goes on the command line, so its
+size is not limited by the platform.
+
+`--attach-diff <base>` is for reviewers that cannot run git. Dispatch runs, in
+the worktree:
+
+- `git status --short`;
+- `git log --stat <base>..HEAD`;
+- `git diff <base>...HEAD`.
+
+It appends their output to the prompt as a "Review inputs" section, each in a
+code fence longer than any backtick run in it. `<base>` must name a commit and
+may not start with `-`; otherwise dispatch exits 1 before any state is written.
+Output over 16 MiB is an error. Nothing is written to the worktree or to ignore
+rules.
+
+Read-only git for headless reviewers, per vendor:
+
+- **codex:** `--sandbox read-only` in the role's `launch_args` lets it run git.
+- **agy:** headless mode denies shell commands, and no setting tried has granted
+  them, so use `--attach-diff`.
+- **claude:** grant tools in its `launch_args` as its documentation describes,
+  or use `--attach-diff`.
 
 Run state is always stored under the main checkout:
 
@@ -649,9 +675,15 @@ Executable paths may contain spaces and may point to wrappers.
 
 Every adapter exposes:
 
-- `buildCommand(task, opts?)` and `buildResume(sessionId, prompt, opts?)`: return
-  full argv arrays, including the executable. Spawn the first entry with the
-  remaining entries as args, `shell: false`, and the worktree as `cwd`. Ignore or
+- `buildInvocation(task, opts?)` and `buildResumeInvocation(sessionId, prompt, opts?)`:
+  return `{ argv, stdin }` (`AgentInvocation`). `argv` is the full command
+  without the prompt; spawn its first entry with the rest as args, `shell: false`
+  and the worktree as `cwd`, write `stdin` to the child's stdin and close it.
+  The prompt never goes through the command line, so its size is not limited by
+  argv. Dispatch uses these.
+- `buildCommand(task, opts?)` and `buildResume(sessionId, prompt, opts?)`: the
+  older form with the prompt as the last argv entry, kept for callers outside
+  fenrir. On Windows a command line is limited to 32,767 characters. Ignore or
   close stdin after spawning: Codex reads piped stdin even with a prompt arg.
 - `opts.launchArgs`: config's `roles[role].launch_args`, copied verbatim. No
   sandbox or permission args are added. Codex args precede `exec` so global
@@ -694,7 +726,16 @@ Every adapter exposes:
 | --- | --- | --- | --- |
 | `claude` | `=2.1.327 \|\| =2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
 | `codex` | `=0.171.0 \|\| =0.173.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
-| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `-p <prompt> --output-format stream-json` | `--conversation <id>` |
+| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `--output-format stream-json --input-format stream-json`, prompt on stdin (`buildCommand`: `-p <prompt>`) | `--conversation <id>` |
+
+The prompt on stdin, per vendor:
+
+- `codex`: `exec … -- -`; `-` makes Codex read the prompt from stdin, also on
+  `exec resume <id>`.
+- `claude`: no prompt argument; `-p` reads the prompt from stdin as text.
+- `agy`: `--input-format stream-json` instead of `-p <prompt>`; stdin carries one
+  line, `{"event":"user","message":{"content":"<prompt>"}}`. `-p` cannot be
+  combined with stream-json input.
 
 Codex also receives `-c check_for_update_on_startup=false`. Its recoverable error
 items (for example config warnings) do not indicate a failed turn; terminal
@@ -742,9 +783,8 @@ fenrir runs on Windows with the same commands and state layout. Differences:
   so a polling `watch` or `status` cannot fail a monitor's state write.
 - Windows has no signals. An agent that is killed exits with a numeric code
   (usually `1`) instead of `exit_code: null`.
-- The prompt (role instructions plus task card) is a command-line argument, and
-  Windows limits a command line to 32,767 characters. Keep task cards below
-  that size.
+- The prompt (role instructions plus task card) goes to the agent on stdin, so
+  Windows' 32,767-character command-line limit does not apply to it.
 - The repository's `.gitattributes` keeps text files LF in every checkout,
   including with `core.autocrlf=true`.
 - Codex's `elevated` Windows sandbox (`[windows] sandbox = "elevated"` in

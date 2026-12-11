@@ -162,9 +162,11 @@ Before every review dispatch, commit every intended change (host edits, worker c
 2. Dispatch and wait:
 
    ```bash
-   fenrir dispatch --run <id> --role <review-role> --branch <feature-branch> --prompt-file <review-prompt> --task <review-task>
+   fenrir dispatch --run <id> --role <review-role> --branch <feature-branch> --prompt-file <review-prompt> --task <review-task> --attach-diff <base-branch>
    fenrir watch --run <id>
    ```
+
+   `--attach-diff` appends the worktree status, the commits and the full diff to the prompt, so a reviewer that cannot run git still sees them. Do not copy git output into the prompt or the worktree yourself.
 
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`.
 4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.

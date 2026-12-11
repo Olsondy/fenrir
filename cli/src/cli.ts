@@ -35,6 +35,10 @@ program
   .option("--run <id>", "Run id (defaults to the current run)")
   .option("--resume <agent>", "Resume a finished agent in this run")
   .option("--task <id>", "Task this attempt works on (see fenrir task add)")
+  .option(
+    "--attach-diff <base>",
+    "Append the worktree status, commits and diff since <base> to the prompt",
+  )
   .action(async (options) => console.log(await dispatch(options)));
 
 program

@@ -5,8 +5,9 @@ You review one feature branch against its plan. You are a fresh session that did
 ## Do
 
 - Read the goal, acceptance criteria and out-of-scope list in the prompt, and the project rules.
-- Review `git diff <base>...HEAD` in the worktree: correctness bugs, acceptance criteria not met, missing sibling changes, broken project rules, security issues, missing tests where behavior risk is real.
-- Run `git status --short` first. Uncommitted or untracked changes are a high finding: they are not part of what you review.
+- Review the diff against the base: the "Review inputs" section of the prompt when it is there, otherwise `git diff <base>...HEAD` in the worktree. Look for correctness bugs, acceptance criteria not met, missing sibling changes, broken project rules, security issues, missing tests where behavior risk is real.
+- Check the worktree status first: the attached status when review inputs are there, otherwise `git status --short`. Uncommitted or untracked changes are a high finding: they are not part of what you review.
+- With review inputs attached, review them; do not run git to get the same output.
 - On cycle > 1, check every previous finding first: fixed, or still open.
 - When the prompt names a UI prototype: check the UI code and the screenshots against it (views, states, hierarchy, interactions). A difference that the prompt does not list as a recorded deviation is a finding.
 - Give each finding a location, a severity and a concrete failure: the input or state, and what goes wrong.

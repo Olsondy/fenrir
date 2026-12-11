@@ -9,6 +9,7 @@ import { appendEvent, readEvents } from "../events/log.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
+import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
 import {
   type AgentRecord,
   currentRun,
@@ -34,6 +35,8 @@ export interface DispatchOptions {
   run?: string;
   resume?: string;
   task?: string;
+  /** A base to diff against: status, commits and diff are appended to the prompt. */
+  attachDiff?: string;
 }
 
 async function ensureWorktree(root: string, branch: string): Promise<string> {
@@ -178,6 +181,9 @@ export async function dispatch(
     readFile(resolve(cwd, options.promptFile), "utf8"),
   ]);
   if (!prompt.trim()) throw new Error("Prompt file is empty. Provide a task.");
+  // Checked before any state is written: a bad base leaves no agent record.
+  if (options.attachDiff !== undefined)
+    await validateDiffBase(root, options.attachDiff);
   const command = config.agents[role.kind].command;
   config.agents[role.kind].command = isRelativeCommandPath(command)
     ? resolve(root, command)
@@ -240,6 +246,10 @@ export async function dispatch(
         );
     }
     await ensureWorktree(root, options.branch);
+    const attached =
+      options.attachDiff === undefined
+        ? ""
+        : `\n\n${await reviewInputs(worktree, options.attachDiff)}`;
     await mkdir(join(directory, "logs"), { recursive: true });
     await mkdir(join(directory, "messages"), { recursive: true });
     const name = previous?.name ?? `agent-${randomUUID()}`;
@@ -266,15 +276,20 @@ export async function dispatch(
         `${name}-${randomUUID()}.txt`,
       ),
     };
-    const taskPrompt = `${instructions.trim()}\n\n${prompt}`;
+    const taskPrompt = `${instructions.trim()}\n\n${prompt}${attached}`;
     const adapterOptions = {
       launchArgs: role.launch_args,
       ...(role.model === undefined ? {} : { model: role.model }),
       outputFile: agent.final_message_file,
     };
-    const argv = previous?.session_id
-      ? adapter.buildResume(previous.session_id, taskPrompt, adapterOptions)
-      : adapter.buildCommand(taskPrompt, adapterOptions);
+    // The prompt goes on stdin: argv stays short whatever the prompt's size.
+    const invocation = previous?.session_id
+      ? adapter.buildResumeInvocation(
+          previous.session_id,
+          taskPrompt,
+          adapterOptions,
+        )
+      : adapter.buildInvocation(taskPrompt, adapterOptions);
     if (previous) Object.assign(previous, agent);
     else run.agents.push(agent);
     await writeRun(root, run);
@@ -292,7 +307,8 @@ export async function dispatch(
       root,
       run: id,
       agent,
-      command: argv,
+      command: invocation.argv,
+      stdin: invocation.stdin,
       ...(baseline ? { usageBaseline: baseline } : {}),
     };
   });
