@@ -58,6 +58,13 @@ export function createCodexAdapter(command = "codex"): Adapter {
       requireSessionId(sessionId);
       return build(prompt, opts, sessionId);
     },
+    buildInvocation(prompt, opts) {
+      return { argv: build("-", opts), stdin: prompt };
+    },
+    buildResumeInvocation(sessionId, prompt, opts) {
+      requireSessionId(sessionId);
+      return { argv: build("-", opts, sessionId), stdin: prompt };
+    },
     parseSessionId(stream) {
       for (const event of events(stream)) {
         if (event.type === "thread.started") {
