@@ -16,6 +16,8 @@ export interface WorkerTask {
   run: string;
   agent: AgentRecord;
   command: string[];
+  /** The prompt, sent on the agent's stdin and then closed; without it stdin is ignored. */
+  stdin?: string;
   /** On a resumed attempt: what the vendor session already counted (earlier attempts' usage). */
   usageBaseline?: TokenUsage;
 }
@@ -101,8 +103,17 @@ async function execute(
     cwd: agent.worktree,
     shell: false,
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
+  // The prompt goes on stdin, which is then closed: an agent reading stdin
+  // sees end of input. An agent that exits before reading it closes the pipe
+  // (EPIPE); that is noted, never thrown, and the attempt records its real exit.
+  child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+    log.write(
+      `fenrir: could not write the prompt to the agent (${error.code ?? error.message}).\n`,
+    );
+  });
+  child.stdin.end(task.stdin ?? "", "utf8");
   // Register completion before asynchronous state writes: even an instant exit
   // or ENOENT must be observed.
   const completion = new Promise<number | null>((resolve) => {
