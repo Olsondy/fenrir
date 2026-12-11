@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import type { TrackerSnapshot } from "../src/board/github.js";
+import { boardCsp } from "../src/board/page.js";
 import {
   type BoardServer,
   BoardState,
@@ -542,6 +543,18 @@ describe("board state", () => {
       .filter(Boolean).length;
     expect(JSON.parse(state.json("r1") ?? "{}").event_count).toBe(lines);
   });
+
+  it("gives each run's event log for replay, without run.json", async () => {
+    const state = new BoardState(root, () => undefined);
+    await state.poll();
+    const log = state.replayLog("r1");
+    expect(log).toMatchObject({ id: "r1", run: null });
+    expect(log?.events.map((event) => event.type)).toEqual([
+      "phase.marked",
+      "task.added",
+    ]);
+    expect(state.replayLog("missing")).toBeNull();
+  });
 });
 
 describe("board server", () => {
@@ -576,10 +589,15 @@ describe("board server", () => {
     await start();
     const page = await get("/");
     expect(page.status).toBe(200);
-    expect(page.headers["content-security-policy"]).toContain(
-      "default-src 'none'",
+    expect(page.headers["content-security-policy"]).toBe(
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
+    expect(page.headers["content-security-policy"]).toBe(boardCsp("live"));
+    expect(page.body).not.toContain('http-equiv="Content-Security-Policy"');
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(page.headers["referrer-policy"]).toBe("no-referrer");
+    expect(page.headers["cache-control"]).toBe("no-store");
     expect(page.body).toContain("<title>fenrir board</title>");
     const overview = JSON.parse((await get("/api/overview")).body);
     expect(overview.runs.map((run: { id: string }) => run.id)).toEqual(["r1"]);

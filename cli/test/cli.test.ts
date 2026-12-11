@@ -31,6 +31,19 @@ describe("fenrir CLI", () => {
     expect(result.stderr).toBe("");
   });
 
+  it("lists --out in the board help", () => {
+    const result = run("board", "--help");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("--out <file>");
+    expect(result.stdout).toContain("write it to a static file");
+  });
+
+  it("exits 1 with the reason when --out cannot be used", () => {
+    const result = run("board", "--out", "board.html", "--port", "0");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Pass --out or --port, not both.");
+  });
+
   it.each([
     ["unknown"],
     ["--unknown"],

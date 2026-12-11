@@ -19,6 +19,7 @@ import {
 import { ago } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
+import type { LoadFrame } from "../lib/replay.js";
 import { useNow } from "../lib/store.js";
 import { runHeading, runStatusKey } from "../lib/tracking.js";
 import { Graph } from "./Graph.js";
@@ -91,11 +92,14 @@ export function RunView({
   detail,
   overview,
   openFile,
+  loadFrame,
   liveTick = 0,
 }: {
   detail: RunDetail;
   overview: BoardOverview;
-  openFile: (path: string) => void;
+  /** Opens a run file; null in a static export, where files show their path only. */
+  openFile: ((path: string) => void) | null;
+  loadFrame: LoadFrame;
   liveTick?: number;
 }) {
   const t = useT(),
@@ -128,11 +132,7 @@ export function RunView({
     const n = Math.max(0, Math.min(steps.length, step)),
       request = ++seq.current,
       until = n ? (steps[n - 1]?.index ?? 0) : 0;
-    const r = await fetch(
-      `/api/runs/${encodeURIComponent(detail.summary.id)}?until=${until}`,
-    );
-    if (!r.ok) throw new Error("Replay request failed");
-    const data = (await r.json()) as RunDetail;
+    const data = await loadFrame(until);
     if (request === seq.current) setReplay({ step: n, detail: data, armed });
   }
   useEffect(() => {

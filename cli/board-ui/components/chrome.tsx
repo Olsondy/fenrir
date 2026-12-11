@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { BOARD_STRINGS } from "../../src/board/strings.js";
+import { stamp } from "../lib/format.js";
 import { I18n, type Lang, useT } from "../lib/i18n.js";
 import { BrandMark, Icon } from "./common.js";
 
@@ -11,12 +12,15 @@ export function TopBar({
   crumb,
   waiting,
   online,
+  snapshotAt,
 }: {
   project: string;
   repo: string | null;
   crumb?: string;
   waiting: number;
   online: boolean;
+  /** Set on a static export: when its data was read. */
+  snapshotAt?: string;
 }) {
   const t = useT(),
     valid = repo && /^[\w.-]+\/[\w.-]+$/.test(repo),
@@ -63,10 +67,17 @@ export function TopBar({
           {t("waitButton", { n: waiting })}
         </a>
       )}
-      <span class="gconn">
-        <span class={`pulse${online ? "" : " off"}`} />
-        {t(online ? "live" : "reconnecting")}
-      </span>
+      {snapshotAt ? (
+        <span class="gconn" title={snapshotAt}>
+          <span class="pulse off" />
+          {t("snapshotAt", { time: stamp(snapshotAt) })}
+        </span>
+      ) : (
+        <span class="gconn">
+          <span class={`pulse${online ? "" : " off"}`} />
+          {t(online ? "live" : "reconnecting")}
+        </span>
+      )}
     </nav>
   );
 }

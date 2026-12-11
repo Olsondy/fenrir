@@ -1,3 +1,5 @@
+// The board UI bundles this module too (static export replay), so it must stay free of
+// Node and zod runtime imports: type-only imports from Node-side modules are fine.
 import type { RunEvent, TaskStatus } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { sumUsage } from "../events/usage.js";
@@ -9,6 +11,7 @@ import {
   type FlowStep,
   laneActivityLimit,
   type PhaseEntry,
+  type ReplayLog,
   type ReworkRecord,
   type RunDetail,
   type RunLaneSummary,
@@ -61,6 +64,33 @@ function relativeText(text: string, worktree: string | undefined): string {
       "",
     );
   }, text);
+}
+
+/** The worktree of the agent an event belongs to, from `run.json`. */
+function agentWorktree(
+  snapshot: Pick<RunSnapshot, "run">,
+  agent: string,
+): string | undefined {
+  return snapshot.run?.agents.find((entry) => entry.name === agent)?.worktree;
+}
+
+/**
+ * The event log of a run for offline replay. buildRunDetail(replayLog(s), { until }) deep-equals
+ * buildRunDetail(s, { until }) for every until.
+ */
+export function replayLog(snapshot: RunSnapshot): ReplayLog {
+  const events = snapshot.events.map((event): RunEvent => {
+    if (event.type !== "agent.activity") return event;
+    const worktree = agentWorktree(snapshot, event.agent);
+    return {
+      ...event,
+      summary: relativeText(event.summary, worktree),
+      ...(event.detail === undefined
+        ? {}
+        : { detail: relativeText(event.detail, worktree) }),
+    };
+  });
+  return { ...snapshot, events, run: null };
 }
 
 function eventLanes(
@@ -125,9 +155,7 @@ function eventLanes(
         lane.ended_at = event.at;
         break;
       case "agent.activity": {
-        const worktree = snapshot.run?.agents.find(
-          (agent) => agent.name === event.agent,
-        )?.worktree;
+        const worktree = agentWorktree(snapshot, event.agent);
         const entry =
           event.item === undefined
             ? undefined

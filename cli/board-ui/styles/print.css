@@ -694,3 +694,15 @@ section.panel:has(> .flow-head)::before {
 .node.s-checking .box {
   fill: color-mix(in oklab, #9775fa 20%, var(--card-paper)) !important;
 }
+
+/* Path-only chips in a static export do not react like buttons. */
+span.file,
+span.file:hover,
+span.file:active {
+  transform: none;
+  border-radius: var(--r-btn-a) !important;
+  box-shadow: var(--shadow-cut) !important;
+}
+span.file::after {
+  display: none;
+}

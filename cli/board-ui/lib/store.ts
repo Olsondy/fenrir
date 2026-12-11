@@ -2,6 +2,8 @@
 import { useEffect, useState } from "preact/hooks";
 import type {
   BoardOverview,
+  BoardSnapshot,
+  ReplayLog,
   RunDetail,
   SpecDetail,
 } from "../../src/board/types.js";
@@ -14,6 +16,8 @@ export interface BoardDataState {
   seen: boolean;
   liveTick: number;
   isSnapshot: boolean;
+  /** A static export's event logs for offline replay, keyed by run id. */
+  replays: Record<string, ReplayLog>;
 }
 export type BoardMessageIn =
   | { type: "overview"; data: BoardOverview; route: BoardRoute }
@@ -21,11 +25,6 @@ export type BoardMessageIn =
   | { type: "spec"; data: SpecDetail }
   | { type: "online" | "offline" }
   | { type: "snapshot"; data: BoardSnapshot; route: BoardRoute };
-export interface BoardSnapshot {
-  overview: BoardOverview;
-  runs: Record<string, RunDetail>;
-  specs: Record<number, SpecDetail>;
-}
 const empty: BoardDataState = {
   overview: null,
   runDetail: null,
@@ -34,7 +33,40 @@ const empty: BoardDataState = {
   seen: false,
   liveTick: 0,
   isSnapshot: false,
+  replays: {},
 };
+let cached: { snapshot: BoardSnapshot | null } | undefined;
+/** The data a static export embeds, read once; null on the live board or when it cannot be read. */
+export function readSnapshot(): BoardSnapshot | null {
+  if (cached) return cached.snapshot;
+  const element =
+    typeof document === "undefined"
+      ? null
+      : document.getElementById("fenrir-snapshot");
+  let snapshot: BoardSnapshot | null = null;
+  if (element) {
+    try {
+      snapshot = JSON.parse(element.textContent || "") as BoardSnapshot;
+    } catch {
+      snapshot = null;
+    }
+  }
+  cached = { snapshot };
+  return snapshot;
+}
+/** Whether the page is a static export, readable or not. */
+function isStaticPage(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.getElementById("fenrir-snapshot") !== null
+  );
+}
+/** The moment a static export was taken, in ms; null on the live board. */
+export function snapshotTime(): number | null {
+  const at = readSnapshot()?.overview.generated_at;
+  const ms = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isNaN(ms) ? null : ms;
+}
 function exists(overview: BoardOverview, route: BoardRoute): boolean {
   return route.kind === "run"
     ? overview.runs.some((r) => r.id === route.id)
@@ -73,6 +105,7 @@ export function reduceBoard(
       return {
         ...empty,
         isSnapshot: true,
+        replays: message.data.replays ?? {},
         overview: message.data.overview,
         seen: exists(message.data.overview, message.route),
         runDetail:
@@ -95,19 +128,13 @@ export function useBoardData(route: BoardRoute): BoardDataState {
         ? String(route.number)
         : "";
   useEffect(() => {
-    const snapshot = document.getElementById("fenrir-snapshot");
-    if (snapshot) {
-      try {
-        setState(
-          reduceBoard(empty, {
-            type: "snapshot",
-            data: JSON.parse(snapshot.textContent || ""),
-            route,
-          }),
-        );
-      } catch {
-        setState({ ...empty, isSnapshot: true });
-      }
+    if (isStaticPage()) {
+      const snapshot = readSnapshot();
+      setState(
+        snapshot
+          ? reduceBoard(empty, { type: "snapshot", data: snapshot, route })
+          : { ...empty, isSnapshot: true },
+      );
       return;
     }
     setState(empty);
@@ -143,9 +170,12 @@ export function useBoardData(route: BoardRoute): BoardDataState {
   }, [route.kind, key]);
   return state;
 }
+/** The current time, ticking each second while active; a static export stays at its export time. */
 export function useNow(active: boolean): number {
-  const [now, setNow] = useState(Date.now);
+  const frozen = snapshotTime();
+  const [now, setNow] = useState(() => frozen ?? Date.now());
   useEffect(() => {
+    if (frozen !== null) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     const update = () => {
       if (timer) clearInterval(timer);
@@ -161,6 +191,6 @@ export function useNow(active: boolean): number {
       document.removeEventListener("visibilitychange", update);
       if (timer) clearInterval(timer);
     };
-  }, [active]);
-  return now;
+  }, [active, frozen]);
+  return frozen ?? now;
 }
