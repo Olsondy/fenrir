@@ -38,6 +38,11 @@ describe("review inputs", () => {
     expect(fenceFor("a ```` b")).toBe("`````");
   });
 
+  it("fences diffs with very many backtick runs", () => {
+    // More runs than a function call can take as spread arguments.
+    expect(fenceFor("`a`\n".repeat(300_000))).toBe("```");
+  });
+
   it("refuses option-like and unknown bases", async () => {
     await expect(validateDiffBase(repo, "--output=x")).rejects.toThrow(
       /Invalid --attach-diff base/,

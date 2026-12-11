@@ -155,8 +155,9 @@ fenrir dispatch --role worker --branch feat/example --prompt-file card.md --run 
 `dispatch` prints one generated agent name and exits after a detached monitor
 has launched the configured command. The monitor survives the dispatch caller,
 streams stdout and stderr to the agent log, records the session id when it
-becomes available, and persists completion after the command closes. Stdin is
-closed and commands run without a shell. Role instructions are read from the
+becomes available, and persists completion after the command closes. The
+prompt is written to the command's stdin, which is then closed; commands run
+without a shell. Role instructions are read from the
 main checkout and prepended to the task prompt; `--prompt-file` is relative to
 the caller's directory. Relative executable paths resolve from the main checkout.
 Only the role's configured `launch_args` and `model` are passed to the adapter.
@@ -725,7 +726,7 @@ Every adapter exposes:
 | --- | --- | --- | --- |
 | `claude` | `=2.1.327 \|\| =2.1.332` | `-p --verbose --output-format stream-json` | `--resume <id>` |
 | `codex` | `=0.171.0 \|\| =0.173.0` | `exec --json -o <file>` | `exec resume <id> --json -o <file>` |
-| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `-p <prompt> --output-format stream-json` | `--conversation <id>` |
+| `agy` | `=1.5.15 \|\| =1.5.18 \|\| =1.5.23` | `--output-format stream-json --input-format stream-json`, prompt on stdin (`buildCommand`: `-p <prompt>`) | `--conversation <id>` |
 
 The prompt on stdin, per vendor:
 

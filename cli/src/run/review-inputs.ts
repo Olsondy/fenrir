@@ -36,10 +36,10 @@ export async function validateDiffBase(
 
 /** A Markdown fence longer than any backtick run in `text`, so the text cannot close it. */
 export function fenceFor(text: string): string {
-  const longest = Math.max(
-    0,
-    ...[...text.matchAll(/`+/g)].map((match) => match[0].length),
-  );
+  // One pass: a diff can hold more runs than a call can take as arguments.
+  let longest = 0;
+  for (const match of text.matchAll(/`+/g))
+    longest = Math.max(longest, match[0].length);
   return "`".repeat(Math.max(3, longest + 1));
 }
 
