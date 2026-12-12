@@ -58,7 +58,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 
 `.fenrir/` holds the project's fenrir configuration (`config.yaml`, optional `roles/`) and its run state (`runs/`). Do not add any of it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
-Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event. Never edit an agent's output in place; add your notes below it.
+Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event with a shell copy, then read the copy; do not read it and write it out again. Never edit an agent's output in place; add your notes below it.
 
 ### 2.1 Tasks and phases
 
@@ -79,6 +79,16 @@ The event log shows the user where the work is and what is still open. The CLI r
   - while you wait for the user: `waiting-user`;
   - `failed` or `dropped` with `--note` giving the reason.
 - Pass `--ref <file>` to point at the evidence: plan, prototype, card, receipt, review.
+
+### 2.2 Context budget
+
+The host session carries the whole run, and every turn rereads all of it. Keep in it what the next judgment needs, not the material behind it.
+
+- **Delegate the hands-on work** when your tool can start a subagent with a fresh context that is discarded when it returns (for example Claude Code's `Agent` tool): exploring code, writing the host's parts (prototype, frontend, fixes), running verification and reading its output, comparing screenshots with the prototype. Give it file paths, the plan section and the done criteria; take back the files it changed, the commands it ran with their exit codes, and its open questions. Its work counts as the host's own.
+- **Keep the judgment:** plan merge, sign-off, receipt checks against acceptance criteria, review dispositions, every dispatch and every message to the user.
+- **Read the least that decides the next step:** `git diff --stat` before a full diff, one file's diff before all of them, the failures and summary line of a test run, a narrow `rg -n` instead of whole files. Batch related checks into one shell call.
+- **Agent logs are raw vendor streams:** read the final message; read the end of a log only when the agent failed.
+- **No images in the host session** unless the user asks you to look at one; a subagent does visual comparison.
 
 ## 3. Plan
 
@@ -194,7 +204,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - `fenrir watch --run <id> [--timeout <s>]` blocks until any running agent of the run exits and prints one JSON event: `run`, `agent`, `role`, `kind`, `exit_code`, `status`, `session_id`, `final_message_file`, `log`.
 - Exit codes: `0` agent succeeded, `2` agent failed, `3` timeout, `1` usage or state error. Exit `0` with plain-text output (not JSON) means nothing is running or unreported.
 - Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
-- A failed agent: read its log and final message, then either fix the prompt and dispatch again, resume it, or do the work yourself. Never dispatch the same prompt twice without reading why it failed.
+- A failed agent: read its final message and the end of its log, then either fix the prompt and dispatch again, resume it, or do the work yourself. Never dispatch the same prompt twice without reading why it failed.
 - `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
 - The user follows runs live with `fenrir board`: it shows tasks, phases and agent activity from the event log, so keep tasks and phases recorded (2.1).
 - To watch an agent live, tail its `log`.
