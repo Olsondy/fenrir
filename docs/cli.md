@@ -438,6 +438,8 @@ validate against the log under the state lock; `mark` only appends. `task add` r
 fenrir board
 fenrir board --run example --port 4400
 fenrir board --spec 42
+fenrir board --out board.html
+fenrir board --out board.html --run example
 ```
 
 `board` serves a page of this project's runs on `127.0.0.1` and
@@ -488,8 +490,8 @@ It never dispatches, and writes no run state. The write is
 - the revision (sha256) of the file the page last read: 409 when the file
   changed since.
 
-Every other request method is refused with 405. A page saved as a static
-snapshot has no token and shows models read-only.
+Every other request method is refused with 405. A static export
+(`--out`, below) has no token and shows models read-only.
 
 - Graph: one lane per owner (`user` and `host` first, then roles in order of
   first registration, each with the agent kind it ran), one column per
@@ -559,6 +561,34 @@ project has a GitHub remote and `gh` is installed and logged in:
   `gh` is checked again every 5 minutes, so installing or logging in needs
   no restart. On GitHub errors the last synced specs stay and polling backs
   off.
+
+### Static export
+
+`fenrir board --out <file>` reads the board once and writes it to one HTML file
+instead of serving it, prints the file's absolute path and exits. The path is
+relative to the current directory; its directory must exist, and an existing
+file is replaced (written to a temporary file beside it, then renamed).
+
+- **What the file holds:** the overview, every run with its details and its
+  event log, and the specs as of the export. With `--run` or `--spec` the file
+  opens on that page when its address has no `#` part; a run or spec
+  that is not on the board opens the overview, with a warning.
+- **Offline:** the file needs no server and loads nothing from the network; its
+  Content-Security-Policy is a `<meta>` tag that allows no connections. Replay
+  works as on the live board: each step is computed in the page from the
+  embedded event log.
+- **What it leaves out:** run files (plans, cards, receipts, reviews, prompts)
+  are not embedded; their chips show the path only. Agent logs and `run.json`
+  are not embedded; worktree paths in agent activity are made relative. Role
+  models are read-only, and nothing updates after the export: the top bar shows
+  `snapshot` with the export time, and elapsed times stop at that time.
+- **Specs:** read from GitHub once, as the live board does. When they cannot be
+  read, the export still runs without them and prints a warning.
+- **Sharing:** the file contains the event log's text (task titles and notes,
+  agent commands and messages). Check it as you would the run directory before
+  sharing it.
+- `--out` with `--port` is an error (exit 1), as are a directory, a missing
+  directory and an empty path.
 
 A run or spec named by `--run`, `--spec` or the page address (`#run=<id>`,
 `#spec=<n>`) stays selected until it appears; only one that was shown and then

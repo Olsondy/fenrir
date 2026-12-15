@@ -18,6 +18,17 @@ export function clock(iso: string): string {
     hour12: false,
   });
 }
+/** A date and time to the minute, for when a static export was taken. */
+export function stamp(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 export function short(text: string, n: number): string {
   return text.length > n ? `${text.slice(0, n - 1)}…` : text;
 }

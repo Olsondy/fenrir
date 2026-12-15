@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildRunDetail, sortRunSummaries } from "../src/board/model.js";
+import {
+  buildRunDetail,
+  replayLog,
+  sortRunSummaries,
+} from "../src/board/model.js";
 import {
   laneActivityLimit,
   type RunSnapshot,
@@ -1010,6 +1014,69 @@ describe("board model", () => {
         summary,
         detail,
       });
+    },
+  );
+
+  it.each([
+    "/project/.worktree/feat/example",
+    "C:\\Project\\.worktree\\feat\\example",
+  ])(
+    "replays from a log without run.json exactly as from the full snapshot (%s)",
+    (worktree) => {
+      const separator = worktree.includes("\\") ? "\\" : "/";
+      const inside = (path: string) => `${worktree}${separator}${path}`;
+      const root = worktree.slice(0, worktree.indexOf(`${separator}.worktree`));
+      const events = [
+        ...fixture(),
+        dispatched("builder", 3, 24),
+        event(25, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 3,
+          kind: "file_change",
+          summary: `Edit ${inside("src/model.ts")}`,
+          detail: `Also ${root}${separator}docs${separator}guide.md`,
+          item: "edit",
+          state: "started",
+        }),
+        event(26, {
+          source: "agent",
+          type: "agent.activity",
+          agent: "builder",
+          attempt: 3,
+          kind: "file_change",
+          summary: `Edited ${inside("src/page.ts")}`,
+          item: "edit",
+          state: "completed",
+        }),
+        activity("reviewer", 1, 27, `Read ${inside("receipt.md")}`),
+      ];
+      const full = snapshot(events, {
+        id: "example",
+        agents: [
+          agentRecord({ worktree }),
+          agentRecord({ name: "reviewer", worktree, session_id: null }),
+        ],
+      });
+      const log = replayLog(full);
+      expect(log.run).toBeNull();
+      const json = JSON.stringify(log);
+      expect(json).not.toContain(JSON.stringify(worktree).slice(1, -1));
+      expect(json).not.toContain(JSON.stringify(root).slice(1, -1));
+      expect(json).toContain("Edit src/model.ts");
+      for (let until = 0; until <= events.length; until++) {
+        expect(buildRunDetail(log, { until })).toEqual(
+          buildRunDetail(full, { until }),
+        );
+      }
+      // The full snapshot itself is left as it was.
+      expect(
+        full.events.some(
+          (entry) =>
+            entry.type === "agent.activity" && entry.summary.includes(worktree),
+        ),
+      ).toBe(true);
     },
   );
 

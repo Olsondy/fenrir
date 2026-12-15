@@ -1244,3 +1244,9 @@ a.tool {
   height: 22px;
   color: var(--run);
 }
+
+/* A static export shows run files by path only: the chip is a label, not a button. */
+span.file {
+  display: inline-block;
+  cursor: default;
+}

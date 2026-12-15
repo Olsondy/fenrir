@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
-import { board } from "./commands/board.js";
+import { board, exportBoard } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
 import { setup } from "./commands/setup.js";
@@ -123,7 +123,7 @@ program
 program
   .command("board")
   .description(
-    "Serve a local board of runs and tickets; can set a role's model",
+    "Serve a local board of runs and tickets, or write it to a static file; can set a role's model",
   )
   .option("--run <id>", "Run to open first")
   .option("--spec <n>", "GitHub issue number of a spec to open first")
@@ -131,7 +131,16 @@ program
     "--port <n>",
     "Port on 127.0.0.1 (default 4317, or a free port if taken)",
   )
+  .option(
+    "--out <file>",
+    "Write the board with its data to one static HTML file instead of serving it",
+  )
   .action(async (options) => {
+    if (options.out !== undefined) {
+      const { path } = await exportBoard(options);
+      console.log(path);
+      return;
+    }
     const { server, url } = await board(options);
     console.log(url);
     const stop = () => {

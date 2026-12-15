@@ -1,11 +1,16 @@
 import { faviconHref } from "./brand.js";
 import { BOARD_UI_CSS, BOARD_UI_JS } from "./generated/ui-bundle.js";
-import type { BoardOverview, RunDetail, SpecDetail } from "./types.js";
+import type { BoardSnapshot } from "./types.js";
 
-export interface BoardSnapshot {
-  overview: BoardOverview;
-  runs: Record<string, RunDetail>;
-  specs: Record<number, SpecDetail>;
+/**
+ * The page's Content Security Policy. `live` is the header the board server sends; `static` is
+ * the meta tag of an exported file, which talks to no server (no connect-src) and cannot set
+ * frame-ancestors from a meta tag.
+ */
+export function boardCsp(mode: "live" | "static"): string {
+  return mode === "live"
+    ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 }
 
 export function renderBoardPage(options?: {
@@ -19,9 +24,13 @@ export function renderBoardPage(options?: {
   const snapshot = options?.snapshot
     ? `<script type="application/json" id="fenrir-snapshot">${JSON.stringify(options.snapshot).replaceAll("<", "\\u003c")}</script>`
     : "";
+  // A file opened from disk gets no headers, so its policy is the first element in <head>.
+  const csp = options?.snapshot
+    ? `<meta http-equiv="Content-Security-Policy" content="${boardCsp("static")}">`
+    : "";
   return `<!doctype html>
 <html lang="en" data-motion="live">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>fenrir board</title><link rel="icon" href="${faviconHref()}">${options?.writeToken && !options.snapshot ? `<meta name="fenrir-write-token" content="${options.writeToken}">` : ""}<style>${BOARD_UI_CSS}</style></head>
+<head>${csp}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>fenrir board</title><link rel="icon" href="${faviconHref()}">${options?.writeToken && !options.snapshot ? `<meta name="fenrir-write-token" content="${options.writeToken}">` : ""}<style>${BOARD_UI_CSS}</style></head>
 <body><div id="app"></div>${snapshot}<script>${BOARD_UI_JS}</script></body>
 </html>`;
 }

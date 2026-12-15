@@ -11,8 +11,8 @@ import { ConfigEditError, editRoleModel } from "../config/index.js";
 import { currentRun, validateId } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
-import { buildRunDetail, sortRunSummaries } from "./model.js";
-import { renderBoardPage } from "./page.js";
+import { buildRunDetail, replayLog, sortRunSummaries } from "./model.js";
+import { boardCsp, renderBoardPage } from "./page.js";
 import {
   BoardFileError,
   listRunIds,
@@ -23,6 +23,7 @@ import { buildTrackingBoard } from "./tracking.js";
 import type {
   BoardOverview,
   BoardRoleConfig,
+  ReplayLog,
   RunDetail,
   RunSnapshot,
   SpecDetail,
@@ -89,8 +90,7 @@ interface Client {
 
 const pageHeaders = {
   "Content-Type": "text/html; charset=utf-8",
-  "Content-Security-Policy":
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy": boardCsp("live"),
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
@@ -270,6 +270,12 @@ export class BoardState {
     return until === undefined
       ? state.detail
       : buildRunDetail(state.snapshot, { until });
+  }
+
+  /** The run's event log for offline replay in a static export; null for an unknown run. */
+  replayLog(id: string): ReplayLog | null {
+    const state = this.runs.get(id);
+    return state ? replayLog(state.snapshot) : null;
   }
 
   json(id: string): string | null {

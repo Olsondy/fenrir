@@ -420,3 +420,24 @@ export interface SpecDetail extends RunDetail {
 }
 
 export const laneActivityLimit = 500;
+
+// ---------- page snapshot ----------
+
+/** A run's event log as embedded in a static export for offline replay: run.json dropped, worktree paths in activity text made relative. */
+export type ReplayLog = Omit<RunSnapshot, "run"> & { run: null };
+
+/** The page a static export opens on when its URL has no hash. */
+export type BoardStart =
+  | { kind: "run"; id: string }
+  | { kind: "spec"; number: number };
+
+/** The board's data embedded in the page instead of fetched from the server. */
+export interface BoardSnapshot {
+  overview: BoardOverview;
+  runs: Record<string, RunDetail>;
+  specs: Record<number, SpecDetail>;
+  /** Present in a static export; keyed by run id. */
+  replays?: Record<string, ReplayLog>;
+  /** Present when the export was asked to open on a run or spec. */
+  start?: BoardStart;
+}

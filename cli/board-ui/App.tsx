@@ -8,15 +8,17 @@ import {
   storeLang,
   translator,
 } from "./lib/i18n.js";
-import { type BoardRoute, parseHash } from "./lib/router.js";
-import { useBoardData } from "./lib/store.js";
+import { frameLoader } from "./lib/replay.js";
+import { type BoardRoute, initialRoute, parseHash } from "./lib/router.js";
+import { readSnapshot, useBoardData } from "./lib/store.js";
 import { runHeading } from "./lib/tracking.js";
 import { RunView } from "./views/RunView.js";
 import { SpecView, WaitingView } from "./views/SpecView.js";
 import { TrackingHome } from "./views/TrackingHome.js";
+
 export function App() {
   const [route, setRoute] = useState<BoardRoute>(() =>
-      parseHash(location.hash),
+      initialRoute(location.href, readSnapshot()?.start),
     ),
     [lang, setLangState] = useState<Lang>(initialLang),
     [file, setFile] = useState<{ run: string; path: string } | null>(null);
@@ -62,6 +64,9 @@ export function App() {
           {...(crumb ? { crumb } : {})}
           waiting={waiting}
           online={data.online}
+          {...(data.isSnapshot && overview
+            ? { snapshotAt: overview.generated_at }
+            : {})}
         />
         <main class="main">
           {route.kind === "home" ? (
@@ -76,7 +81,15 @@ export function App() {
                 key={run.summary.id}
                 detail={run}
                 overview={overview}
-                openFile={(path) => setFile({ run: run.summary.id, path })}
+                openFile={
+                  data.isSnapshot
+                    ? null
+                    : (path) => setFile({ run: run.summary.id, path })
+                }
+                loadFrame={frameLoader(
+                  run.summary.id,
+                  data.isSnapshot ? data.replays : null,
+                )}
                 liveTick={data.liveTick}
               />
             ) : (
@@ -89,11 +102,15 @@ export function App() {
           )}
         </main>
       </div>
-      <FileSheet
-        run={route.kind === "run" ? route.id : ""}
-        path={route.kind === "run" && file?.run === route.id ? file.path : null}
-        onClose={() => setFile(null)}
-      />
+      {!data.isSnapshot && (
+        <FileSheet
+          run={route.kind === "run" ? route.id : ""}
+          path={
+            route.kind === "run" && file?.run === route.id ? file.path : null
+          }
+          onClose={() => setFile(null)}
+        />
+      )}
     </I18n.Provider>
   );
 }

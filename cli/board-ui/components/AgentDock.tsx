@@ -174,6 +174,32 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
     </section>
   );
 }
+/** A run file: opens it, or in a static export (no openFile) shows its path only. */
+function FileChip({
+  path,
+  label,
+  openFile,
+}: {
+  path: string;
+  label: string;
+  openFile: ((path: string) => void) | null;
+}) {
+  return openFile ? (
+    <button
+      type="button"
+      class="file"
+      title={path}
+      onClick={() => openFile(path)}
+    >
+      {label}
+    </button>
+  ) : (
+    <span class="file" title={path}>
+      {label}
+    </span>
+  );
+}
+
 /** The selected task's facts and files, on top of the open dock. */
 function TaskDetail({
   task,
@@ -184,7 +210,7 @@ function TaskDetail({
   task: BoardTask;
   runId: string;
   onClose: () => void;
-  openFile: (path: string) => void;
+  openFile: ((path: string) => void) | null;
 }) {
   const t = useT();
   return (
@@ -230,14 +256,11 @@ function TaskDetail({
       {task.refs.length > 0 && (
         <div class="files">
           {task.refs.map((p) => (
-            <button
-              type="button"
-              class="file"
-              title={p}
-              onClick={() => openFile(p)}
-            >
-              {p.replace(`.fenrir/runs/${runId}/`, "")}
-            </button>
+            <FileChip
+              path={p}
+              label={p.replace(`.fenrir/runs/${runId}/`, "")}
+              openFile={openFile}
+            />
           ))}
         </div>
       )}
@@ -251,7 +274,7 @@ function RunFiles({
   openFile,
 }: {
   detail: RunDetail;
-  openFile: (path: string) => void;
+  openFile: ((path: string) => void) | null;
 }) {
   const id = detail.summary.id,
     files = detail.files.filter(
@@ -261,14 +284,11 @@ function RunFiles({
   return (
     <div class="files">
       {files.map((p) => (
-        <button
-          type="button"
-          class="file"
-          title={p}
-          onClick={() => openFile(p)}
-        >
-          {p.replace(`.fenrir/runs/${id}/`, "")}
-        </button>
+        <FileChip
+          path={p}
+          label={p.replace(`.fenrir/runs/${id}/`, "")}
+          openFile={openFile}
+        />
       ))}
     </div>
   );
@@ -330,7 +350,7 @@ export function AgentDock({
   now: number;
   onSetOpen: (open: boolean) => void;
   onCloseTask: () => void;
-  openFile: (path: string) => void;
+  openFile: ((path: string) => void) | null;
 }) {
   const t = useT(),
     task = detail.tasks.find((x) => x.id === dock.selectedTaskId),

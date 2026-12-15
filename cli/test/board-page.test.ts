@@ -2,8 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BOARD_UI_CSS, BOARD_UI_JS } from "../src/board/generated/ui-bundle.js";
-import { type BoardSnapshot, renderBoardPage } from "../src/board/page.js";
+import { boardCsp, renderBoardPage } from "../src/board/page.js";
 import { BOARD_STRINGS } from "../src/board/strings.js";
+import type { BoardSnapshot } from "../src/board/types.js";
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((item) =>
@@ -187,5 +188,25 @@ describe("board page", () => {
     expect(embedded).toBeDefined();
     expect(JSON.parse(embedded ?? "")).toEqual(snapshot);
     expect(html.match(/<html\b/g)).toHaveLength(1);
+  });
+  it("states the static policy first in <head> of a snapshot page only", () => {
+    const snapshot = {
+      overview: { project: "example" },
+      runs: {},
+      specs: {},
+    } as unknown as BoardSnapshot;
+    const html = renderBoardPage({ snapshot });
+    const meta = `<meta http-equiv="Content-Security-Policy" content="${boardCsp("static")}">`;
+    expect(html).toContain(`<head>${meta}`);
+    expect(html.indexOf(meta)).toBeLessThan(html.indexOf("<style>"));
+    expect(html.indexOf(meta)).toBeLessThan(html.indexOf("<script"));
+    expect(html.indexOf(meta)).toBeLessThan(html.indexOf("<link"));
+    expect(boardCsp("static")).toBe(
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'",
+    );
+    expect(page).not.toContain("Content-Security-Policy");
+    expect(renderBoardPage({ writeToken: "ab" })).not.toContain(
+      "Content-Security-Policy",
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHash, routeHash } from "../board-ui/lib/router.js";
+import { initialRoute, parseHash, routeHash } from "../board-ui/lib/router.js";
 
 describe("board routes", () => {
   it("validates and round trips routes", () => {
@@ -23,5 +23,22 @@ describe("board routes", () => {
     ])
       expect(parseHash(hash)).toEqual({ kind: "home" });
     expect(parseHash("#run=%61bc")).toEqual({ kind: "run", id: "abc" });
+  });
+
+  it("opens a static export on its start page only without a hash", () => {
+    const start = { kind: "run", id: "demo" } as const;
+    expect(initialRoute("file:///tmp/board.html", start)).toEqual(start);
+    expect(initialRoute("file:///tmp/board.html")).toEqual({ kind: "home" });
+    expect(initialRoute("file:///tmp/board.html#", start)).toEqual({
+      kind: "home",
+    });
+    expect(initialRoute("file:///tmp/board.html#spec=7", start)).toEqual({
+      kind: "spec",
+      number: 7,
+    });
+    expect(initialRoute("http://127.0.0.1:4317/#run=r1")).toEqual({
+      kind: "run",
+      id: "r1",
+    });
   });
 });

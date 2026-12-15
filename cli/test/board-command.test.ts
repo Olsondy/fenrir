@@ -1,11 +1,21 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { BoardServer } from "../src/board/server.js";
-import { board } from "../src/commands/board.js";
+import type { BoardServer, TrackerSource } from "../src/board/server.js";
+import type { BoardSnapshot } from "../src/board/types.js";
+import { board, exportBoard } from "../src/commands/board.js";
+import { mark, taskAdd } from "../src/commands/task.js";
 import { within } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
@@ -29,7 +39,7 @@ afterEach(async () => {
 });
 
 async function open(
-  options: { run?: string; spec?: string; port?: string },
+  options: { run?: string; spec?: string; port?: string; out?: string },
   cwd = root,
 ) {
   const result = await board(options, cwd, () => {});
@@ -91,5 +101,171 @@ describe("fenrir board command", () => {
 
   it.each(["", "../x", "a b"])("rejects --run %j", async (run) => {
     await expect(open({ port: "0", run })).rejects.toThrow("Invalid run");
+  });
+});
+
+describe("fenrir board --out", () => {
+  const warnings: string[] = [];
+  const write = (
+    options: { run?: string; spec?: string; port?: string; out?: string },
+    cwd = root,
+    tracker: TrackerSource | null = null,
+  ) =>
+    exportBoard(options, cwd, (message) => warnings.push(message), {
+      tracker,
+    });
+  const embedded = (html: string): BoardSnapshot =>
+    JSON.parse(
+      html.match(
+        /<script type="application\/json" id="fenrir-snapshot">(.*?)<\/script>/,
+      )?.[1] ?? "null",
+    );
+  /** Every file under the repository except Git's own, relative and sorted. */
+  const listing = async () =>
+    (await readdir(root, { recursive: true }))
+      .map((entry) => entry.replaceAll("\\", "/"))
+      .filter((entry) => entry !== ".git" && !entry.startsWith(".git/"))
+      .sort();
+
+  beforeEach(async () => {
+    warnings.length = 0;
+    await mkdir(join(root, ".fenrir"));
+    await writeFile(join(root, "worker.md"), "Worker.");
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      [
+        "roles:",
+        "  worker:",
+        "    kind: codex",
+        "    instructions: worker.md",
+        "plan_partner: worker",
+        "review:",
+        "  role: worker",
+        "  max_cycles: 1",
+        "",
+      ].join("\n"),
+    );
+    await mark("plan", { run: "r1", note: "start" }, root);
+    await taskAdd(
+      "t1",
+      { run: "r1", title: "First task", owner: "host" },
+      root,
+    );
+  });
+
+  it("writes one self-contained page with every run, its detail and its replay log", async () => {
+    const { path } = await write({ out: "board.html" });
+    expect(path).toBe(join(root, "board.html"));
+    const html = await readFile(path, "utf8");
+    expect(html.startsWith("<!doctype html>")).toBe(true);
+    expect(html).toContain('id="fenrir-snapshot"');
+    expect(html).not.toContain('<meta name="fenrir-write-token"');
+    const csp = html.indexOf('<meta http-equiv="Content-Security-Policy"');
+    expect(csp).toBeGreaterThan(-1);
+    expect(csp).toBeLessThan(html.indexOf("<style"));
+    expect(csp).toBeLessThan(html.indexOf("<script"));
+    const snapshot = embedded(html);
+    expect(snapshot.overview.runs.map((run) => run.id)).toEqual(["r1"]);
+    expect(snapshot.overview.tracker.state).toBe("not-github");
+    expect(snapshot.runs.r1?.tasks.map((task) => task.id)).toEqual(["t1"]);
+    expect(snapshot.replays?.r1).toMatchObject({ id: "r1", run: null });
+    expect(snapshot.replays?.r1?.events).toHaveLength(2);
+    expect(snapshot.specs).toEqual({});
+    expect(snapshot.start).toBeUndefined();
+    expect(warnings).toEqual([]);
+    expect(await listing()).not.toContainEqual(expect.stringMatching(/\.tmp$/));
+  });
+
+  it("overwrites an existing file", async () => {
+    await writeFile(join(root, "board.html"), "old");
+    const { path } = await write({ out: "board.html" });
+    expect(await readFile(path, "utf8")).toMatch(/^<!doctype html>/);
+    expect(await listing()).not.toContainEqual(expect.stringMatching(/\.tmp$/));
+  });
+
+  it("opens on a run that is on the board, and on the overview with a warning otherwise", async () => {
+    const known = await write({ out: "known.html", run: "r1" });
+    expect(embedded(await readFile(known.path, "utf8")).start).toEqual({
+      kind: "run",
+      id: "r1",
+    });
+    expect(warnings).toEqual([]);
+    const unknown = await write({ out: "unknown.html", run: "r2" });
+    expect(
+      embedded(await readFile(unknown.path, "utf8")).start,
+    ).toBeUndefined();
+    expect(warnings).toEqual([
+      "Run r2 is not on the board; the file opens on the overview.",
+    ]);
+    const spec = await write({ out: "spec.html", spec: "42" });
+    expect(embedded(await readFile(spec.path, "utf8")).start).toBeUndefined();
+    expect(warnings).toHaveLength(2);
+  });
+
+  it.each([
+    ["gh-missing", ["GitHub specs not included: GitHub CLI not installed."]],
+    [
+      "gh-unauthenticated",
+      ["GitHub specs not included: GitHub CLI not logged in."],
+    ],
+    ["error", ["GitHub specs not included: Specs could not be synced."]],
+    ["not-github", []],
+    ["ok", []],
+  ] as const)(
+    "warns about GitHub specs only when they could not be read (%s)",
+    async (state, expected) => {
+      const tracker: TrackerSource = {
+        poll: async () => ({
+          status: { state, repo: null, synced_at: null, error: null },
+          specs: [],
+          loose: [],
+          issues: [],
+          details: new Map(),
+        }),
+      };
+      const { path } = await write({ out: "board.html" }, root, tracker);
+      expect(warnings).toEqual(expected);
+      expect(
+        embedded(await readFile(path, "utf8")).overview.tracker.state,
+      ).toBe(state);
+    },
+  );
+
+  it("writes relative to a linked worktree it runs from", async () => {
+    const worktree = join(root, ".worktree", "feat", "x");
+    await exec("git", ["worktree", "add", "-b", "feat/x", worktree], {
+      cwd: root,
+    });
+    const { path } = await write({ out: "board.html" }, worktree);
+    expect(path).toBe(join(worktree, "board.html"));
+    const snapshot = embedded(await readFile(path, "utf8"));
+    expect(snapshot.overview.project).toBe(basename(root));
+    expect(Object.keys(snapshot.runs)).toEqual(["r1"]);
+  });
+
+  it.each([
+    [{ out: "board.html", port: "0" }, "Pass --out or --port, not both."],
+    [{ out: "" }, "--out needs a file path."],
+    [
+      { out: "board.html", run: "r1", spec: "42" },
+      "Pass --run or --spec, not both.",
+    ],
+    [{ out: "board.html", run: "../x" }, "Invalid run"],
+    [{ out: "board.html", spec: "0" }, "Invalid spec"],
+    [{ out: "existing" }, "is a directory"],
+    [{ out: join("missing", "board.html") }, "missing does not exist."],
+    [{ out: join("afile", "board.html") }, "afile does not exist."],
+  ])("rejects %j and writes nothing", async (options, message) => {
+    await mkdir(join(root, "existing"));
+    await writeFile(join(root, "afile"), "");
+    const before = await listing();
+    const error = await write(options).catch((cause: Error) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(message);
+    expect(await listing()).toEqual(before);
+  });
+
+  it("is not served: board() refuses --out", async () => {
+    await expect(open({ out: "board.html" })).rejects.toThrow("--out");
   });
 });
