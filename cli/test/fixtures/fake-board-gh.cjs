@@ -26,6 +26,11 @@ if (args[0] === "remote" && args[1] === "-v") {
     } else if (mode === "network") {
       process.stderr.write("Connection refused. Fictitious private output.");
       process.exitCode = 1;
+    } else if (mode === "unresolved") {
+      process.stderr.write(
+        "gh: Could not resolve to an Issue with the number of 7. Fictitious private output.",
+      );
+      process.exitCode = 1;
     } else if (mode === "api") {
       process.stderr.write(
         "HTTP 403: Resource unavailable. Fictitious private output.",
