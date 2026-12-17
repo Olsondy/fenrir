@@ -577,11 +577,11 @@ describe("GitHubTracker", () => {
     ]);
   });
 
-  it("reads comments of a sub-issue in another repository by URL and keeps its tree cached", async () => {
+  it("keeps a same-numbered sub-issue from another repository apart and its tree cached", async () => {
     const { fake, tracker, advance } = setup();
     const local = issue(11, { parent: parent(10) });
-    const foreign = issue(30, {
-      url: "https://github.com/acme/orchard/issues/30",
+    const foreign = issue(11, {
+      url: "https://github.com/acme/orchard/issues/11",
     });
     const root = spec(10, [local, foreign]);
     fake.open = [root, local];
@@ -595,10 +595,13 @@ describe("GitHubTracker", () => {
       u0: local.url,
       u1: foreign.url,
     });
-    const task = first.details
-      .get(10)
-      ?.tasks.find((entry) => entry.id === "#30");
-    expect(task?.ticket?.markers).toHaveLength(1);
+    const tasks = first.details.get(10)?.tasks ?? [];
+    expect(tasks.map((task) => [task.id, task.ticket?.markers.length])).toEqual(
+      [
+        ["#11", 0],
+        ["acme/orchard#11", 1],
+      ],
+    );
     advance(minuteMs);
     expect((await tracker.poll()).status.state).toBe("ok");
     expect(fake.requests("tree")).toHaveLength(1);

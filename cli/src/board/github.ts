@@ -197,7 +197,7 @@ const issueFields = `
 `;
 const ticketFields = `${issueFields}
   assignees(first: 5) { nodes { login } }
-  blockedBy(first: 10) { nodes { number state } }
+  blockedBy(first: 10) { nodes { number state url } }
 `;
 const pageInfo = "pageInfo { hasNextPage endCursor }";
 
@@ -557,20 +557,13 @@ export class GitHubTracker {
         [...this.markers].filter(([url]) => tickets.has(url)),
       );
       await this.comments([...tickets.values()], markers);
+      const histories = new Map(
+        [...markers].map(([url, entry]) => [url, entry.markers]),
+      );
       const details = new Map(
         [...trees].map(([number, { root }]) => [
           number,
-          buildSpecDetail(
-            root,
-            new Map(
-              flatten(root)
-                .slice(1)
-                .map((ticket) => [
-                  ticket.number,
-                  markers.get(ticket.url)?.markers ?? [],
-                ]),
-            ),
-          ),
+          buildSpecDetail(root, histories),
         ]),
       );
       const snapshot: TrackerSnapshot = {

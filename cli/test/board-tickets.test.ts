@@ -14,6 +14,17 @@ const early = "2026-06-01T00:00:00.000Z";
 const later = "2026-06-02T00:00:00.000Z";
 const latest = "2026-06-03T00:00:00.000Z";
 
+function blocker(
+  number: number,
+  state: "OPEN" | "CLOSED",
+): RawIssue["blockedBy"][number] {
+  return {
+    number,
+    state,
+    url: `https://github.com/acme/garden/issues/${number}`,
+  };
+}
+
 function issue(number: number, overrides: Partial<RawIssue> = {}): RawIssue {
   return {
     number,
@@ -55,14 +66,14 @@ function nested(): RawIssue {
             updatedAt: latest,
             labels: ["ready-for-agent", "role:plumbing", "area:water"],
             blockedBy: [
-              { number: 30, state: "OPEN" },
-              { number: 21, state: "CLOSED" },
-              { number: 99, state: "OPEN" },
+              blocker(30, "OPEN"),
+              blocker(21, "CLOSED"),
+              blocker(99, "OPEN"),
             ],
             prs: [
-              { number: 71, state: "OPEN" },
+              blocker(71, "OPEN"),
               { number: 72, state: "MERGED" },
-              { number: 73, state: "CLOSED" },
+              blocker(73, "CLOSED"),
             ],
           }),
           issue(22, {
@@ -101,7 +112,7 @@ describe("ticketStatus", () => {
       "needs info before blocker",
       {
         labels: ["needs-info"],
-        blockedBy: [{ number: 99, state: "OPEN" }],
+        blockedBy: [blocker(99, "OPEN")],
       },
       "waiting-user",
     ],
@@ -110,7 +121,7 @@ describe("ticketStatus", () => {
         stage,
         {
           labels: [`sop:${stage}`],
-          blockedBy: [{ number: 99, state: "OPEN" }],
+          blockedBy: [blocker(99, "OPEN")],
         },
         "running",
       ],
@@ -121,28 +132,28 @@ describe("ticketStatus", () => {
       "rework before blockers",
       {
         labels: ["sop:rework"],
-        blockedBy: [{ number: 99, state: "OPEN" }],
+        blockedBy: [blocker(99, "OPEN")],
       },
       "rework",
     ],
     [
       "open blocker before PR",
       {
-        blockedBy: [{ number: 99, state: "OPEN" }],
-        prs: [{ number: 71, state: "OPEN" }],
+        blockedBy: [blocker(99, "OPEN")],
+        prs: [blocker(71, "OPEN")],
       },
       "planned",
     ],
     [
       "closed blockers",
       {
-        blockedBy: [{ number: 99, state: "CLOSED" }],
+        blockedBy: [blocker(99, "CLOSED")],
       },
       "ready",
     ],
-    ["open PR", { prs: [{ number: 71, state: "OPEN" }] }, "running"],
+    ["open PR", { prs: [blocker(71, "OPEN")] }, "running"],
     ["merged PR", { prs: [{ number: 71, state: "MERGED" }] }, "ready"],
-    ["closed PR", { prs: [{ number: 71, state: "CLOSED" }] }, "ready"],
+    ["closed PR", { prs: [blocker(71, "CLOSED")] }, "ready"],
     ["assignee alone", { assignees: ["garden-bot"] }, "ready"],
     ["triage alone", { labels: ["ready-for-agent"] }, "ready"],
     ["ordinary issue", {}, "ready"],
@@ -218,12 +229,46 @@ describe("parseMarker", () => {
 });
 
 describe("buildSpecDetail", () => {
+  it("names issues from other repositories with their repository", () => {
+    const foreign = (number: number, overrides: Partial<RawIssue> = {}) =>
+      issue(number, {
+        url: `https://github.com/acme/orchard/issues/${number}`,
+        ...overrides,
+      });
+    const root = issue(10, {
+      subIssuesSummary: { total: 3, completed: 0 },
+      subIssues: [
+        issue(11, {
+          blockedBy: [
+            {
+              number: 11,
+              state: "OPEN",
+              url: "https://github.com/acme/orchard/issues/11",
+            },
+          ],
+        }),
+        foreign(11, {
+          subIssuesSummary: { total: 1, completed: 0 },
+          subIssues: [issue(12)],
+        }),
+      ],
+    });
+    const detail = buildSpecDetail(root, new Map());
+    const byId = new Map(detail.tasks.map((task) => [task.id, task]));
+    expect([...byId.keys()].sort()).toEqual(["#11", "#12", "acme/orchard#11"]);
+    expect(byId.get("#11")?.after).toEqual(["acme/orchard#11"]);
+    expect(byId.get("#11")?.ticket?.blocked_by).toEqual([
+      { id: "acme/orchard#11", open: true, inside: true },
+    ]);
+    expect(byId.get("#12")?.ticket?.group).toBe("acme/orchard#11");
+  });
+
   it("models nested groups, dependencies, markers, leaf progress and task ordering", () => {
     const root = nested();
     const before = structuredClone(root);
-    const histories = new Map<number, readonly TicketMarker[]>([
+    const histories = new Map<string, readonly TicketMarker[]>([
       [
-        23,
+        issue(23).url,
         [
           marker(
             "<!-- sop:review agent=garden-reviewer cycle=2 verdict=passed -->",
@@ -282,9 +327,9 @@ describe("buildSpecDetail", () => {
         ],
         cycle: 9,
         markers: [
-          histories.get(23)?.[1],
-          histories.get(23)?.[0],
-          histories.get(23)?.[2],
+          histories.get(issue(23).url)?.[1],
+          histories.get(issue(23).url)?.[0],
+          histories.get(issue(23).url)?.[2],
         ],
       },
     });
@@ -460,7 +505,7 @@ describe("buildSpecDetail", () => {
         issue(14, { labels: ["sop:rework"] }),
         issue(15, { labels: ["sop:review"] }),
         issue(16, { labels: ["sop:accept"] }),
-        issue(17, { blockedBy: [{ number: 99, state: "OPEN" }] }),
+        issue(17, { blockedBy: [blocker(99, "OPEN")] }),
       ],
     });
     expect(
