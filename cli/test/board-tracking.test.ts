@@ -84,7 +84,13 @@ function spec(number: number, extra: Partial<SpecSummary> = {}): SpecSummary {
 }
 
 function board(extra: Partial<TrackingInput> = {}) {
-  return buildTrackingBoard({ runs: [], specs: [], issues: [], ...extra });
+  return buildTrackingBoard({
+    runs: [],
+    specs: [],
+    issues: [],
+    subIssues: [],
+    ...extra,
+  });
 }
 
 function cards(result: TrackingBoard) {
@@ -230,8 +236,9 @@ describe("buildTrackingBoard", () => {
 
   it.each([
     ["open", "idle", "todo"],
-    ["open", "active", "build"],
-    ["open", "failed", "build"],
+    // Only runs occupy plan to ship: an active spec without a run waits in todo.
+    ["open", "active", "todo"],
+    ["open", "failed", "todo"],
     ["closed", "done", "done"],
   ] as const)(
     "places an unlinked %s, %s spec in %s",
@@ -366,7 +373,8 @@ describe("buildTrackingBoard", () => {
         spec(20, { state: "closed", waiting, closed_at: later }),
       ],
     });
-    expect(result.columns.build[0]).toMatchObject({
+    // Without a run the spec waits in todo, still flagged as waiting.
+    expect(result.columns.todo[0]).toMatchObject({
       key: "spec:10",
       waiting: true,
       waiting_items: waiting,
@@ -377,8 +385,8 @@ describe("buildTrackingBoard", () => {
       result.columns.done.every((card) => card.waiting_items.length === 0),
     ).toBe(true);
     expect(result.counts).toEqual({
-      todo: 0,
-      in_progress: 1,
+      todo: 1,
+      in_progress: 0,
       waiting: 1,
       done: 2,
     });
@@ -479,6 +487,35 @@ describe("buildTrackingBoard", () => {
     });
   });
 
+  it("finishes a run on a closed sub-issue and attaches its parent spec", () => {
+    const parent = spec(10);
+    const subIssue = (state: "open" | "closed") => ({
+      number: 12,
+      title: "Garden sub-issue",
+      url: "https://github.com/acme/garden/issues/12",
+      state,
+      spec: 10,
+    });
+    const open = board({
+      runs: [run("garden", { phase: "review", issues: [12] })],
+      specs: [parent],
+      subIssues: [subIssue("open")],
+    });
+    expect(open.columns.review[0]).toMatchObject({
+      key: "run:garden",
+      spec: parent,
+      issues: [{ number: 12, title: "Garden sub-issue", state: "open" }],
+    });
+    // The spec itself has no run of its own and stays in todo.
+    expect(open.columns.todo.map((card) => card.key)).toEqual(["spec:10"]);
+    const closed = board({
+      runs: [run("garden", { phase: "merge", issues: [12] })],
+      specs: [parent],
+      subIssues: [subIssue("closed")],
+    });
+    expect(closed.columns.done.map((card) => card.key)).toEqual(["run:garden"]);
+  });
+
   it("counts all six columns and is deterministic without mutating input", () => {
     const input: TrackingInput = freeze({
       runs: [
@@ -490,6 +527,7 @@ describe("buildTrackingBoard", () => {
       ],
       specs: [spec(10), spec(20, { state: "closed", closed_at: later })],
       issues: [issue(11), issue(12)],
+      subIssues: [],
     });
     const before = structuredClone(input);
     const result = buildTrackingBoard(input);

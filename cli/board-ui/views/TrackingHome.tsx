@@ -101,7 +101,9 @@ function TrackingCard({ card }: { card: Card }) {
           href={`#spec=${card.spec.number}`}
           onClick={(e) => e.stopPropagation()}
         >
-          {t("subGraph")}
+          {card.issues.some((i) => i.number === card.spec?.number)
+            ? t("subGraph")
+            : `#${card.spec.number} · ${t("subGraph")}`}
         </a>
       )}
     </>

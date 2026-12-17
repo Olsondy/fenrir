@@ -19,7 +19,7 @@ import {
   RunReader,
   readRunFile,
 } from "./reader.js";
-import { buildTrackingBoard } from "./tracking.js";
+import { buildTrackingBoard, subIssuesOf } from "./tracking.js";
 import type {
   BoardOverview,
   BoardRoleConfig,
@@ -226,8 +226,13 @@ export class BoardState {
       [...this.runs.values()].map((state) => state.detail.summary),
     );
     const project = basename(this.root);
-    const { status, specs, loose, issues } = this.tracker;
-    const tracking = buildTrackingBoard({ runs, specs, issues });
+    const { status, specs, loose, issues, details } = this.tracker;
+    const tracking = buildTrackingBoard({
+      runs,
+      specs,
+      issues,
+      subIssues: subIssuesOf(details),
+    });
     const comparable = JSON.stringify({
       current: this.current,
       runs,
