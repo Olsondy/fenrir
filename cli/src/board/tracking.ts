@@ -1,17 +1,52 @@
 import type {
   IssueRef,
   RunSummary,
+  SpecDetail,
   SpecSummary,
   TrackingBoard,
   TrackingCard,
   TrackingColumn,
 } from "./types.js";
 
+/** A spec's sub-issue in the board's own repository, as a run may work on it. */
+export interface SubIssueRef {
+  number: number;
+  title: string;
+  url: string | null;
+  state: "open" | "closed";
+  spec: number;
+}
+
 export interface TrackingInput {
   runs: readonly RunSummary[];
   specs: readonly SpecSummary[];
   /** Root issues without sub-issues, open or closed in the last 30 days. */
   issues: readonly IssueRef[];
+  subIssues: readonly SubIssueRef[];
+}
+
+/** Sub-issues of the board's repository; ids from other repositories are not `#N`. */
+export function subIssuesOf(
+  details: ReadonlyMap<number, SpecDetail>,
+): SubIssueRef[] {
+  return [...details].flatMap(([spec, detail]) =>
+    detail.tasks.flatMap((task) =>
+      task.ticket && task.id === `#${task.ticket.number}`
+        ? [
+            {
+              number: task.ticket.number,
+              title: task.title,
+              url: task.ticket.url || null,
+              state:
+                task.status === "done" || task.status === "dropped"
+                  ? ("closed" as const)
+                  : ("open" as const),
+              spec,
+            },
+          ]
+        : [],
+    ),
+  );
 }
 
 type Requirement = IssueRef | SpecSummary;
@@ -62,7 +97,7 @@ function linkRuns(input: TrackingInput): number[][] {
 
 function cardIssue(
   number: number,
-  requirement: Requirement | undefined,
+  requirement: Requirement | SubIssueRef | undefined,
 ): TrackingCard["issues"][number] {
   return {
     number,
@@ -99,9 +134,10 @@ function runCard(
   numbers: readonly number[],
   requirements: ReadonlyMap<number, Requirement>,
   specs: ReadonlyMap<number, SpecSummary>,
+  subIssues: ReadonlyMap<number, SubIssueRef>,
 ): TrackingCard {
   const issues = numbers.map((number) =>
-    cardIssue(number, requirements.get(number)),
+    cardIssue(number, requirements.get(number) ?? subIssues.get(number)),
   );
   const column = runColumn(run, issues);
   const waiting = column !== "done" && run.status === "waiting-user";
@@ -114,19 +150,27 @@ function runCard(
     waiting_items: waiting ? run.waiting.map((item) => ({ ...item })) : [],
     issues,
     run,
-    spec: numbers.flatMap((number) => specs.get(number) ?? []).at(0) ?? null,
+    // The spec itself, else the spec a worked-on sub-issue belongs to.
+    spec:
+      numbers
+        .flatMap((number) => {
+          const parent = subIssues.get(number)?.spec;
+          return (
+            specs.get(number) ??
+            (parent === undefined ? undefined : specs.get(parent)) ??
+            []
+          );
+        })
+        .at(0) ?? null,
     updated_at: run.updated_at,
   };
 }
 
+// Plan, build, review and ship hold fenrir runs only: an issue without a run
+// waits in todo whatever its sub-issues' labels say.
 function requirementCard(requirement: Requirement): TrackingCard {
   const spec = "status" in requirement ? requirement : null;
-  const column =
-    requirement.state === "closed"
-      ? "done"
-      : spec && spec.status !== "idle"
-        ? "build"
-        : "todo";
+  const column = requirement.state === "closed" ? "done" : "todo";
   const waiting = column !== "done" && (spec?.waiting.length ?? 0) > 0;
   return {
     key: `${spec ? "spec" : "issue"}:${requirement.number}`,
@@ -165,9 +209,12 @@ export function buildTrackingBoard(input: TrackingInput): TrackingBoard {
   const requirements = new Map<number, Requirement>(
     [...input.specs, ...input.issues].map((issue) => [issue.number, issue]),
   );
+  const subIssues = new Map(
+    input.subIssues.map((issue) => [issue.number, issue]),
+  );
   const cards = [
     ...input.runs.map((run, index) =>
-      runCard(run, links[index] ?? [], requirements, specs),
+      runCard(run, links[index] ?? [], requirements, specs, subIssues),
     ),
     ...[...input.specs, ...input.issues]
       .filter((issue) => !linked.has(issue.number))

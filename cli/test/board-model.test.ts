@@ -669,6 +669,18 @@ describe("board model", () => {
     ],
     ["failed task", [added("work", 0), status("work", "failed", 1)], "failed"],
     [
+      "merged run with a replaced failed task",
+      [
+        added("review-1", 0),
+        status("review-1", "failed", 1),
+        added("review-1b", 2),
+        status("review-1b", "done", 3),
+        added("merge", 4),
+        status("merge", "done", 5),
+      ],
+      "done",
+    ],
+    [
       "accepted tasks",
       [
         added("work", 0),

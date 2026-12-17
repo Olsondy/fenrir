@@ -501,17 +501,23 @@ export function buildRunDetail(
   }
   const counts = countTasks(tasks);
   const activeAgents = lanes.filter(active).length;
+  // A merged run is done: a task that failed and was replaced stays in its history.
+  const merged = tasks.some(
+    (task) => task.id === "merge" && task.status === "done",
+  );
   const status: RunStatus =
     counts.waiting_user > 0
       ? "waiting-user"
       : activeAgents > 0 || counts.running > 0
         ? "active"
-        : counts.failed > 0
-          ? "failed"
-          : (counts.total > 0 && counts.done === counts.total) ||
-              (tasks.length === 0 && lanes.length > 0 && activeAgents === 0)
-            ? "done"
-            : "idle";
+        : merged
+          ? "done"
+          : counts.failed > 0
+            ? "failed"
+            : (counts.total > 0 && counts.done === counts.total) ||
+                (tasks.length === 0 && lanes.length > 0 && activeAgents === 0)
+              ? "done"
+              : "idle";
   const agentTimes =
     snapshot.run?.agents.flatMap((agent) => [
       agent.started_at,
