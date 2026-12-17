@@ -201,17 +201,17 @@ const ticketFields = `${issueFields}
 `;
 const pageInfo = "pageInfo { hasNextPage endCursor }";
 
-// One root per request: fewer than 60,000 possible nodes, including connections.
-const treeQuery = `query BoardTree($owner: String!, $name: String!, $number: Int!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
+// One level per request. GraphQL cost follows the page sizes requested, not
+// the issues returned: a nested grandchild page multiplies it about thirtyfold,
+// so children with sub-issues get their own request. By URL, because a
+// sub-issue may live in another repository.
+const treeQuery = `query BoardTree($url: URI!, $cursor: String) {
+  resource(url: $url) {
+    ... on Issue {
       ${ticketFields}
       subIssues(first: 50, after: $cursor) {
         ${pageInfo}
-        nodes {
-          ${ticketFields}
-          subIssues(first: 30) { ${pageInfo} nodes { ${ticketFields} } }
-        }
+        nodes { ${ticketFields} }
       }
     }
   }
@@ -375,36 +375,33 @@ export class GitHubTracker {
   }
 
   private async tree(
-    variables: Record<string, string>,
-    number: number,
+    url: string,
     cursor: string | null = null,
   ): Promise<GraphIssue> {
-    const data = await this.request<{
-      repository: { issue: GraphIssue | null };
-    }>(treeQuery, { ...variables, number, cursor });
-    if (!data.repository.issue?.subIssues) {
+    const data = await this.request<{ resource: GraphIssue | null }>(
+      treeQuery,
+      { url, cursor },
+    );
+    if (!data.resource?.subIssues) {
       throw new GhError("api", "GitHub issue is unavailable. Check gh access.");
     }
-    return data.repository.issue;
+    return data.resource;
   }
 
-  private async hydrate(
-    variables: Record<string, string>,
-    issue: GraphIssue,
-  ): Promise<RawIssue> {
+  private async hydrate(issue: GraphIssue): Promise<RawIssue> {
     if (!issue.subIssues && issue.subIssuesSummary.total > 0) {
-      return this.hydrate(variables, await this.tree(variables, issue.number));
+      return this.hydrate(await this.tree(issue.url));
     }
     const children = [...(issue.subIssues?.nodes ?? [])];
     let next = issue.subIssues?.pageInfo;
     while (next?.hasNextPage && next.endCursor) {
-      const page = await this.tree(variables, issue.number, next.endCursor);
+      const page = await this.tree(issue.url, next.endCursor);
       children.push(...(page.subIssues?.nodes ?? []));
       next = page.subIssues?.pageInfo;
     }
     const hydrated: RawIssue[] = [];
     for (const child of children) {
-      hydrated.push(await this.hydrate(variables, child));
+      hydrated.push(await this.hydrate(child));
     }
     return rawIssue(issue, hydrated);
   }
@@ -540,10 +537,7 @@ export class GitHubTracker {
             root: { ...cached.root, prs: rawIssue(spec).prs },
           });
         } else {
-          const root = await this.hydrate(
-            variables,
-            await this.tree(variables, spec.number),
-          );
+          const root = await this.hydrate(await this.tree(spec.url));
           trees.set(spec.number, { root, fetchedAt: now.getTime() });
         }
       }

@@ -134,13 +134,21 @@ class FakeGitHub {
       });
     }
     if (kind === "tree") {
-      const number = Number(request.variables.number);
+      const url = String(request.variables.url);
       const cursor = request.variables.cursor;
       const tree = cursor
-        ? this.treePages.get(`${number}:${cursor}`)
-        : this.trees.get(number);
-      if (!tree) throw new Error(`No fictitious tree for ${number}.`);
-      return JSON.stringify({ data: { repository: { issue: tree } } });
+        ? this.treePages.get(`${url.split("/").pop()}:${cursor}`)
+        : this.find(url);
+      if (!tree?.subIssues) throw new Error(`No fictitious tree for ${url}.`);
+      // Like GitHub for the one-level query: children come without their own sub-issues.
+      const nodes = tree.subIssues.nodes.map(
+        ({ subIssues: _, ...child }) => child,
+      );
+      return JSON.stringify({
+        data: {
+          resource: { ...tree, subIssues: { ...tree.subIssues, nodes } },
+        },
+      });
     }
     if (this.failComments) throw new GhError("network", "Fictitious failure.");
     const data = Object.fromEntries(
@@ -155,6 +163,21 @@ class FakeGitHub {
     );
     return JSON.stringify({ data });
   };
+
+  private find(url: string): IssueFixture | undefined {
+    const search = (node: IssueFixture): IssueFixture | undefined =>
+      node.url === url && node.subIssues
+        ? node
+        : node.subIssues?.nodes.reduce<IssueFixture | undefined>(
+            (found, child) => found ?? search(child),
+            undefined,
+          );
+    for (const tree of this.trees.values()) {
+      const found = search(tree);
+      if (found) return found;
+    }
+    return undefined;
+  }
 
   requests(kind: "list" | "tree" | "comments"): Request[] {
     return this.calls.filter((request) => operation(request) === kind);
@@ -186,6 +209,10 @@ function populate(fake: FakeGitHub) {
   fake.open = [root, child, issue(90, { updatedAt: changedAt }), issue(91)];
   fake.trees.set(10, root);
   return { root, child };
+}
+
+function treeNumber(request: Request): number {
+  return Number(String(request.variables.url).split("/").pop());
 }
 
 function commentNumbers(request: Request): number[] {
@@ -274,9 +301,13 @@ describe("GitHubTracker", () => {
     expect(fake.requests("comments")).toHaveLength(1);
     expect(repo).toHaveBeenCalledTimes(1);
     const query = fake.requests("tree")[0]?.query ?? "";
-    expect(query.match(/subIssues\(first:/g)).toHaveLength(2);
+    // One level only: a nested sub-issue page multiplies the GraphQL cost.
+    expect(query.match(/subIssues\(first:/g)).toHaveLength(1);
     expect(query).toContain("subIssues(first: 50");
-    expect(query).toContain("subIssues(first: 30");
+    expect(fake.requests("tree")[0]?.variables).toEqual({
+      url: "https://github.com/acme/garden/issues/10",
+      cursor: null,
+    });
     expect(query).toContain("labels(first: 10)");
     expect(query).toContain("assignees(first: 5)");
     expect(query).toContain("blockedBy(first: 10)");
@@ -409,9 +440,7 @@ describe("GitHubTracker", () => {
       },
     ]);
     const result = await tracker.poll();
-    expect(
-      fake.requests("tree").map((request) => request.variables.number),
-    ).toEqual([10, 20, 10]);
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 20, 10]);
     expect(fake.requests("comments").map(commentNumbers)).toEqual([
       [11, 21],
       [11],
@@ -446,7 +475,8 @@ describe("GitHubTracker", () => {
       },
     });
     const result = await tracker.poll();
-    expect(fake.requests("tree")).toHaveLength(2);
+    // The spec again, then #11, which now has its own sub-issue.
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 10, 11]);
     expect(fake.requests("comments").map(commentNumbers)).toEqual([[11], [12]]);
     expect(
       result.details.get(10)?.tasks.find((task) => task.id === "#12")?.ticket
@@ -527,7 +557,7 @@ describe("GitHubTracker", () => {
     expect(fake.requests("comments")).toHaveLength(1);
   });
 
-  it("follows second-level issues with their own sub-issues in bounded tree queries", async () => {
+  it("fetches one level per tree query, following children with sub-issues", async () => {
     const { fake, tracker } = setup();
     const leaf = issue(14, { parent: parent(13) });
     const grandchild = issue(13, {
@@ -541,9 +571,7 @@ describe("GitHubTracker", () => {
     fake.trees.set(10, root);
     fake.trees.set(13, { ...grandchild, subIssues: { nodes: [leaf] } });
     const result = await tracker.poll();
-    expect(
-      fake.requests("tree").map((request) => request.variables.number),
-    ).toEqual([10, 13]);
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 12, 13]);
     expect(result.details.get(10)?.tasks.map((task) => task.id)).toEqual([
       "#12",
       "#13",
@@ -553,7 +581,7 @@ describe("GitHubTracker", () => {
       12, 13, 14,
     ]);
     await tracker.poll();
-    expect(fake.requests("tree")).toHaveLength(2);
+    expect(fake.requests("tree")).toHaveLength(3);
   });
 
   it("follows sub-issue continuation cursors", async () => {
@@ -606,6 +634,29 @@ describe("GitHubTracker", () => {
     expect((await tracker.poll()).status.state).toBe("ok");
     expect(fake.requests("tree")).toHaveLength(1);
     expect(fake.requests("comments")).toHaveLength(1);
+  });
+
+  it("fetches the sub-issues of a group from another repository by its URL", async () => {
+    const { fake, tracker } = setup();
+    const leaf = issue(31, {
+      url: "https://github.com/acme/orchard/issues/31",
+    });
+    const group = issue(30, {
+      url: "https://github.com/acme/orchard/issues/30",
+      subIssuesSummary: { total: 1, completed: 0 },
+      subIssues: { nodes: [leaf] },
+    });
+    const root = spec(10, [group]);
+    fake.open = [root];
+    fake.trees.set(10, root);
+    const result = await tracker.poll();
+    expect(
+      fake.requests("tree").map((request) => request.variables.url),
+    ).toEqual([root.url, group.url]);
+    expect(result.details.get(10)?.tasks.map((task) => task.id)).toEqual([
+      "acme/orchard#30",
+      "acme/orchard#31",
+    ]);
   });
 
   it("fails as an API error when a sub-issue cannot be resolved", async () => {
