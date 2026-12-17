@@ -35,7 +35,7 @@ interface IssueFixture {
   updatedAt: string;
   closedAt: string | null;
   labels: { nodes: { name: string }[] };
-  parent: { number: number } | null;
+  parent: { url: string } | null;
   subIssuesSummary: { total: number; completed: number };
   subIssues?: {
     nodes: IssueFixture[];
@@ -69,6 +69,10 @@ function issue(
   };
 }
 
+function parent(number: number): { url: string } {
+  return { url: `https://github.com/acme/garden/issues/${number}` };
+}
+
 function spec(number: number, children: IssueFixture[]): IssueFixture {
   return issue(number, {
     subIssuesSummary: { total: children.length, completed: 0 },
@@ -94,7 +98,9 @@ class FakeGitHub {
   pages: IssueFixture[][] | undefined;
   trees = new Map<number, IssueFixture>();
   treePages = new Map<string, IssueFixture>();
-  comments = new Map<number, { body: string; createdAt: string }[]>();
+  /** Keyed by issue URL. */
+  comments = new Map<string, { body: string; createdAt: string }[]>();
+  missing = new Set<string>();
   calls: Request[] = [];
   error: GhError | undefined;
   failComments = false;
@@ -128,25 +134,50 @@ class FakeGitHub {
       });
     }
     if (kind === "tree") {
-      const number = Number(request.variables.number);
+      const url = String(request.variables.url);
       const cursor = request.variables.cursor;
       const tree = cursor
-        ? this.treePages.get(`${number}:${cursor}`)
-        : this.trees.get(number);
-      if (!tree) throw new Error(`No fictitious tree for ${number}.`);
-      return JSON.stringify({ data: { repository: { issue: tree } } });
+        ? this.treePages.get(`${url.split("/").pop()}:${cursor}`)
+        : this.find(url);
+      if (!tree?.subIssues) throw new Error(`No fictitious tree for ${url}.`);
+      // Like GitHub for the one-level query: children come without their own sub-issues.
+      const nodes = tree.subIssues.nodes.map(
+        ({ subIssues: _, ...child }) => child,
+      );
+      return JSON.stringify({
+        data: {
+          resource: { ...tree, subIssues: { ...tree.subIssues, nodes } },
+        },
+      });
     }
     if (this.failComments) throw new GhError("network", "Fictitious failure.");
-    const repository = Object.fromEntries(
+    const data = Object.fromEntries(
       Object.entries(request.variables)
-        .filter(([key]) => /^n\d+$/.test(key))
-        .map(([key, number]) => [
+        .filter(([key]) => /^u\d+$/.test(key))
+        .map(([key, url]) => [
           `i${key.slice(1)}`,
-          { comments: { nodes: this.comments.get(Number(number)) ?? [] } },
+          this.missing.has(String(url))
+            ? null
+            : { comments: { nodes: this.comments.get(String(url)) ?? [] } },
         ]),
     );
-    return JSON.stringify({ data: { repository } });
+    return JSON.stringify({ data });
   };
+
+  private find(url: string): IssueFixture | undefined {
+    const search = (node: IssueFixture): IssueFixture | undefined =>
+      node.url === url && node.subIssues
+        ? node
+        : node.subIssues?.nodes.reduce<IssueFixture | undefined>(
+            (found, child) => found ?? search(child),
+            undefined,
+          );
+    for (const tree of this.trees.values()) {
+      const found = search(tree);
+      if (found) return found;
+    }
+    return undefined;
+  }
 
   requests(kind: "list" | "tree" | "comments"): Request[] {
     return this.calls.filter((request) => operation(request) === kind);
@@ -173,17 +204,21 @@ function setup() {
 }
 
 function populate(fake: FakeGitHub) {
-  const child = issue(11, { parent: { number: 10 } });
+  const child = issue(11, { parent: parent(10) });
   const root = spec(10, [child]);
   fake.open = [root, child, issue(90, { updatedAt: changedAt }), issue(91)];
   fake.trees.set(10, root);
   return { root, child };
 }
 
+function treeNumber(request: Request): number {
+  return Number(String(request.variables.url).split("/").pop());
+}
+
 function commentNumbers(request: Request): number[] {
   return Object.entries(request.variables)
-    .filter(([key]) => /^n\d+$/.test(key))
-    .map(([, value]) => Number(value));
+    .filter(([key]) => /^u\d+$/.test(key))
+    .map(([, value]) => Number(String(value).split("/").pop()));
 }
 
 describe("parseGitHubRemote", () => {
@@ -266,9 +301,13 @@ describe("GitHubTracker", () => {
     expect(fake.requests("comments")).toHaveLength(1);
     expect(repo).toHaveBeenCalledTimes(1);
     const query = fake.requests("tree")[0]?.query ?? "";
-    expect(query.match(/subIssues\(first:/g)).toHaveLength(2);
+    // One level only: a nested sub-issue page multiplies the GraphQL cost.
+    expect(query.match(/subIssues\(first:/g)).toHaveLength(1);
     expect(query).toContain("subIssues(first: 50");
-    expect(query).toContain("subIssues(first: 30");
+    expect(fake.requests("tree")[0]?.variables).toEqual({
+      url: "https://github.com/acme/garden/issues/10",
+      cursor: null,
+    });
     expect(query).toContain("labels(first: 10)");
     expect(query).toContain("assignees(first: 5)");
     expect(query).toContain("blockedBy(first: 10)");
@@ -304,7 +343,7 @@ describe("GitHubTracker", () => {
       }),
       issue(81, { state: "CLOSED", closedAt: "2026-05-31T12:00:00.000Z" }),
       issue(82, { state: "CLOSED", closedAt: "2026-05-31T11:59:59.999Z" }),
-      issue(83, { state: "CLOSED", closedAt: start, parent: { number: 10 } }),
+      issue(83, { state: "CLOSED", closedAt: start, parent: parent(10) }),
     ];
     const result = await tracker.poll();
     expect(result.status.state).toBe("ok");
@@ -358,7 +397,7 @@ describe("GitHubTracker", () => {
   it("keeps root PR branches on specs and preserves sub-issue PRs", async () => {
     const { fake, tracker } = setup();
     const child = issue(11, {
-      parent: { number: 10 },
+      parent: parent(10),
       closedByPullRequestsReferences: {
         nodes: [
           { number: 21, state: "OPEN", headRefName: "feat/garden-child" },
@@ -384,7 +423,7 @@ describe("GitHubTracker", () => {
   it("refetches only the spec containing a changed descendant and only its changed comments", async () => {
     const { fake, tracker } = setup();
     const { root, child } = populate(fake);
-    const otherChild = issue(21, { parent: { number: 20 } });
+    const otherChild = issue(21, { parent: parent(20) });
     const otherRoot = spec(20, [otherChild]);
     fake.open.push(otherRoot, otherChild);
     fake.trees.set(20, otherRoot);
@@ -394,16 +433,14 @@ describe("GitHubTracker", () => {
       entry.number === 11 ? changedChild : entry,
     );
     fake.trees.set(10, { ...root, subIssues: { nodes: [changedChild] } });
-    fake.comments.set(11, [
+    fake.comments.set(issue(11).url, [
       {
         createdAt: changedAt,
         body: "<!-- sop:review verdict=passed cycle=2 -->\nFictitious private discussion.",
       },
     ]);
     const result = await tracker.poll();
-    expect(
-      fake.requests("tree").map((request) => request.variables.number),
-    ).toEqual([10, 20, 10]);
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 20, 10]);
     expect(fake.requests("comments").map(commentNumbers)).toEqual([
       [11, 21],
       [11],
@@ -423,7 +460,7 @@ describe("GitHubTracker", () => {
     const { fake, tracker } = setup();
     const { root, child } = populate(fake);
     await tracker.poll();
-    const grandchild = issue(12, { parent: { number: 11 } });
+    const grandchild = issue(12, { parent: parent(11) });
     fake.open.push(grandchild);
     fake.trees.set(10, {
       ...root,
@@ -438,7 +475,8 @@ describe("GitHubTracker", () => {
       },
     });
     const result = await tracker.poll();
-    expect(fake.requests("tree")).toHaveLength(2);
+    // The spec again, then #11, which now has its own sub-issue.
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 10, 11]);
     expect(fake.requests("comments").map(commentNumbers)).toEqual([[11], [12]]);
     expect(
       result.details.get(10)?.tasks.find((task) => task.id === "#12")?.ticket
@@ -519,23 +557,21 @@ describe("GitHubTracker", () => {
     expect(fake.requests("comments")).toHaveLength(1);
   });
 
-  it("follows second-level issues with their own sub-issues in bounded tree queries", async () => {
+  it("fetches one level per tree query, following children with sub-issues", async () => {
     const { fake, tracker } = setup();
-    const leaf = issue(14, { parent: { number: 13 } });
+    const leaf = issue(14, { parent: parent(13) });
     const grandchild = issue(13, {
-      parent: { number: 12 },
+      parent: parent(12),
       subIssuesSummary: { total: 1, completed: 0 },
     });
-    const child = { ...spec(12, [grandchild]), parent: { number: 10 } };
+    const child = { ...spec(12, [grandchild]), parent: parent(10) };
     const root = spec(10, [child]);
     // GitHub lists every open issue, sub-issues included.
     fake.open = [root, child, grandchild, leaf];
     fake.trees.set(10, root);
     fake.trees.set(13, { ...grandchild, subIssues: { nodes: [leaf] } });
     const result = await tracker.poll();
-    expect(
-      fake.requests("tree").map((request) => request.variables.number),
-    ).toEqual([10, 13]);
+    expect(fake.requests("tree").map(treeNumber)).toEqual([10, 12, 13]);
     expect(result.details.get(10)?.tasks.map((task) => task.id)).toEqual([
       "#12",
       "#13",
@@ -545,7 +581,7 @@ describe("GitHubTracker", () => {
       12, 13, 14,
     ]);
     await tracker.poll();
-    expect(fake.requests("tree")).toHaveLength(2);
+    expect(fake.requests("tree")).toHaveLength(3);
   });
 
   it("follows sub-issue continuation cursors", async () => {
@@ -569,6 +605,70 @@ describe("GitHubTracker", () => {
     ]);
   });
 
+  it("keeps a same-numbered sub-issue from another repository apart and its tree cached", async () => {
+    const { fake, tracker, advance } = setup();
+    const local = issue(11, { parent: parent(10) });
+    const foreign = issue(11, {
+      url: "https://github.com/acme/orchard/issues/11",
+    });
+    const root = spec(10, [local, foreign]);
+    fake.open = [root, local];
+    fake.trees.set(10, root);
+    fake.comments.set(foreign.url, [
+      { createdAt: start, body: "<!-- sop:review verdict=passed -->" },
+    ]);
+    const first = await tracker.poll();
+    expect(first.status.state).toBe("ok");
+    expect(fake.requests("comments")[0]?.variables).toEqual({
+      u0: local.url,
+      u1: foreign.url,
+    });
+    const tasks = first.details.get(10)?.tasks ?? [];
+    expect(tasks.map((task) => [task.id, task.ticket?.markers.length])).toEqual(
+      [
+        ["#11", 0],
+        ["acme/orchard#11", 1],
+      ],
+    );
+    advance(minuteMs);
+    expect((await tracker.poll()).status.state).toBe("ok");
+    expect(fake.requests("tree")).toHaveLength(1);
+    expect(fake.requests("comments")).toHaveLength(1);
+  });
+
+  it("fetches the sub-issues of a group from another repository by its URL", async () => {
+    const { fake, tracker } = setup();
+    const leaf = issue(31, {
+      url: "https://github.com/acme/orchard/issues/31",
+    });
+    const group = issue(30, {
+      url: "https://github.com/acme/orchard/issues/30",
+      subIssuesSummary: { total: 1, completed: 0 },
+      subIssues: { nodes: [leaf] },
+    });
+    const root = spec(10, [group]);
+    fake.open = [root];
+    fake.trees.set(10, root);
+    const result = await tracker.poll();
+    expect(
+      fake.requests("tree").map((request) => request.variables.url),
+    ).toEqual([root.url, group.url]);
+    expect(result.details.get(10)?.tasks.map((task) => task.id)).toEqual([
+      "acme/orchard#30",
+      "acme/orchard#31",
+    ]);
+  });
+
+  it("fails as an API error when a sub-issue cannot be resolved", async () => {
+    const { fake, tracker } = setup();
+    const { child } = populate(fake);
+    fake.missing.add(child.url);
+    expect((await tracker.poll()).status).toMatchObject({
+      state: "error",
+      error: { code: "trackerApi" },
+    });
+  });
+
   it("limits comment batches to twenty changed tickets, retaining only parsed markers", async () => {
     const { fake, tracker } = setup();
     const children = Array.from({ length: 41 }, (_, index) =>
@@ -577,7 +677,7 @@ describe("GitHubTracker", () => {
     const root = spec(10, children);
     fake.open = [root];
     fake.trees.set(10, root);
-    fake.comments.set(100, [
+    fake.comments.set(issue(100).url, [
       { createdAt: start, body: "An ordinary fictitious discussion." },
       {
         createdAt: changedAt,
@@ -614,7 +714,7 @@ describe("GitHubTracker", () => {
       issue(72, {
         state: "CLOSED",
         closedAt: start,
-        parent: { number: 70 },
+        parent: parent(70),
       }),
     ];
     fake.trees.set(70, recentlyClosed);
@@ -836,6 +936,7 @@ describe("read-only command runners with fake executables", () => {
     ["rate", "rate-limited"],
     ["network", "network"],
     ["api", "api"],
+    ["unresolved", "api"],
   ])("classifies %s and suppresses all raw output", async (mode, kind) => {
     vi.stubEnv("FENRIR_BOARD_GH_MODE", mode);
     const error = await runGh(root)(["api", "graphql"]).catch(

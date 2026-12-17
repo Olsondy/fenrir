@@ -21,7 +21,7 @@ export interface RawIssue {
   closedAt: string | null;
   labels: string[];
   assignees: string[];
-  blockedBy: { number: number; state: "OPEN" | "CLOSED" }[];
+  blockedBy: { number: number; state: "OPEN" | "CLOSED"; url: string }[];
   prs: {
     number: number;
     state: "OPEN" | "MERGED" | "CLOSED";
@@ -47,6 +47,21 @@ const triageLabels = new Set([
 ]);
 const githubUrl = (url: string): string =>
   url.startsWith("https://github.com/") ? url : "";
+
+function repositoryOf(url: string): string | null {
+  return /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(url)?.[1] ?? null;
+}
+
+/** `#N` in the spec's repository; `owner/name#N` for an issue from another one. */
+function issueId(
+  issue: { number: number; url: string },
+  home: string | null,
+): string {
+  const repository = repositoryOf(issue.url);
+  return repository && repository !== home
+    ? `${repository}#${issue.number}`
+    : `#${issue.number}`;
+}
 
 export function parseMarker(body: string, at: string): TicketMarker | null {
   const firstLine = body.split(/\r?\n/, 1)[0] ?? "";
@@ -136,13 +151,12 @@ function specStatus(root: RawIssue, tasks: BoardTask[]): RunStatus {
 
 export function buildSpecDetail(
   root: RawIssue,
-  markers: ReadonlyMap<number, readonly TicketMarker[]>,
+  /** Keyed by issue URL: sub-issues may live in other repositories. */
+  markers: ReadonlyMap<string, readonly TicketMarker[]>,
 ): SpecDetail {
   const entries = walk(root);
-  const inside = new Set([
-    root.number,
-    ...entries.map(({ issue }) => issue.number),
-  ]);
+  const home = repositoryOf(root.url);
+  const inside = new Set([root.url, ...entries.map(({ issue }) => issue.url)]);
   const hasRoles = entries.some(({ issue }) =>
     issue.labels.some((label) => label.startsWith("role:")),
   );
@@ -154,11 +168,11 @@ export function buildSpecDetail(
   const lanesBy = hasRoles ? "role" : people.size >= 2 ? "assignee" : "group";
   const laneLabels: Record<string, string> = { "": "" };
   const tasks = entries.map(({ issue, parent }, order): BoardTask => {
-    const history = [...(markers.get(issue.number) ?? [])].sort((a, b) =>
+    const history = [...(markers.get(issue.url) ?? [])].sort((a, b) =>
       a.at.localeCompare(b.at),
     );
     const review = history.filter((marker) => marker.kind === "review").at(-1);
-    const group = parent.number === root.number ? null : `#${parent.number}`;
+    const group = parent === root ? null : issueId(parent, home);
     const roleLabel = issue.labels.find((label) => label.startsWith("role:"));
     const owner =
       lanesBy === "role"
@@ -176,12 +190,12 @@ export function buildSpecDetail(
       });
     }
     return {
-      id: `#${issue.number}`,
+      id: issueId(issue, home),
       title: issue.title,
       owner,
       after: issue.blockedBy
-        .filter((blocker) => inside.has(blocker.number))
-        .map((blocker) => `#${blocker.number}`),
+        .filter((blocker) => inside.has(blocker.url))
+        .map((blocker) => issueId(blocker, home)),
       status: ticketStatus(issue),
       note: null,
       refs: [],
@@ -215,9 +229,9 @@ export function buildSpecDetail(
               }
             : null,
         blocked_by: issue.blockedBy.map((blocker) => ({
-          id: `#${blocker.number}`,
+          id: issueId(blocker, home),
           open: blocker.state === "OPEN",
-          inside: inside.has(blocker.number),
+          inside: inside.has(blocker.url),
         })),
         prs: issue.prs.map((pr) => ({
           number: pr.number,
@@ -284,7 +298,8 @@ export function buildSpecDetail(
     tasks: [...tasks].sort(
       (a, b) =>
         taskOrder.indexOf(a.status) - taskOrder.indexOf(b.status) ||
-        Number(a.id.slice(1)) - Number(b.id.slice(1)),
+        (a.ticket?.number ?? 0) - (b.ticket?.number ?? 0) ||
+        a.id.localeCompare(b.id),
     ),
     lanes_by: lanesBy,
     lane_labels: laneLabels,

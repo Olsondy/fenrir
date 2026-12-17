@@ -65,7 +65,7 @@ function classify(error: unknown): GhError {
     /^(?:ETIMEDOUT|ECONN\w*|ENET\w*|EHOST\w*|EAI_AGAIN|ENOTFOUND)$/.test(
       String(code),
     ) ||
-    /timed? out|timeout|connect|could not resolve|network|no such host|TLS|dial tcp|unexpected EOF/i.test(
+    /timed? out|timeout|connect|could not resolve host|network|no such host|TLS|dial tcp|unexpected EOF/i.test(
       stderr,
     )
   ) {
@@ -179,7 +179,7 @@ interface GraphIssue {
   updatedAt: string;
   closedAt: string | null;
   labels: Connection<{ name: string }>;
-  parent?: { number: number } | null;
+  parent?: { url: string } | null;
   subIssuesSummary: RawIssue["subIssuesSummary"];
   assignees?: Connection<{ login: string }>;
   blockedBy?: Connection<RawIssue["blockedBy"][number]>;
@@ -197,21 +197,21 @@ const issueFields = `
 `;
 const ticketFields = `${issueFields}
   assignees(first: 5) { nodes { login } }
-  blockedBy(first: 10) { nodes { number state } }
+  blockedBy(first: 10) { nodes { number state url } }
 `;
 const pageInfo = "pageInfo { hasNextPage endCursor }";
 
-// One root per request: fewer than 60,000 possible nodes, including connections.
-const treeQuery = `query BoardTree($owner: String!, $name: String!, $number: Int!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
+// One level per request. GraphQL cost follows the page sizes requested, not
+// the issues returned: a nested grandchild page multiplies it about thirtyfold,
+// so children with sub-issues get their own request. By URL, because a
+// sub-issue may live in another repository.
+const treeQuery = `query BoardTree($url: URI!, $cursor: String) {
+  resource(url: $url) {
+    ... on Issue {
       ${ticketFields}
       subIssues(first: 50, after: $cursor) {
         ${pageInfo}
-        nodes {
-          ${ticketFields}
-          subIssues(first: 30) { ${pageInfo} nodes { ${ticketFields} } }
-        }
+        nodes { ${ticketFields} }
       }
     }
   }
@@ -220,14 +220,14 @@ const treeQuery = `query BoardTree($owner: String!, $name: String!, $number: Int
 function listQuery(includeClosed: boolean): string {
   const closedIssues = includeClosed
     ? `closedIssues: issues(states: CLOSED, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
-        nodes { ${issueFields} parent { number } }
+        nodes { ${issueFields} parent { url } }
       }`
     : "";
   return `query BoardIssues($owner: String!, $name: String!, $cursor: String) {
     repository(owner: $owner, name: $name) {
       openIssues: issues(states: OPEN, first: 100, after: $cursor) {
         ${pageInfo}
-        nodes { ${issueFields} parent { number } }
+        nodes { ${issueFields} parent { url } }
       }
       ${closedIssues}
     }
@@ -291,7 +291,7 @@ export class GitHubTracker {
   private readonly now: () => Date;
   private repository: Promise<string | null> | undefined;
   private trees = new Map<number, CachedTree>();
-  private markers = new Map<number, CachedMarkers>();
+  private markers = new Map<string, CachedMarkers>();
   private retryAt = 0;
   private backoff = initialBackoffMs;
   private pending: Promise<TrackerSnapshot> | undefined;
@@ -375,36 +375,33 @@ export class GitHubTracker {
   }
 
   private async tree(
-    variables: Record<string, string>,
-    number: number,
+    url: string,
     cursor: string | null = null,
   ): Promise<GraphIssue> {
-    const data = await this.request<{
-      repository: { issue: GraphIssue | null };
-    }>(treeQuery, { ...variables, number, cursor });
-    if (!data.repository.issue?.subIssues) {
+    const data = await this.request<{ resource: GraphIssue | null }>(
+      treeQuery,
+      { url, cursor },
+    );
+    if (!data.resource?.subIssues) {
       throw new GhError("api", "GitHub issue is unavailable. Check gh access.");
     }
-    return data.repository.issue;
+    return data.resource;
   }
 
-  private async hydrate(
-    variables: Record<string, string>,
-    issue: GraphIssue,
-  ): Promise<RawIssue> {
+  private async hydrate(issue: GraphIssue): Promise<RawIssue> {
     if (!issue.subIssues && issue.subIssuesSummary.total > 0) {
-      return this.hydrate(variables, await this.tree(variables, issue.number));
+      return this.hydrate(await this.tree(issue.url));
     }
     const children = [...(issue.subIssues?.nodes ?? [])];
     let next = issue.subIssues?.pageInfo;
     while (next?.hasNextPage && next.endCursor) {
-      const page = await this.tree(variables, issue.number, next.endCursor);
+      const page = await this.tree(issue.url, next.endCursor);
       children.push(...(page.subIssues?.nodes ?? []));
       next = page.subIssues?.pageInfo;
     }
     const hydrated: RawIssue[] = [];
     for (const child of children) {
-      hydrated.push(await this.hydrate(variables, child));
+      hydrated.push(await this.hydrate(child));
     }
     return rawIssue(issue, hydrated);
   }
@@ -427,65 +424,64 @@ export class GitHubTracker {
     ) {
       return true;
     }
+    // Keyed by URL: sub-issues may live in other repositories.
     const members = new Map(
-      flatten(cached.root).map((issue) => [issue.number, issue]),
+      flatten(cached.root).map((issue) => [issue.url, issue]),
     );
-    const seen = new Set(listed.map((issue) => issue.number));
-    // Every open issue is listed: an open member missing from the list left the tree or closed.
+    const seen = new Set(listed.map((issue) => issue.url));
+    const local = new URL(cached.root.url).pathname.replace(/\d+$/, "");
+    // Every open issue of this repository is listed: an open member missing
+    // from the list left the tree or closed. Other repositories are not listed.
     for (const member of members.values()) {
       if (
         member !== cached.root &&
         member.state === "OPEN" &&
-        !seen.has(member.number)
+        new URL(member.url).pathname.replace(/\d+$/, "") === local &&
+        !seen.has(member.url)
       ) {
         return true;
       }
     }
     return listed.some((issue) => {
-      const member = members.get(issue.number);
+      const member = members.get(issue.url);
       return member
         ? member.updatedAt !== issue.updatedAt
-        : !!issue.parent && members.has(issue.parent.number);
+        : !!issue.parent && members.has(issue.parent.url);
     });
   }
 
   private async comments(
-    variables: Record<string, string>,
     tickets: RawIssue[],
-    cache: Map<number, CachedMarkers>,
+    cache: Map<string, CachedMarkers>,
   ): Promise<void> {
     const changed = tickets.filter(
-      (issue) => cache.get(issue.number)?.updatedAt !== issue.updatedAt,
+      (issue) => cache.get(issue.url)?.updatedAt !== issue.updatedAt,
     );
     for (let offset = 0; offset < changed.length; offset += 20) {
       const batch = changed.slice(offset, offset + 20);
+      // By URL, not number: a sub-issue may live in another repository.
       const declarations = batch
-        .map((_, index) => `$n${index}: Int!`)
+        .map((_, index) => `$u${index}: URI!`)
         .join(", ");
       const aliases = batch
         .map(
-          (_, index) => `i${index}: issue(number: $n${index}) {
-        comments(last: 30) { nodes { createdAt body } }
+          (_, index) => `i${index}: resource(url: $u${index}) {
+        ... on Issue { comments(last: 30) { nodes { createdAt body } } }
       }`,
         )
         .join("\n");
-      const numbers = Object.fromEntries(
-        batch.map((issue, index) => [`n${index}`, issue.number]),
+      const urls = Object.fromEntries(
+        batch.map((issue, index) => [`u${index}`, issue.url]),
       );
-      const data = await this.request<{
-        repository: Record<
+      const data = await this.request<
+        Record<
           string,
-          { comments: Connection<{ createdAt: string; body: string }> } | null
-        >;
-      }>(
-        `query BoardComments($owner: String!, $name: String!, ${declarations}) {
-        repository(owner: $owner, name: $name) { ${aliases} }
-      }`,
-        { ...variables, ...numbers },
-      );
+          { comments?: Connection<{ createdAt: string; body: string }> } | null
+        >
+      >(`query BoardComments(${declarations}) { ${aliases} }`, urls);
       for (const [index, issue] of batch.entries()) {
-        const entry = data.repository[`i${index}`];
-        if (!entry) {
+        const entry = data[`i${index}`];
+        if (!entry?.comments) {
           throw new GhError(
             "api",
             "GitHub comments are unavailable. Retry later.",
@@ -495,7 +491,7 @@ export class GitHubTracker {
           const marker = parseMarker(comment.body, comment.createdAt);
           return marker ? [marker] : [];
         });
-        cache.set(issue.number, { updatedAt: issue.updatedAt, markers });
+        cache.set(issue.url, { updatedAt: issue.updatedAt, markers });
       }
     }
   }
@@ -541,25 +537,22 @@ export class GitHubTracker {
             root: { ...cached.root, prs: rawIssue(spec).prs },
           });
         } else {
-          const root = await this.hydrate(
-            variables,
-            await this.tree(variables, spec.number),
-          );
+          const root = await this.hydrate(await this.tree(spec.url));
           trees.set(spec.number, { root, fetchedAt: now.getTime() });
         }
       }
-      const tickets = new Map<number, RawIssue>();
+      const tickets = new Map<string, RawIssue>();
       for (const { root } of trees.values()) {
         for (const ticket of flatten(root).slice(1)) {
-          tickets.set(ticket.number, ticket);
+          tickets.set(ticket.url, ticket);
         }
       }
       const markers = new Map(
-        [...this.markers].filter(([number]) => tickets.has(number)),
+        [...this.markers].filter(([url]) => tickets.has(url)),
       );
-      await this.comments(variables, [...tickets.values()], markers);
+      await this.comments([...tickets.values()], markers);
       const histories = new Map(
-        [...markers].map(([number, entry]) => [number, entry.markers]),
+        [...markers].map(([url, entry]) => [url, entry.markers]),
       );
       const details = new Map(
         [...trees].map(([number, { root }]) => [

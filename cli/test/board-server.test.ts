@@ -243,6 +243,17 @@ async function listing(dir: string): Promise<string[]> {
 }
 
 /** A fictitious issue for spec fixtures. */
+function blocker(
+  number: number,
+  state: "OPEN" | "CLOSED",
+): RawIssue["blockedBy"][number] {
+  return {
+    number,
+    state,
+    url: `https://github.com/acme/garden/issues/${number}`,
+  };
+}
+
 function issue(number: number, extra: Partial<RawIssue> = {}): RawIssue {
   return {
     number,
@@ -270,7 +281,7 @@ function fakeTracker() {
       subIssuesSummary: { total: 2, completed: 1 },
       subIssues: [
         issue(8, { state: "CLOSED", closedAt: "2026-01-03T00:00:00.000Z" }),
-        issue(9, { blockedBy: [{ number: 8, state: "CLOSED" }] }),
+        issue(9, { blockedBy: [blocker(8, "CLOSED")] }),
       ],
     }),
     new Map(),
