@@ -226,6 +226,25 @@ describe("task batch", () => {
     await expect(access(join(root, ".fenrir/runs/example"))).rejects.toThrow();
   });
 
+  it("names only the tasks that are really missing beside a failed add", async () => {
+    await expect(
+      batch(
+        [
+          "add a --title A --owner unknown",
+          'set a rework --by ghost --note "Fix"',
+          "add b --title B --owner worker --after a --after ghost",
+        ].join("\n"),
+      ),
+    ).rejects.toThrow(
+      [
+        "Nothing was recorded.",
+        'Line 1: Unknown owner "unknown". Use one of: host, user, worker.',
+        'Line 2: Unknown --by task "ghost" in run "example". Add it first.',
+        'Line 3: Unknown --after task(s) in run "example": ghost. Add them first.',
+      ].join("\n"),
+    );
+  });
+
   it("leaves an existing log byte-for-byte unchanged after semantic and syntax errors", async () => {
     await taskAdd("a", { run: "example", title: "A", owner: "worker" }, root);
     const before = await readFile(eventsFile(root, "example"));

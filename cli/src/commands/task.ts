@@ -72,15 +72,6 @@ function projectRelative(root: string, cwd: string, path: string): string {
   return relative(root, file).split(sep).join("/");
 }
 
-class MissingTasksError extends Error {
-  constructor(
-    message: string,
-    readonly tasks: string[],
-  ) {
-    super(message);
-  }
-}
-
 type AddedEvent = Extract<NewEvent, { type: "task.added" }>;
 type StatusEvent = Extract<NewEvent, { type: "task.status" }>;
 type MarkedEvent = Extract<NewEvent, { type: "phase.marked" }>;
@@ -113,20 +104,23 @@ function validateOwner(
   }
 }
 
+/** `failedAdds` are tasks whose own entry is already reported: references to them are no further problem. */
 function validateAdd(
   event: AddedEvent,
   run: string,
   events: readonly RunEvent[],
+  failedAdds: ReadonlySet<string> = new Set(),
 ): AddedEvent {
   const task = event.task;
   const known = new Set(reduceTasks(events).map((entry) => entry.id));
   if (known.has(task))
     throw new Error(`Task "${task}" already exists in run "${run}".`);
-  const missing = event.after.filter((id) => !known.has(id));
+  const missing = event.after.filter(
+    (id) => !known.has(id) && !failedAdds.has(id),
+  );
   if (missing.length > 0) {
-    throw new MissingTasksError(
+    throw new Error(
       `Unknown --after task(s) in run "${run}": ${missing.join(", ")}. Add them first.`,
-      missing,
     );
   }
   return { ...event, after: [...new Set(event.after)] };
@@ -241,22 +235,20 @@ function validateSet(
   event: StatusEvent,
   run: string,
   events: readonly RunEvent[],
+  failedAdds: ReadonlySet<string> = new Set(),
 ): void {
-  const task = event.task;
-  const tasks = reduceTasks(events);
-  const missing = [task, ...(event.by === undefined ? [] : [event.by])].filter(
-    (id) => !tasks.some((entry) => entry.id === id),
-  );
-  if (!tasks.some((entry) => entry.id === task)) {
-    throw new MissingTasksError(
-      `Unknown task "${task}" in run "${run}". Add it with fenrir task add.`,
-      missing,
+  const known = new Set([
+    ...reduceTasks(events).map((entry) => entry.id),
+    ...failedAdds,
+  ]);
+  if (!known.has(event.task)) {
+    throw new Error(
+      `Unknown task "${event.task}" in run "${run}". Add it with fenrir task add.`,
     );
   }
-  if (event.by !== undefined && !tasks.some((entry) => entry.id === event.by)) {
-    throw new MissingTasksError(
+  if (event.by !== undefined && !known.has(event.by)) {
+    throw new Error(
       `Unknown --by task "${event.by}" in run "${run}". Add it first.`,
-      missing,
     );
   }
 }
@@ -409,7 +401,7 @@ export async function taskBatch(
             event = prepareAdd(entry.task, entry.options);
             if (configError) throw configError;
             validateOwner(entry.options, owners);
-            event = validateAdd(event, run, events);
+            event = validateAdd(event, run, events, failedAdds);
             break;
           case "set":
             event = setRef(
@@ -418,7 +410,7 @@ export async function taskBatch(
               root,
               cwd,
             );
-            validateSet(event, run, events);
+            validateSet(event, run, events, failedAdds);
             break;
           case "mark":
             event = prepareMark(entry.phase, entry.options);
@@ -435,13 +427,8 @@ export async function taskBatch(
           at: new Date().toISOString(),
         });
       } catch (error) {
-        if (entry.kind === "add") failedAdds.add(entry.task);
-        if (
-          error instanceof MissingTasksError &&
-          error.tasks.every((id) => failedAdds.has(id))
-        )
-          continue;
         if (!(error instanceof Error)) throw error;
+        if (entry.kind === "add") failedAdds.add(entry.task);
         problems.push({ line: entry.line, message: error.message });
       }
     }
