@@ -24,7 +24,7 @@ Hosts of other runs may work in the same project at the same time.
   4. If you resolved a conflict or changed code to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
 - After an update, use `--attach-diff origin/<base>`, or `<base>` without a GitHub remote, so that the review shows only your change.
 - `fenrir mark merge` may refuse a branch that is behind. Update it, then mark again.
-- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that says whether you resolved a conflict or changed code, and what.
+- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or changed code, and what. A note equal to an earlier one blocks the run.
 
 ## The user
 

@@ -362,6 +362,34 @@ describe("a managed host, from start to close", () => {
     ).toContain("agent-");
   });
 
+  it("starts no host in a worktree where another run's agent works", async () => {
+    launchArgs = [`--fake-gate=${join(root, "release")}`];
+    await configure();
+    const held = await holdWorktrees(root, "task");
+    try {
+      const agent = dispatch(
+        {
+          run: "orchard",
+          branch: "feat/task",
+          role: "worker",
+          promptFile: "requirement.txt",
+        },
+        root,
+      );
+      await held.task.started();
+      const refused = expect(start("repeat")).rejects.toThrow(
+        "An agent is already running",
+      );
+      await held.task.release();
+      await agent;
+      await refused;
+      expect(await readHost(root, "garden")).toBeNull();
+    } finally {
+      await held.task.release();
+      await writeFile(join(root, "release"), "");
+    }
+  });
+
   it("resumes above a lowered limit and leaves the other host untouched on resume and stop", async () => {
     maxOpen = 2;
     await configure();
@@ -373,6 +401,9 @@ describe("a managed host, from start to close", () => {
     const events = await readFile(eventsFile(root, "orchard"));
     maxOpen = 1;
     await configure();
+    await expect(startOther("third")).rejects.toThrow(
+      "Open hosts: garden, orchard.",
+    );
     await hostResume({ run: "garden" }, root);
     await wait();
     await hostStop({ run: "garden", reason: "finished test" }, root);

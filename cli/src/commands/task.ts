@@ -344,8 +344,7 @@ async function requireCurrentBase(root: string, run: string): Promise<void> {
   const config = await loadConfig(root);
   if (!config.host || config.host.max_open <= 1) return;
   const gh = (await detectRepo(root)) ? runGh(root) : null;
-  const prs = gh ? await pullRequests(gh, host.branch) : [];
-  const pr = prs.find((entry) => entry.state === "OPEN") ?? prs[0];
+  const [pr] = gh ? await pullRequests(gh, host.branch) : [];
   if (gh) {
     if (pr?.state === "MERGED") return;
     if (pr?.state !== "OPEN")

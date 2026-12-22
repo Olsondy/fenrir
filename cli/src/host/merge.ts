@@ -40,7 +40,7 @@ export interface MergeFacts {
   merged: boolean;
   /** The feature worktree has uncommitted changes. */
   dirty: boolean;
-  /** The branch's pull request, the newest one first; null without GitHub or without one. */
+  /** The branch's open pull request, else its newest one; null without GitHub or without one. */
   pr: PullRequest | null;
 }
 
@@ -59,6 +59,7 @@ function checkResult(check: {
   return PASSED.has(outcome) ? "passed" : "failed";
 }
 
+/** The branch's pull requests: the open one first, then the newest. */
 export async function pullRequests(
   gh: GhRunner,
   branch: string,
@@ -81,7 +82,11 @@ export async function pullRequests(
   return pullRequestsSchema
     .parse(JSON.parse(output))
     .filter((pr) => !pr.isCrossRepository)
-    .sort((a, b) => b.number - a.number)
+    .sort(
+      (a, b) =>
+        Number(b.state === "OPEN") - Number(a.state === "OPEN") ||
+        b.number - a.number,
+    )
     .map((pr) => ({
       number: pr.number,
       state: pr.state,
@@ -159,7 +164,7 @@ export async function commitsBehind(options: {
 }
 
 export function behindReason(behind: number, base: string): string {
-  return `The branch is ${behind} ${behind === 1 ? "commit" : "commits"} behind base ${base}. The host must merge the base into the branch, verify and push, and the checks must pass again.`;
+  return `The branch is ${behind} ${behind === 1 ? "commit" : "commits"} behind base ${base}. The host must merge the base into the branch and verify again. A pull request also needs the push and passing checks.`;
 }
 
 /** Why the branch cannot be merged now; empty when it can. */

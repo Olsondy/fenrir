@@ -40,9 +40,9 @@ After `answer` and `resume`, wait again. When the user asks where things stand, 
 **Merging.** The host asks for the merge through a task. Merge one run at a time:
 
 1. When the user agrees, run `fenrir host check --run <id>` right before the merge.
-2. Exit code 0: on GitHub, merge the pull request the way the project does, then answer the task with the user's words and what you merged. Without a GitHub remote, only pass the answer on; the host merges.
+2. Exit code 0: on GitHub, merge the pull request the way the project does, then answer the task with the user's words and what you merged. Without a GitHub remote, only pass the answer on; the host merges. Wait until that run is `closed` or asks again before you check another run.
 3. Exit code 2: do not merge. Answer the task with the user's words, that nothing is merged yet, and what the check reported. The host updates the branch and asks again.
-4. The user's agreement still holds when the host's new question says that the update changed no code. Run the check again, merge, and answer with the user's earlier words and what you merged. If a conflict was resolved or code changed, ask the user again.
+4. The user's agreement still holds when the host's new question says that the update changed no code. Repeat from step 1 with the user's earlier words. If a conflict was resolved or code changed, ask the user again.
 
 ## 3. After a run
 

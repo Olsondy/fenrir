@@ -26,7 +26,6 @@ import {
 } from "../host/state.js";
 import type { SupervisorTask } from "../host/supervisor.js";
 import { startDetached } from "../run/detached.js";
-import { samePath } from "../run/paths.js";
 import { PROJECT_ENV, RUN_ENV, selectRun } from "../run/select.js";
 import {
   git,
@@ -36,7 +35,11 @@ import {
   withDispatchLock,
   withRunLock,
 } from "../run/store.js";
-import { ensureWorktree, validateBranch } from "./dispatch.js";
+import {
+  ensureWorktree,
+  requireFreeBranch,
+  validateBranch,
+} from "./dispatch.js";
 
 export interface HostStartOptions {
   run: string;
@@ -164,7 +167,7 @@ export async function hostStart(
       );
     const open = await openHosts(root);
     if (open.length >= config.max_open) {
-      if (config.max_open === 1)
+      if (config.max_open === 1 && open.length === 1)
         throw new Error(
           `Run "${open[0]}" still has an open host. One managed host runs per project: finish it, or fenrir host stop --run ${open[0]} --reason <text>.`,
         );
@@ -172,19 +175,7 @@ export async function hostStart(
         `Open hosts: ${open.join(", ")}. The host.max_open limit is ${config.max_open}. Finish one, or fenrir host stop --run <id> --reason <text>.`,
       );
     }
-    for (const other of open) {
-      const host = await readHost(root, other);
-      if (
-        host &&
-        samePath(
-          join(root, ".worktree", host.branch),
-          join(root, ".worktree", options.branch),
-        )
-      )
-        throw new Error(
-          `Run "${other}" has an open host on branch "${options.branch}". Choose another branch.`,
-        );
-    }
+    await requireFreeBranch(root, run, options.branch);
   };
   const record = async (baseCommit: string, head: string) => {
     await requireFree();

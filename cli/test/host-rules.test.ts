@@ -297,7 +297,7 @@ describe("closing conditions", () => {
     );
   });
 
-  it("reads pull requests and their checks, newest first", async () => {
+  it("reads pull requests and their checks, the open one first, then the newest", async () => {
     const entry = {
       number: 1,
       state: "MERGED",
@@ -312,6 +312,7 @@ describe("closing conditions", () => {
         JSON.stringify([
           entry,
           { ...entry, number: 3, isCrossRepository: true },
+          { ...entry, number: 4, state: "CLOSED" },
           {
             ...entry,
             number: 2,
@@ -327,7 +328,7 @@ describe("closing conditions", () => {
         ]),
       "feat/garden",
     );
-    expect(result.map((entry) => entry.number)).toEqual([2, 1]);
+    expect(result.map((entry) => entry.number)).toEqual([2, 4, 1]);
     expect(result[0]?.base).toBe("main");
     expect(result[0]?.checks.map((check) => check.result)).toEqual([
       "pending",

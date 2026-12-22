@@ -554,7 +554,7 @@ while it waits for the user or is blocked.
 - `start` is exit 1 when the limit is reached, and names the open runs. The limit
   does not affect `resume`, so lowering it stops no open run.
 - `start` and `dispatch` are exit 1 for a branch that an open host of another run
-  uses.
+  uses, or in whose worktree an agent of any run works.
 - Follow each run with its own `wait`.
 - Each host and its agents use tokens at the same time. The board shows the usage
   per run.
