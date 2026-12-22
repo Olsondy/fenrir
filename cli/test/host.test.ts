@@ -138,8 +138,16 @@ describe("a managed host, from start to close", () => {
     return JSON.parse(result.message);
   }
 
-  const answer = () =>
-    hostAnswer({ run: "garden", task: "merge", file: "answer.txt" }, root);
+  const answer = (task = "merge") =>
+    hostAnswer({ run: "garden", task, file: "answer.txt" }, root);
+
+  async function signOff() {
+    expect(await wait()).toMatchObject({
+      state: "waiting-user",
+      questions: [{ task: "signoff", text: "Plan?" }],
+    });
+    await answer("signoff");
+  }
 
   async function prompts() {
     return (
@@ -160,6 +168,7 @@ describe("a managed host, from start to close", () => {
   it("wakes the host for an agent and an answer, and closes it after the checks", async () => {
     await start("work");
     await expect(watch({ run: "garden" }, root)).rejects.toThrow("host wait");
+    await signOff();
     const question = await wait();
     expect(question).toMatchObject({
       state: "waiting-user",
@@ -179,12 +188,13 @@ describe("a managed host, from start to close", () => {
       true,
       true,
       true,
+      true,
     ]);
     expect(sent.every((entry) => entry.nested === null)).toBe(true);
     expect(sent[1]?.prompt).toContain("Change one file.");
-    expect(sent[2]?.prompt).toContain('"status":"succeeded"');
-    expect(sent[3]?.prompt).toContain("Yes, merge it.");
-    expect(sent[4]?.prompt).toContain("summary.md is missing");
+    expect(sent[3]?.prompt).toContain('"status":"succeeded"');
+    expect(sent[4]?.prompt).toContain("Yes, merge it.");
+    expect(sent[5]?.prompt).toContain("summary.md is missing");
     const events = await readEvents(root, "garden");
     expect(events.at(-1)).toMatchObject({
       type: "host.closed",
@@ -195,7 +205,7 @@ describe("a managed host, from start to close", () => {
       events.flatMap((event) =>
         event.type === "host.turn_ended" ? [event.usage?.cost?.amount] : [],
       ),
-    ).toEqual([0.1, 0, 0, 0, 0]);
+    ).toEqual([0.1, 0, 0, 0, 0, 0]);
     // The next run can start now, and gets the summary's path.
     await hostStart(
       {
@@ -245,6 +255,7 @@ describe("a managed host, from start to close", () => {
     launchArgs = [`--fake-gate=${join(root, "release")}`];
     await configure();
     await start("lost");
+    await signOff();
     const deadline = Date.now() + within(0.5);
     while ((await readHost(root, "garden"))?.state !== "waiting-agent") {
       if (Date.now() > deadline) throw new Error("The agent did not start.");

@@ -77,6 +77,7 @@ A host is closed per run, not per ADR. An ADR may need several runs, and one ses
 ### The user stays in charge
 
 - Sign-off, merging and every action the project's rules reserve for the user are asked through `waiting-user`.
+- Sign-off is checked, not only asked for: `fenrir mark build` and every dispatch except the plan partner's are refused until the front has passed on an answer after the sign-off phase began. In a trial the host had signed its own plan because it saw no open decision.
 - The front passes on what the user said. It never answers for the user.
 - With the drafted permissions, the front merges after the user agrees, then tells the host.
 

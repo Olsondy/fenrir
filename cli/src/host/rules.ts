@@ -1,4 +1,4 @@
-import type { BlockReason } from "../events/schema.js";
+import type { BlockReason, RunEvent } from "../events/schema.js";
 import type { Task } from "../events/tasks.js";
 import type { AgentRecord } from "../run/store.js";
 import type { MergeFacts } from "./merge.js";
@@ -94,6 +94,27 @@ function tooManyTurns(host: HostRecord): Step {
 
 export function deniedText(denied: readonly string[]): string {
   return denied.length > 0 ? ` Not permitted: ${denied.join("; ")}.` : "";
+}
+
+/**
+ * Why a managed host may not start building, or undefined. The user signs off
+ * the plan: an answer passed on by the front after the sign-off phase began,
+ * not the host's own record of one.
+ */
+export function missingSignoff(
+  host: Pick<HostRecord, "user_answers">,
+  events: readonly RunEvent[],
+): string | undefined {
+  const asked = events
+    .flatMap((event) =>
+      event.type === "phase.marked" && event.phase === "signoff"
+        ? [event.at]
+        : [],
+    )
+    .at(-1);
+  if (asked && host.user_answers.some((answer) => answer.at >= asked))
+    return undefined;
+  return "The user has not signed off the plan. Mark the phase signoff, set a task owned by the user to waiting-user with the plan summary in --note, and end your turn. This holds also when no decision is open.";
 }
 
 /** What keeps the run from closing; empty when the host can be closed. */

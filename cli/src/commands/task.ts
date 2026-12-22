@@ -10,6 +10,8 @@ import {
   taskVerdictSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
+import { missingSignoff } from "../host/rules.js";
+import { readHost } from "../host/state.js";
 import { isInside } from "../run/paths.js";
 import { selectRun } from "../run/select.js";
 import { projectPaths, validateId, withRunLock } from "../run/store.js";
@@ -240,6 +242,11 @@ export async function mark(
   }
   const { root } = await projectPaths(cwd);
   const run = selectRun(root, options.run);
+  if (next === "build") {
+    const host = await readHost(root, run);
+    const reason = host && missingSignoff(host, await readEvents(root, run));
+    if (reason) throw new Error(reason);
+  }
   if (next === "merge") {
     const reason = unreviewedFix(await readEvents(root, run));
     if (reason) throw new Error(reason);

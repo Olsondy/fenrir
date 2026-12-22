@@ -15,6 +15,7 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
+import { readHost } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
@@ -152,6 +153,18 @@ export async function dispatch(
   if (!role)
     throw new Error(
       `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
+    );
+  // Only the plan partner works before the user has signed off the plan.
+  const host = await readHost(root, id);
+  if (
+    host &&
+    options.role !== config.plan_partner &&
+    !(await readEvents(root, id)).some(
+      (event) => event.type === "phase.marked" && event.phase === "build",
+    )
+  )
+    throw new Error(
+      `Run "${id}" is not in the build phase. Get the user's sign-off, then run fenrir mark --run ${id} build.`,
     );
   const [instructions, prompt] = await Promise.all([
     readRoleInstructions(root, role),

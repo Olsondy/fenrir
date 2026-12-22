@@ -81,29 +81,34 @@ if (prompt.startsWith("This turn only checks")) {
 } else if (prompt.includes("<fenrir-skill>")) {
   if (script === "denied") deny("pnpm test");
   if (script === "work" || script === "lost") {
-    const worktree = path.join(root, ".worktree/feat/task");
-    fs.writeFileSync(path.join(worktree, "change.txt"), "changed\n");
-    git("-C", worktree, "add", "change.txt");
-    git("-C", worktree, "commit", "-m", "feat: change");
-    fs.writeFileSync(path.join(directory, "card.md"), "Do the card.");
-    add("card", "worker");
-    fenrir(
-      ...[
-        "dispatch",
-        "--run",
-        run,
-        "--role",
-        "worker",
-        "--branch",
-        "feat/card",
-      ],
-      ...["--prompt-file", path.join(directory, "card.md"), "--task", "card"],
-    );
+    event({ type: "phase.marked", phase: "signoff" });
+    add("signoff", "user");
+    // Signing for the user must not work.
+    set("signoff", "done", "approved");
+    try {
+      fenrir("mark", "build", "--run", run);
+      fs.writeFileSync(path.join(directory, "skipped-signoff"), "");
+    } catch {
+      ask("signoff", "Plan?");
+    }
   }
   if (script === "repeat") {
     add("merge", "user");
     ask("merge", "Merge?");
   }
+} else if (prompt.includes("answered task signoff")) {
+  fenrir("mark", "build", "--run", run);
+  set("signoff", "done");
+  const worktree = path.join(root, ".worktree/feat/task");
+  fs.writeFileSync(path.join(worktree, "change.txt"), "changed\n");
+  git("-C", worktree, "add", "change.txt");
+  git("-C", worktree, "commit", "-m", "feat: change");
+  fs.writeFileSync(path.join(directory, "card.md"), "Do the card.");
+  add("card", "worker");
+  fenrir(
+    ...["dispatch", "--run", run, "--role", "worker", "--branch", "feat/card"],
+    ...["--prompt-file", path.join(directory, "card.md"), "--task", "card"],
+  );
 } else if (prompt.includes("Agent agent-")) {
   set("card", "done");
   add("merge", "user");

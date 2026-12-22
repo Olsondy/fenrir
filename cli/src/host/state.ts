@@ -55,6 +55,8 @@ const hostRecordSchema = z.object({
   answers: z.array(z.object({ task: z.string(), text: z.string() })),
   /** The questions those answers, or the last delivered ones, belong to. */
   answered: z.array(z.string()),
+  /** When the user answered which task, as `fenrir host answer` recorded it. */
+  user_answers: z.array(z.object({ task: z.string(), at: z.iso.datetime() })),
   /** The commit whose check results the host has received. */
   checks_reported: z.string().nullable(),
   /** Reminders in a row that changed nothing. */

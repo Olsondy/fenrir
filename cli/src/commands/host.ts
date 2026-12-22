@@ -192,6 +192,7 @@ export async function hostStart(
       delivered: [],
       answers: [],
       answered: [],
+      user_answers: [],
       checks_reported: null,
       reminders: 0,
       denied: [],
@@ -246,6 +247,10 @@ export async function hostAnswer(
     if (host.answers.length === 0) host.answered = [];
     host.answers.push({ task: options.task, text });
     host.answered.push(questionKey(question));
+    host.user_answers.push({
+      task: options.task,
+      at: new Date().toISOString(),
+    });
     const rest = questions.filter((task) => task !== question);
     // A blocked host needs `resume`; one that waits for agents picks the answer up itself.
     const idle =

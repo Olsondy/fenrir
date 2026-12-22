@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { RunEvent } from "../src/events/schema.js";
 import type { Task } from "../src/events/tasks.js";
 import type { MergeFacts, PullRequest } from "../src/host/merge.js";
 import { pullRequests } from "../src/host/merge.js";
 import {
   closingGaps,
+  missingSignoff,
   probeCommands,
   probeFailure,
   questionKey,
@@ -42,6 +44,7 @@ function host(extra: Partial<HostRecord> = {}): HostRecord {
     delivered: [],
     answers: [],
     answered: [],
+    user_answers: [],
     checks_reported: null,
     reminders: 0,
     denied: [],
@@ -211,6 +214,28 @@ describe("next step of a managed run", () => {
     expect(
       stepFromMerge(host({ reminders: 2 }), facts(), ["x"], true),
     ).toMatchObject({ do: "block", reason: "no-progress" });
+  });
+});
+
+describe("sign-off", () => {
+  const phase = (name: "plan" | "signoff", at: string): RunEvent => ({
+    at,
+    run: "garden",
+    source: "host",
+    type: "phase.marked",
+    phase: name,
+  });
+  const early = "2026-01-01T00:00:01.000Z";
+  const late = "2026-01-01T00:00:03.000Z";
+  const asked = phase("signoff", "2026-01-01T00:00:02.000Z");
+
+  it("needs an answer from the user after the plan was shown", () => {
+    const answer = (at: string) =>
+      host({ user_answers: [{ task: "signoff", at }] });
+    expect(missingSignoff(host(), [asked])).toContain("not signed off");
+    expect(missingSignoff(answer(early), [asked])).toBeDefined();
+    expect(missingSignoff(answer(late), [phase("plan", early)])).toBeDefined();
+    expect(missingSignoff(answer(late), [asked])).toBeUndefined();
   });
 });
 

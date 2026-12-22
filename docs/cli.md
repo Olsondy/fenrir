@@ -496,6 +496,10 @@ blocked before it gets the requirement. Common causes:
 - A hook in the user's Claude Code settings rewrites commands, so `Bash(git:*)`
   no longer matches. `note` shows the rewritten form to allow.
 
+**Sign-off.** In a managed run, `fenrir mark build` is exit 1 until the user has
+answered a task after the phase `signoff` was marked, and only the plan partner
+can be dispatched before `build`.
+
 **Events.** `wait` blocks until the front has something to do and prints one JSON
 object with `run`, `state`, `questions` (`task`, `title`, `text`), `reason`,
 `note`, `denied`, `message`, `turns` and `summary_file`:
