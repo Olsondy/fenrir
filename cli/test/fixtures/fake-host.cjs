@@ -11,6 +11,10 @@ const script = process.env.FENRIR_FAKE_HOST;
 const run = process.env.FENRIR_RUN;
 const root = process.cwd();
 const directory = path.join(root, ".fenrir/runs", run);
+const branch = JSON.parse(
+  fs.readFileSync(path.join(directory, "host.json"), "utf8"),
+).branch;
+const filename = `change-${run}.txt`;
 const resumed = args.includes("--resume");
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const git = (...rest) =>
@@ -99,24 +103,32 @@ if (prompt.startsWith("This turn only checks")) {
 } else if (prompt.includes("answered task signoff")) {
   fenrir("mark", "build", "--run", run);
   set("signoff", "done");
-  const worktree = path.join(root, ".worktree/feat/task");
-  fs.writeFileSync(path.join(worktree, "change.txt"), "changed\n");
-  git("-C", worktree, "add", "change.txt");
+  const worktree = path.join(root, ".worktree", branch);
+  fs.writeFileSync(path.join(worktree, filename), "changed\n");
+  git("-C", worktree, "add", filename);
   git("-C", worktree, "commit", "-m", "feat: change");
   fs.writeFileSync(path.join(directory, "card.md"), "Do the card.");
   add("card", "worker");
   fenrir(
-    ...["dispatch", "--run", run, "--role", "worker", "--branch", "feat/card"],
+    ...[
+      "dispatch",
+      "--run",
+      run,
+      "--role",
+      "worker",
+      "--branch",
+      `feat/card-${run}`,
+    ],
     ...["--prompt-file", path.join(directory, "card.md"), "--task", "card"],
   );
 } else if (prompt.includes("Agent agent-")) {
   set("card", "done");
   add("merge", "user");
-  ask("merge", "Merge feat/task?");
+  ask("merge", `Merge ${branch}?`);
 } else if (prompt.includes("<answer>")) {
   if (script === "repeat") ask("merge", "Merge?");
   else {
-    git("merge", "--no-ff", "-m", "merge", "feat/task");
+    git("merge", "--no-ff", "-m", "merge", branch);
     set("merge", "done");
   }
 } else if (prompt.includes("summary.md is missing")) {

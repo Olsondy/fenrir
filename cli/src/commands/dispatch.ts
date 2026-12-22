@@ -15,7 +15,7 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
-import { readHost } from "../host/state.js";
+import { isFinished, readHost } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
@@ -212,27 +212,48 @@ async function readDispatchState(
     );
   if (previous && previous.worktree !== worktree)
     throw new Error("Resume requires the original worktree branch.");
+  await requireFreeBranch(root, id, options.branch);
+  return { run, previous, taskId };
+}
+
+/**
+ * Refuses a branch whose worktree belongs to the open host of another run, or
+ * in which an agent of any run works. Call while holding withRunLock.
+ */
+export async function requireFreeBranch(
+  root: string,
+  run: string,
+  branch: string,
+): Promise<void> {
+  const worktree = projectFile(join(root, ".worktree"), branch);
   const runs = await readdir(join(root, ".fenrir", "runs"), {
     withFileTypes: true,
   }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];
     throw error;
   });
-  for (const entry of runs.filter(
+  for (const { name } of runs.filter(
     (entry) => entry.isDirectory() && isValidId(entry.name),
   )) {
-    const other =
-      entry.name === id ? run : await readRunOrEmpty(root, entry.name);
+    const host = name === run ? null : await readHost(root, name);
     if (
-      other.agents.some(
-        (agent) => agent.status === "running" && agent.worktree === worktree,
+      host &&
+      !isFinished(host.state) &&
+      samePath(join(root, ".worktree", host.branch), worktree)
+    )
+      throw new Error(
+        `Run "${name}" has an open host on branch "${branch}". Choose another branch.`,
+      );
+    if (
+      (await readRunOrEmpty(root, name)).agents.some(
+        (agent) =>
+          agent.status === "running" && samePath(agent.worktree, worktree),
       )
     )
       throw new Error(
         `An agent is already running in ${worktree}. Wait for it to finish.`,
       );
   }
-  return { run, previous, taskId };
 }
 
 export async function dispatch(

@@ -95,6 +95,8 @@ const hostSchema = z
     launch_args: z.array(z.string()),
     /** Turns before fenrir stops and asks; `fenrir host resume` allows as many again. */
     max_turns: z.number().int().min(1).max(500).default(30),
+    /** Managed hosts that may stay open at the same time. */
+    max_open: z.number().int().min(1).max(10).default(1),
   })
   .superRefine((host, context) => {
     if (bypassesPermissions(host.launch_args)) {

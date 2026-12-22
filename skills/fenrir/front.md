@@ -9,7 +9,9 @@ You are the conversation the user has open. A managed host does the work of each
 3. Write the requirement to a file outside `.fenrir/runs/`: goal, scope, out of scope, constraints, decisions the user has made and their reasons, issue numbers, files and links that matter. Use the user's words where they are precise. Name the language the user reads.
 4. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
 
-One run is one lite-sized requirement. Split a larger one, or an ADR that needs several, into runs and start them one after another.
+One run is one lite-sized requirement. Split a larger one, or an ADR that needs several, into runs.
+
+`host.max_open` in `.fenrir/config.yaml` says how many hosts may be open at once (default 1). The user picks which runs work side by side; never start one that they did not name. If two of them will change the same files, or one builds on the other, say so before you start the second.
 
 ```bash
 fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> [--after-run <finished run>]
@@ -19,7 +21,7 @@ fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> [--a
 
 ## 2. During a run
 
-Run `fenrir host wait --run <id>` as a background job. It ends with one JSON event:
+Run `fenrir host wait --run <id>` as a background job, one for each open run. With several open runs, start every question and report with the event's `title`, and give each answer only to the run that asked. The job ends with one JSON event:
 
 - `waiting-user`: `questions` lists what the user must decide. Put each question to the user with its options and recommendation, and show the files it names. Write the user's answer to a file, in their words, and pass it on:
 
@@ -35,7 +37,12 @@ Run `fenrir host wait --run <id>` as a background job. It ends with one JSON eve
 
 After `answer` and `resume`, wait again. When the user asks where things stand, use `fenrir status --run <id>` or point to `fenrir board`.
 
-**Merging.** The host asks for the merge through a task. When the user agrees and the project is on GitHub, check that the pull request's checks passed, merge it the way the project does, then answer the task with the user's words and what you merged. Without a GitHub remote, only pass the answer on.
+**Merging.** The host asks for the merge through a task. Merge one run at a time:
+
+1. When the user agrees, run `fenrir host check --run <id>` right before the merge.
+2. Exit code 0: on GitHub, merge the pull request the way the project does, then answer the task with the user's words and what you merged. Without a GitHub remote, only pass the answer on; the host merges. Wait until that run is `closed` or asks again before you check another run.
+3. Exit code 2: do not merge. Answer the task with the user's words, that nothing is merged yet, and what the check reported. The host updates the branch and asks again.
+4. The user's agreement still holds when the host's new question says that the update changed no code. Repeat from step 1 with the user's earlier words. If a conflict was resolved or code changed, ask the user again.
 
 ## 3. After a run
 

@@ -171,7 +171,7 @@ export async function openHosts(root: string): Promise<string[]> {
     if (!entry.isDirectory() || !isValidId(entry.name)) continue;
     if (await isManaged(root, entry.name)) open.push(entry.name);
   }
-  return open;
+  return open.sort();
 }
 
 export const beatIntervalMs = 2_000;

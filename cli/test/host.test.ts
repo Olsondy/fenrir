@@ -3,6 +3,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -17,10 +18,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
+import * as github from "../src/board/github.js";
 import { dispatch } from "../src/commands/dispatch.js";
 import {
   type HostEvent,
   hostAnswer,
+  hostCheck,
   hostResume,
   hostStart,
   hostStop,
@@ -31,6 +34,8 @@ import { watch } from "../src/commands/watch.js";
 import { eventsFile, readEvents } from "../src/events/log.js";
 import {
   type HostRecord,
+  isFinished,
+  openHosts,
   readHost,
   supervisorAlive,
   writeHost,
@@ -132,10 +137,12 @@ describe("batch sign-off rules", () => {
 describe("a managed host, from start to close", () => {
   let root: string;
   let launchArgs: string[];
+  let maxOpen: number | undefined;
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-host-")));
     launchArgs = [];
+    maxOpen = undefined;
     await copyFile(fixture("fake-agent.cjs"), join(root, "agent.cjs"));
     await copyFile(fixture("fake-host.cjs"), join(root, "host.cjs"));
     await writeFile(join(root, "worker.md"), "Work.");
@@ -164,18 +171,31 @@ describe("a managed host, from start to close", () => {
   });
 
   afterEach(async () => {
-    const host = await readHost(root, "garden").catch(() => null);
-    if (host && host.state !== "closed" && host.state !== "stopped")
-      await hostStop({ run: "garden", reason: "test over" }, root);
+    const runs = (
+      await readdir(join(root, ".fenrir/runs"), { withFileTypes: true }).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        },
+      )
+    )
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => entry.name);
+    for (const run of runs) {
+      const host = await readHost(root, run);
+      if (host && !isFinished(host.state))
+        await hostStop({ run, reason: "test over" }, root);
+    }
     const deadline = Date.now() + within(0.3);
     while (
       Date.now() < deadline &&
-      (await readRunOrEmpty(root, "garden")).agents.some(
-        (agent) => agent.status === "running",
+      (await Promise.all(runs.map((run) => readRunOrEmpty(root, run)))).some(
+        (run) => run.agents.some((agent) => agent.status === "running"),
       )
     )
       await setTimeout(50);
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     await rm(root, {
       recursive: true,
       force: true,
@@ -206,7 +226,11 @@ describe("a managed host, from start to close", () => {
         },
         plan_partner: "worker",
         review: { role: "worker", max_cycles: 1 },
-        host: { kind: "claude", launch_args: ["--permission-mode", "default"] },
+        host: {
+          kind: "claude",
+          launch_args: ["--permission-mode", "default"],
+          ...(maxOpen === undefined ? {} : { max_open: maxOpen }),
+        },
         agents: {
           codex: { command: join(root, "agent.cjs") },
           claude: { command: join(root, "host.cjs") },
@@ -243,6 +267,349 @@ describe("a managed host, from start to close", () => {
 
   const answer = (task = "merge") =>
     hostAnswer({ run: "garden", task, file: "answer.txt" }, root);
+
+  const startOther = (run: string, branch = `feat/${run}`) =>
+    hostStart({ run, branch, promptFile: "requirement.txt" }, root);
+  const waitOther = async (run: string): Promise<HostEvent> => {
+    const result = await hostWait({ run, timeout: withinSeconds(0.8) }, root);
+    if (result.code === 3) throw new Error(result.message);
+    return JSON.parse(result.message);
+  };
+
+  it("runs two hosts independently and closes both by the usual rules", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("work");
+    await startOther("orchard");
+    expect(await openHosts(root)).toEqual(["garden", "orchard"]);
+    await expect(startOther("third")).rejects.toThrow(
+      "Open hosts: garden, orchard. The host.max_open limit is 2",
+    );
+    expect((await waitOther("orchard")).state).toBe("waiting-user");
+    const other = await readFile(join(root, ".fenrir/runs/orchard/host.json"));
+    const otherEvents = await readFile(eventsFile(root, "orchard"));
+    await signOff();
+    expect((await wait()).questions[0]?.text).toBe("Merge feat/task?");
+    expect(
+      await readFile(join(root, ".fenrir/runs/orchard/host.json")),
+    ).toEqual(other);
+    expect(await readFile(eventsFile(root, "orchard"))).toEqual(otherEvents);
+    await answer();
+    expect((await wait()).state).toBe("closed");
+    await hostAnswer(
+      { run: "orchard", task: "signoff", file: "answer.txt" },
+      root,
+    );
+    expect((await waitOther("orchard")).questions[0]?.text).toBe(
+      "Merge feat/orchard?",
+    );
+    await hostAnswer(
+      { run: "orchard", task: "merge", file: "answer.txt" },
+      root,
+    );
+    expect((await waitOther("orchard")).state).toBe("closed");
+    expect(await openHosts(root)).toEqual([]);
+  });
+
+  it("admits exactly one of two concurrent starts into the last slot", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("repeat");
+    const held = await holdWorktrees(root, "orchard");
+    try {
+      const first = startOther("orchard");
+      await held.orchard.started();
+      const second = expect(startOther("third")).rejects.toThrow(
+        "garden, orchard",
+      );
+      await held.orchard.release();
+      await first;
+      await second;
+      expect(await readHost(root, "third")).toBeNull();
+    } finally {
+      await held.orchard.release();
+    }
+  });
+
+  it("reserves an open host's branch for its own run", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("repeat");
+    await expect(startOther("orchard", "feat/task")).rejects.toThrow(
+      'Run "garden" has an open host',
+    );
+    await expect(
+      dispatch(
+        {
+          run: "orchard",
+          branch: "feat/task",
+          role: "worker",
+          promptFile: "requirement.txt",
+        },
+        root,
+      ),
+    ).rejects.toThrow('Run "garden" has an open host');
+    expect(
+      await dispatch(
+        {
+          run: "garden",
+          branch: "feat/task",
+          role: "worker",
+          promptFile: "requirement.txt",
+        },
+        root,
+      ),
+    ).toContain("agent-");
+  });
+
+  it("starts no host in a worktree where another run's agent works", async () => {
+    launchArgs = [`--fake-gate=${join(root, "release")}`];
+    await configure();
+    const held = await holdWorktrees(root, "task");
+    try {
+      const agent = dispatch(
+        {
+          run: "orchard",
+          branch: "feat/task",
+          role: "worker",
+          promptFile: "requirement.txt",
+        },
+        root,
+      );
+      await held.task.started();
+      const refused = expect(start("repeat")).rejects.toThrow(
+        "An agent is already running",
+      );
+      await held.task.release();
+      await agent;
+      await refused;
+      expect(await readHost(root, "garden")).toBeNull();
+    } finally {
+      await held.task.release();
+      await writeFile(join(root, "release"), "");
+    }
+  });
+
+  it("resumes above a lowered limit and leaves the other host untouched on resume and stop", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("no-git");
+    await wait();
+    await startOther("orchard");
+    await waitOther("orchard");
+    const other = await readFile(join(root, ".fenrir/runs/orchard/host.json"));
+    const events = await readFile(eventsFile(root, "orchard"));
+    maxOpen = 1;
+    await configure();
+    await expect(startOther("third")).rejects.toThrow(
+      "Open hosts: garden, orchard.",
+    );
+    await hostResume({ run: "garden" }, root);
+    await wait();
+    await hostStop({ run: "garden", reason: "finished test" }, root);
+    expect(
+      await readFile(join(root, ".fenrir/runs/orchard/host.json")),
+    ).toEqual(other);
+    expect(await readFile(eventsFile(root, "orchard"))).toEqual(events);
+  });
+
+  it("checks the latest local base before front and single or batch merge marks", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("repeat");
+    await wait();
+    await git("commit", "--allow-empty", "-m", "test: advance base");
+    const before = await readFile(eventsFile(root, "garden"));
+    expect(await hostCheck({ run: "garden" }, root)).toMatchObject({
+      code: 2,
+      message: expect.stringContaining("1 commit behind"),
+    });
+    await expect(mark("merge", { run: "garden" }, root)).rejects.toThrow(
+      "1 commit behind",
+    );
+    await expect(
+      taskBatch(
+        { run: "garden" },
+        root,
+        Readable.from(["set absent done\nmark merge"]),
+      ),
+    ).rejects.toThrow(/Line 1:[\s\S]*Line 2:.*1 commit behind/);
+    expect(await readFile(eventsFile(root, "garden"))).toEqual(before);
+    await git("-C", join(root, ".worktree/feat/task"), "merge", "main");
+    expect(await hostCheck({ run: "garden" }, root)).toMatchObject({
+      code: 0,
+      message: expect.stringContaining("feat/task"),
+    });
+    await mark("merge", { run: "garden" }, root);
+    await taskBatch({ run: "garden" }, root, Readable.from(["mark merge"]));
+    await writeFile(join(root, ".worktree/feat/task/dirty.txt"), "dirty");
+    await git(
+      "-C",
+      join(root, ".worktree/feat/task"),
+      "add",
+      "-f",
+      "dirty.txt",
+    );
+    expect(await hostCheck({ run: "garden" }, root)).toMatchObject({
+      code: 2,
+      message: expect.stringContaining("uncommitted"),
+    });
+  });
+
+  it("keeps legacy merge marks independent of the base and GitHub", async () => {
+    await start("repeat");
+    await wait();
+    await expect(startOther("orchard")).rejects.toThrow(
+      'Run "garden" still has an open host. One managed host runs per project: finish it, or fenrir host stop --run garden --reason <text>.',
+    );
+    const gh = vi.fn<github.GhRunner>(async () => {
+      throw new Error("Legacy merge marks must not call gh.");
+    });
+    const runner = vi.spyOn(github, "runGh").mockReturnValue(gh);
+    await git("remote", "add", "origin", "https://github.com/acme/garden.git");
+    await git("branch", "-m", "main", "renamed-base");
+    await mark("merge", { run: "garden" }, root);
+    await taskBatch({ run: "garden" }, root, Readable.from(["mark merge"]));
+    expect(runner).not.toHaveBeenCalled();
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it("prints the latest recorded title or null in host wait", async () => {
+    await start("repeat");
+    expect((await wait()).title).toBeNull();
+    await mark("plan", { run: "garden", title: "First title" }, root);
+    await mark("plan", { run: "garden", title: "Latest title" }, root);
+    await mark("signoff", { run: "garden" }, root);
+    expect((await wait()).title).toBe("Latest title");
+  });
+
+  it("checks GitHub facts without real gh and marks only a current or merged PR", async () => {
+    maxOpen = 2;
+    await configure();
+    await start("repeat");
+    await wait();
+    await git("remote", "add", "origin", "https://github.com/acme/garden.git");
+    const head = (await git("rev-parse", "feat/task")).stdout.trim();
+    let count = "2\n";
+    let prs = [
+      {
+        number: 7,
+        state: "OPEN",
+        url: "https://github.com/acme/garden/pull/7",
+        headRefOid: head,
+        baseRefName: "release/next",
+        isCrossRepository: false,
+        statusCheckRollup: [] as {
+          name: string;
+          status: string;
+          conclusion: string;
+        }[],
+      },
+    ];
+    const gh = vi.fn<github.GhRunner>(async (args) => {
+      if (args[0] === "pr") return JSON.stringify(prs);
+      expect(args).toEqual([
+        "api",
+        `repos/{owner}/{repo}/compare/release%2Fnext...${prs[0]?.headRefOid}?per_page=1`,
+        "--jq",
+        ".behind_by",
+      ]);
+      return count;
+    });
+    vi.spyOn(github, "runGh").mockReturnValue(gh);
+    const before = await readFile(eventsFile(root, "garden"));
+    expect(
+      (await withRunLock(root, () => hostCheck({ run: "garden" }, root))).code,
+    ).toBe(2);
+    await expect(mark("merge", { run: "garden" }, root)).rejects.toThrow(
+      "2 commits behind",
+    );
+    await expect(
+      taskBatch({ run: "garden" }, root, Readable.from(["mark merge"])),
+    ).rejects.toThrow("Line 1: The branch is 2 commits behind");
+    expect(await readFile(eventsFile(root, "garden"))).toEqual(before);
+    count = "0";
+    expect(await hostCheck({ run: "garden" }, root)).toMatchObject({
+      code: 0,
+      message: expect.stringContaining(
+        `#7 (${prs[0]?.url}), head ${head}, base release/next: GitHub reports no checks`,
+      ),
+    });
+    await mark("merge", { run: "garden" }, root);
+    await taskBatch({ run: "garden" }, root, Readable.from(["mark merge"]));
+    const pr = prs[0];
+    if (!pr) throw new Error("Missing fixture PR.");
+    pr.statusCheckRollup = [
+      { name: "tests", status: "IN_PROGRESS", conclusion: "" },
+      { name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+    ];
+    pr.headRefOid = "different";
+    pr.state = "CLOSED";
+    count = "3";
+    const failed = await hostCheck({ run: "garden" }, root);
+    expect(failed.code).toBe(2);
+    for (const reason of [
+      "is closed",
+      "not the branch's last commit",
+      "pending: tests",
+      "failed: lint",
+      "3 commits behind",
+    ])
+      expect(failed.message).toContain(reason);
+    pr.state = "OPEN";
+    pr.headRefOid = head;
+    pr.statusCheckRollup = [
+      { name: "tests", status: "COMPLETED", conclusion: "SUCCESS" },
+    ];
+    count = "0";
+    expect((await hostCheck({ run: "garden" }, root)).message).toContain(
+      "1 checks passed",
+    );
+    count = "not a number";
+    await expect(hostCheck({ run: "garden" }, root)).rejects.toThrow(
+      "invalid behind_by",
+    );
+    await expect(mark("merge", { run: "garden" }, root)).rejects.toThrow(
+      "invalid behind_by",
+    );
+    pr.state = "MERGED";
+    gh.mockClear();
+    await mark("merge", { run: "garden" }, root);
+    await taskBatch({ run: "garden" }, root, Readable.from(["mark merge"]));
+    expect(gh.mock.calls.every(([args]) => args[0] === "pr")).toBe(true);
+    prs = [];
+    expect(await hostCheck({ run: "garden" }, root)).toMatchObject({
+      code: 2,
+      message: expect.stringContaining("no pull request"),
+    });
+    await expect(mark("merge", { run: "garden" }, root)).rejects.toThrow(
+      "Open one",
+    );
+    await expect(
+      taskBatch({ run: "garden" }, root, Readable.from(["mark merge"])),
+    ).rejects.toThrow("Line 1: There is no open pull request");
+    vi.restoreAllMocks();
+    await git("remote", "remove", "origin");
+  });
+
+  it("refuses host check in managed sessions, unmanaged runs and finished hosts", async () => {
+    await expect(hostCheck({ run: "absent" }, root)).rejects.toThrow(
+      "no managed host",
+    );
+    await start("repeat");
+    await wait();
+    vi.stubEnv(RUN_ENV, "garden");
+    vi.stubEnv(PROJECT_ENV, root);
+    await expect(hostCheck({ run: "garden" }, root)).rejects.toThrow(
+      "conversation with the user",
+    );
+    vi.stubEnv(RUN_ENV, undefined);
+    vi.stubEnv(PROJECT_ENV, undefined);
+    await hostStop({ run: "garden", reason: "test over" }, root);
+    await expect(hostCheck({ run: "garden" }, root)).rejects.toThrow(
+      "is stopped",
+    );
+  });
 
   async function signOff() {
     expect(await wait()).toMatchObject({

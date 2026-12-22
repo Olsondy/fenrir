@@ -12,6 +12,7 @@ import {
   cardStatus,
   cardTarget,
   doneCards,
+  hostLine,
   waitingKey,
 } from "../lib/tracking.js";
 
@@ -68,6 +69,12 @@ function TrackingCard({ card }: { card: Card }) {
               </span>
             </>
           )}
+        </div>
+      )}
+      {run?.host && (
+        <div class={`khost${run.host.state === "working" ? " live" : ""}`}>
+          {run.host.state === "working" && <span class="pulse" />}
+          {hostLine(run.host, t)}
         </div>
       )}
       {lane && (

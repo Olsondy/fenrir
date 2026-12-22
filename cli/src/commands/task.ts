@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
+import { detectRepo, runGh } from "../board/github.js";
 import { loadConfig } from "../config/index.js";
 import { appendEvent, appendEvents, readEvents } from "../events/log.js";
 import {
@@ -13,8 +14,9 @@ import {
   taskVerdictSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
+import { behindReason, commitsBehind, pullRequests } from "../host/merge.js";
 import { missingSignoff } from "../host/rules.js";
-import { type HostRecord, readHost } from "../host/state.js";
+import { type HostRecord, isFinished, readHost } from "../host/state.js";
 import { isInside } from "../run/paths.js";
 import { selectRun } from "../run/select.js";
 import { projectPaths, validateId, withRunLock } from "../run/store.js";
@@ -325,6 +327,7 @@ export async function mark(
   const event = prepareMark(phase, options);
   const { root } = await projectPaths(cwd);
   const run = selectRun(root, options.run);
+  if (event.phase === "merge") await requireCurrentBase(root, run);
   const host = event.phase === "build" ? await readHost(root, run) : null;
   const events =
     (event.phase === "build" && host) || event.phase === "merge"
@@ -333,6 +336,31 @@ export async function mark(
   validateMark(event, host, events);
   await appendEvent(root, run, event);
   return `Run ${run} is in phase ${event.phase}.`;
+}
+
+async function requireCurrentBase(root: string, run: string): Promise<void> {
+  const host = await readHost(root, run);
+  if (!host || isFinished(host.state)) return;
+  const config = await loadConfig(root);
+  if (!config.host || config.host.max_open <= 1) return;
+  const gh = (await detectRepo(root)) ? runGh(root) : null;
+  const [pr] = gh ? await pullRequests(gh, host.branch) : [];
+  if (gh) {
+    if (pr?.state === "MERGED") return;
+    if (pr?.state !== "OPEN")
+      throw new Error(
+        "There is no open pull request. Open one, then mark merge again.",
+      );
+  }
+  const base = pr?.base ?? host.base;
+  const behind = await commitsBehind({
+    root,
+    branch: host.branch,
+    base,
+    head: pr?.head ?? host.head,
+    gh,
+  });
+  if (behind) throw new Error(behindReason(behind, base));
 }
 
 export async function taskBatch(
@@ -381,6 +409,17 @@ export async function taskBatch(
     }
   }
   const pending: NewEvent[] = [];
+  let mergeError: Error | undefined;
+  if (
+    entries.some((entry) => entry.kind === "mark" && entry.phase === "merge")
+  ) {
+    try {
+      await requireCurrentBase(root, run);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      mergeError = error;
+    }
+  }
   await withRunLock(root, async () => {
     const events = await readEvents(root, run);
     let host = entries.some(
@@ -415,6 +454,7 @@ export async function taskBatch(
           case "mark":
             event = prepareMark(entry.phase, entry.options);
             validateMark(event, host, events);
+            if (event.phase === "merge" && mergeError) throw mergeError;
             // An existing answer cannot approve a sign-off begun by this batch.
             if (event.phase === "signoff" && host)
               host = { ...host, user_answers: [] };

@@ -41,6 +41,7 @@ const commands = [
   "task batch",
   "host start",
   "host wait",
+  "host check",
   "host answer",
   "host resume",
   "host stop",

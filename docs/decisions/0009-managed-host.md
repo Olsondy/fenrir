@@ -1,7 +1,7 @@
 # ADR 0009: fenrir can start and close the host
 
 - Status: accepted
-- Date: 2026-12-22
+- Date: 2026-12-22; amended 2026-12-23 (several open hosts, [#70](https://github.com/Olsondy/fenrir/issues/70))
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (the host is the user's own session)
 
 ## Context
@@ -25,7 +25,8 @@ The host works in turns. It ends its turn whenever it has to wait, and no host p
 - An optional `host` section in `.fenrir/config.yaml` turns this on. It names `kind`, `model`, `launch_args` and `max_turns` (default 30). Without the section, the user's conversation is the host, as before.
 - The host's permissions are its `launch_args`, visible in that file. fenrir adds none and accepts no flag that bypasses the permission system. `fenrir setup` can draft the section; the user confirms it.
 - The draft does not allow `gh pr merge`. Allowed-command rules guard against mistakes; they are not a sandbox, since `git` and test commands can run other programs.
-- The first version supports `kind: claude` only, and one open managed host per project.
+- The first version supports `kind: claude` only.
+- `max_open` (default 1, at most 10) is the number of managed hosts that may be open in the project at once; see "Several open hosts".
 
 ### Commands
 
@@ -34,6 +35,7 @@ The host works in turns. It ends its turn whenever it has to wait, and no host p
 | `fenrir host start --run <id> --branch <b> --prompt-file <f> [--after-run <id>]` | Start the host of a new run. `--after-run` gives it the path of a finished run's summary, nothing else. |
 | `fenrir host wait --run <id>` | Block until the host needs the user, is blocked or is closed; print one JSON event. |
 | `fenrir host answer --run <id> --task <task> --file <f>` | Record the user's answer and wake the host. |
+| `fenrir host check --run <id>` | Before a merge: whether the pull request is open, its checks passed and it contains the base branch's latest commit. |
 | `fenrir host resume --run <id>` | Continue the same session after a block, a crash or a restart. |
 | `fenrir host stop --run <id> --reason <text>` | Close an abandoned run without the closing checks. |
 
@@ -70,6 +72,24 @@ A host is closed per run, not per ADR. An ADR may need several runs, and one ses
 - The host's environment names its run. The CLI refuses those four commands for any other run.
 - `watch` refuses a managed run outside its supervisor: each agent exit is reported once, and the front would take it from the host.
 
+### Several open hosts
+
+A host that waits for the user's answer counts as open. With one host per project, every following run waited for that answer. The user can therefore raise `max_open` and run unrelated requirements side by side.
+
+- The limit holds for `host start` only, checked together with the write of the new record, so two starts at once cannot exceed it. `host resume` always works: a lowered limit never strands an open run.
+- Two open hosts never share a branch. `host start` and `dispatch` refuse a branch that an open host of another run uses, since both would edit one worktree.
+- The front follows each run with a `host wait` of its own. The event names the run's title, which the front puts before each question.
+- fenrir does not judge whether two requirements are independent. The user picks them.
+
+**When another run is merged first**, a branch starts from an older base. A conflict shows itself. Changes that merge cleanly but do not work together do not: one run renames a function, another adds a call to the old name. GitHub does not rerun the checks of an open pull request when its base moves, so its earlier success says nothing about the combination.
+
+- Whenever the base has new commits, the host merges the base into its branch, and verification and CI run again before the merge.
+- `fenrir mark merge` refuses a branch that is behind, when `max_open` is above 1. `fenrir host check` tells the front the same right before the merge, because the base may move while the user decides.
+- A resolved conflict or a further code change goes to a new review. An update without either does not. This is a rule for the host; the CLI does not check it.
+- The user's agreement to a merge survives an update without code changes, and no other.
+
+Several hosts use tokens at the same time, and may reach a vendor's rate limit sooner. The default of 1, `max_turns` per host and the usage on the board are enough control; there is no shared budget.
+
 ### A fix after review is reviewed
 
 `fenrir mark merge` refuses while the latest review verdict is `needs_changes`. A later review must pass, or, when the review cycles are used up, the user must decide in a task that depends on that review. This holds for every run, managed or not.
@@ -92,6 +112,9 @@ A host is closed per run, not per ADR. An ADR may need several runs, and one ses
 - The user talks to the host through the front. A discussion with many turns, such as shaping a requirement, belongs before `host start`.
 - The front's conversation still grows, but only by events, questions and answers.
 - Scripts that rely on the current run for `dispatch`, `watch`, `task` or `mark` must pass `--run`. The skill already does.
+- With several open hosts, each merge makes the others take in the base and repeat CI. The more hosts are open, the more often this happens.
+- `host check` cannot stop a merge made directly on GitHub. A project that needs this requires up-to-date branches in its branch protection.
+- The hosts share the machine: tests that use a fixed port or a shared database can disturb each other.
 - fenrir does not pick the next piece of work: the user or the front starts every run. ADR 0004's "no work queue" stands.
 
 ## Acceptance
@@ -111,4 +134,7 @@ The results are in [note 0004](../notes/0004-managed-host-acceptance.md).
 - **Compact or clear the user's conversation between runs.** fenrir cannot trigger it, compaction keeps a summary of everything, and clearing removes the conversation the user is working in.
 - **Run the host as a subagent of the conversation.** It works only in tools that have subagents, ends with the conversation, and cannot be checked or resumed by the CLI.
 - **Close per ADR.** Fewer sessions, but the context grows across the runs of one ADR.
+- **Update a branch only on a conflict or when both runs changed the same files.** Fewer CI runs, but it misses changes in different files that do not work together.
+- **Review again after every update.** Safest, but a clean update adds nothing of the run's own to review.
+- **One `host wait` for all runs.** A run with an open question would return at once every time, so the front would have to leave it out by hand.
 - **Let the host decide when it is finished.** A model's claim is not evidence; every closing rule can be checked by a program.

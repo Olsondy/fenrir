@@ -12,6 +12,20 @@ You are the host of one fenrir run. fenrir started this session for this run alo
 - Do not start background commands. They are lost when the turn ends.
 - Do every independent piece of work before you end a turn.
 
+## Other runs
+
+Hosts of other runs may work in the same project at the same time.
+
+- Edit, commit and run commands only in the worktrees of your own run. Leave the branches, worktrees and run directories of others alone.
+- When the main checkout's branch, called the base here, has new commits, take them in before you ask for the merge, and whenever the user's conversation tells you that the branch is behind:
+  1. With a GitHub remote, `git -C <worktree> fetch origin`, then `git -C <worktree> merge origin/<base>`. Without one, `git -C <worktree> merge <base>`. Never rebase or force-push a pushed branch.
+  2. Read what came in (`git diff --stat` first) and look for effects on your change: renamed or removed interfaces, changed behavior, the same number or name used twice.
+  3. Run the verification commands again, then push. You are woken when the checks finish.
+  4. If you resolved a conflict or changed code to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
+- After an update, use `--attach-diff origin/<base>`, or `<base>` without a GitHub remote, so that the review shows only your change.
+- `fenrir mark merge` may refuse a branch that is behind. Update it, then mark again.
+- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or changed code, and what. A note equal to an earlier one blocks the run.
+
 ## The user
 
 - The user is not in this conversation. Your only way to ask is a task set to `waiting-user` (`set <task> waiting-user --note <text>` in a batch, or `fenrir task set --run <id> <task> waiting-user --note <text>`). The note gives the decision, the options with their consequences, and your recommendation. The user may see nothing else, so the note must stand on its own and name the files to look at.
@@ -24,7 +38,7 @@ You are the host of one fenrir run. fenrir started this session for this run alo
 - Your commands are limited by rules the user set. Use simple forms: one command per shell call, `git -C <worktree>` for git, `cd <worktree> && <command>` for the project's own commands, no pipes.
 - A refused command: use an allowed way that does the same, or end your turn and say exactly which command you need and why. Never work around the rules.
 - You do not merge. When CI passes, add a user task that asks for the merge, with the pull request and a summary of what it changes. The conversation with the user merges it and tells you.
-- Without a GitHub remote there is no pull request: ask for the merge the same way, then merge into the main checkout's branch yourself with `git merge --no-ff`.
+- Without a GitHub remote there is no pull request: ask for the merge the same way, then run `fenrir mark merge` again and merge into the main checkout's branch yourself with `git merge --no-ff`.
 
 ## What differs from the skill
 
