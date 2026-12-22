@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { promisify } from "node:util";
+import { git } from "../../src/run/store.js";
 import { within } from "./timing.js";
-
-const exec = promisify(execFile);
 
 export interface HeldWorktree {
   /** Resolves once `git worktree add` for this worktree is under way. */
@@ -40,7 +37,7 @@ exit 0
 `,
     { mode: 0o755 },
   );
-  await exec("git", ["config", "core.hooksPath", base], { cwd: root });
+  await git("git", ["config", "core.hooksPath", base], { cwd: root });
   const held = {} as Record<Name, HeldWorktree>;
   for (const name of names) {
     await writeFile(join(directory, `${name}.hold`), "");

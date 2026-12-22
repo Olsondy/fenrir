@@ -27,7 +27,7 @@ import {
 } from "../src/commands/host.js";
 import { watch } from "../src/commands/watch.js";
 import { readEvents } from "../src/events/log.js";
-import { readHost, supervisorAlive } from "../src/host/state.js";
+import { readHost, supervisorAlive, writeHost } from "../src/host/state.js";
 import { PROJECT_ENV, RUN_ENV } from "../src/run/select.js";
 import { readRunOrEmpty, withRunLock, writeRun } from "../src/run/store.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
@@ -244,26 +244,43 @@ describe("a managed host, from start to close", () => {
           root,
         ),
       ).rejects.toThrow('Run "garden" still has an open host');
-      // It passes the first sign-off check, then waits behind the host start.
-      const early = expect(
+      await held.task.release();
+      await first;
+      await second;
+      expect(await readHost(root, "orchard")).toBeNull();
+    } finally {
+      await held.task.release();
+    }
+  });
+
+  it("checks the sign-off again after the preparation", async () => {
+    await start("work");
+    const host = await readHost(root, "garden");
+    if (!host) throw new Error("The host was not recorded.");
+    const held = await holdWorktrees(root, "early");
+    try {
+      const pending = expect(
         dispatch(
           {
-            run: "garden",
+            run: "orchard",
             role: "builder",
-            branch: "feat/c",
+            branch: "feat/early",
             promptFile: "requirement.txt",
           },
           root,
         ),
-      ).rejects.toThrow("not in the build phase");
-      await setTimeout(200);
-      await held.task.release();
-      await first;
-      await Promise.all([second, early]);
-      expect(await readHost(root, "orchard")).toBeNull();
-      expect((await readRunOrEmpty(root, "garden")).agents).toEqual([]);
+      ).rejects.toThrow('Run "orchard" is not in the build phase');
+      // The preparation has begun, so the checks before it found no host.
+      await held.early.started();
+      await mkdir(join(root, ".fenrir/runs/orchard"), { recursive: true });
+      await withRunLock(root, () =>
+        writeHost(root, { ...host, run: "orchard", state: "stopped" }),
+      );
+      await held.early.release();
+      await pending;
+      expect((await readRunOrEmpty(root, "orchard")).agents).toEqual([]);
     } finally {
-      await held.task.release();
+      await held.early.release();
     }
   });
 

@@ -404,6 +404,9 @@ describe("dispatch, status and watch with a fake adapter", () => {
   });
 
   it("starts a monitor and serves other commands while another dispatch prepares its worktree", async () => {
+    const gate = join(root, "release");
+    launchArgs = [`--fake-gate=${gate}`];
+    await configure();
     const held = await holdWorktrees(root, "one", "two");
     try {
       const first = dispatch("feat/one");
@@ -411,7 +414,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const second = dispatch("feat/two");
       await held.one.release();
       await held.two.started();
-      const one = await completed("test", await first);
+      const started = await first;
+      expect(started.code).toBe(0);
+      expect((await readRun(root, "test")).agents).toMatchObject([
+        { name: started.stdout.trim(), status: "running" },
+      ]);
+      // The first monitor needs the state lock to record the agent's end.
+      await writeFile(gate, "");
+      const one = await completed("test", started);
       expect(one.status).toBe("succeeded");
       const added = await cli([
         ...["task", "add", "--run", "test", "card"],

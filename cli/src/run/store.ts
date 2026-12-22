@@ -217,13 +217,23 @@ async function createLock(lock: string): Promise<boolean> {
     throw error;
   }
   try {
-    await file.writeFile(`${process.pid}\n`);
+    try {
+      await file.writeFile(`${process.pid}\n`);
+    } finally {
+      await file.close();
+    }
   } catch (error) {
-    await file.close();
-    await rm(lock, { force: true });
+    // Without its owner's id the lock would hold up every later caller.
+    try {
+      await retryTransient(() => rm(lock, { force: true }));
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        `Cannot write the lock ${lock}: ${error instanceof Error ? error.message : String(error)}. Remove that file, then retry.`,
+      );
+    }
     throw error;
   }
-  await file.close();
   return true;
 }
 
