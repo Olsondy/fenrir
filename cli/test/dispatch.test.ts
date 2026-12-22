@@ -1183,23 +1183,25 @@ describe("dispatch, status and watch with a fake adapter", () => {
         });
         await withRunLock(root, () => writeRun(root, running));
       }
-      const lock = join(root, ".fenrir/runs/.state.lock");
-      await mkdir(lock);
       let released = false;
       let release = () => {};
       const watchReturned = new Promise<void>((resolve) => {
         release = resolve;
       });
       const fallback = globalThis.setTimeout(() => release(), within(0.5));
-      const holder = (async () => {
-        try {
+      let holder = Promise.resolve();
+      // The monitor may still hold the lock just after it recorded the exit,
+      // so wait for the lock instead of creating its directory.
+      await new Promise<void>((held, failed) => {
+        holder = withRunLock(root, async () => {
+          held();
           await watchReturned;
           if (scenario === "late completion") await writeRun(root, finished);
-        } finally {
-          await rm(lock, { recursive: true, force: true });
+        }).finally(() => {
           released = true;
-        }
-      })();
+        });
+        holder.catch(failed);
+      });
       try {
         const result = await watch(
           { run: "test", timeout: scenario === "zero timeout" ? "0" : "0.1" },
