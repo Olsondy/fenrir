@@ -37,6 +37,7 @@ export function buildTalk(
       to,
       agent: null,
       attempt: null,
+      kind: null,
       text: event.note ?? null,
       complete: true,
       took_ms: null,
@@ -106,6 +107,7 @@ export function buildTalk(
           task: event.task,
           agent: event.agent,
           attempt: event.attempt,
+          kind: event.kind,
           text: sent
             ? relativeText(sent.excerpt, agentWorktree(snapshot, event.agent))
             : null,
@@ -134,6 +136,7 @@ export function buildTalk(
           task: attempt.dispatched.task,
           agent: event.agent,
           attempt: event.attempt,
+          kind: attempt.dispatched.kind,
           text:
             text === null
               ? null

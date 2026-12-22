@@ -181,6 +181,8 @@ export interface TalkMessage {
   /** With `attempt`: whose whole text `/message` serves; null for host and user notes. */
   agent: string | null;
   attempt: number | null;
+  /** The CLI behind the agent; null for host and user notes. */
+  kind: AgentKind | null;
   /** The start of the text; null when none was recorded. */
   text: string | null;
   /** `text` is the whole message. */
