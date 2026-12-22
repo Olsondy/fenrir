@@ -103,6 +103,8 @@ Before this is released, two real requirements run back to back on a GitHub repo
 - a denied permission ends in `blocked`, and `host resume` continues after the configuration is fixed;
 - killing the supervisor during a run loses no agent result, and `host resume` continues.
 
+The results are in [note 0004](../notes/0004-managed-host-acceptance.md).
+
 ## Alternatives considered
 
 - **Tell the user to start a new conversation per run.** No code, but it depends on memory, which is what failed.
