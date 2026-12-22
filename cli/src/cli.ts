@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "commander";
+import { entryCommand } from "./commands/batch.js";
 import { board, exportBoard } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
@@ -12,7 +13,7 @@ import {
 } from "./commands/host.js";
 import { setup } from "./commands/setup.js";
 import { status } from "./commands/status.js";
-import { mark, taskAdd, taskSet } from "./commands/task.js";
+import { mark, taskAdd, taskBatch, taskSet } from "./commands/task.js";
 import { watch } from "./commands/watch.js";
 
 const program = new Command()
@@ -117,64 +118,48 @@ host
   .requiredOption("--reason <text>", "Why the run is abandoned")
   .action(async (options) => console.log(await hostStop(options)));
 
-const collect = (value: string, previous: string[]) => [...previous, value];
 const task = program
   .command("task")
   .description("Record the run's tasks in its event log");
 
-task
-  .command("add <task>")
-  .description("Register a task")
-  .requiredOption("--title <text>", "What the task delivers")
-  .requiredOption("--owner <who>", "host, user or a configured role")
-  .option(
-    "--after <task>",
-    "Task this one depends on (repeatable)",
-    collect,
-    [],
-  )
-  .requiredOption("--run <id>", "Run id")
-  .action(async (id: string, options) =>
-    console.log(await taskAdd(id, options)),
-  );
+task.addCommand(
+  entryCommand("add")
+    .copyInheritedSettings(task)
+    .requiredOption("--run <id>", "Run id")
+    .action(async (id: string, options) =>
+      console.log(await taskAdd(id, options)),
+    ),
+);
+
+task.addCommand(
+  entryCommand("set")
+    .copyInheritedSettings(task)
+    .requiredOption("--run <id>", "Run id")
+    .action(async (id: string, value: string, options) =>
+      console.log(await taskSet(id, value, options)),
+    ),
+);
 
 task
-  .command("set <task> <status>")
+  .command("batch")
   .description(
-    "Set a task's status: planned, ready, running, checking, rework, waiting-user, done, failed or dropped",
+    "Record tasks, statuses and phases together from stdin or a UTF-8 file",
   )
-  .option(
-    "--note <text>",
-    "Reason or context (required for failed and dropped)",
-  )
-  .option("--ref <path>", "File with the evidence, inside the project")
-  .option(
-    "--verdict <verdict>",
-    "Review outcome for done: passed or needs_changes",
-  )
-  .option("--by <task>", "Registered task sending this task back (rework only)")
   .requiredOption("--run <id>", "Run id")
-  .action(async (id: string, value: string, options) =>
-    console.log(await taskSet(id, value, options)),
-  );
+  .option(
+    "--file <file>",
+    "Read a UTF-8 file instead of stdin (relative to the caller's directory)",
+  )
+  .action(async (options) => console.log(await taskBatch(options)));
 
-program
-  .command("mark <phase>")
-  .description(
-    "Record the workflow phase: plan, signoff, build, review, ci or merge",
-  )
-  .option("--note <text>", "Context for the phase change")
-  .option(
-    "--issue <n>",
-    "GitHub issue this run works on (repeat for several)",
-    collect,
-    [],
-  )
-  .option("--title <text>", "The requirement's title for the tracking board")
-  .requiredOption("--run <id>", "Run id")
-  .action(async (phase: string, options) =>
-    console.log(await mark(phase, options)),
-  );
+program.addCommand(
+  entryCommand("mark")
+    .copyInheritedSettings(program)
+    .requiredOption("--run <id>", "Run id")
+    .action(async (phase: string, options) =>
+      console.log(await mark(phase, options)),
+    ),
+);
 
 program
   .command("board")

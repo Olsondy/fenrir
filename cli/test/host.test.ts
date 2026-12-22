@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -25,9 +26,15 @@ import {
   hostStop,
   hostWait,
 } from "../src/commands/host.js";
+import { mark, taskBatch } from "../src/commands/task.js";
 import { watch } from "../src/commands/watch.js";
-import { readEvents } from "../src/events/log.js";
-import { readHost, supervisorAlive, writeHost } from "../src/host/state.js";
+import { eventsFile, readEvents } from "../src/events/log.js";
+import {
+  type HostRecord,
+  readHost,
+  supervisorAlive,
+  writeHost,
+} from "../src/host/state.js";
 import { PROJECT_ENV, RUN_ENV } from "../src/run/select.js";
 import { readRunOrEmpty, withRunLock, writeRun } from "../src/run/store.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
@@ -36,6 +43,91 @@ import { within, withinSeconds } from "./helpers/timing.js";
 const exec = promisify(execFile);
 const fixture = (name: string) =>
   fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+
+describe("batch sign-off rules", () => {
+  let root: string;
+  let host: HostRecord;
+  beforeEach(async () => {
+    root = await realpath(
+      await mkdtemp(join(tmpdir(), "fenrir-batch-signoff-")),
+    );
+    await exec("git", ["init", "-b", "main"], { cwd: root });
+    await mkdir(join(root, ".fenrir/runs/garden"), { recursive: true });
+    const at = new Date().toISOString();
+    host = {
+      run: "garden",
+      branch: "feat/task",
+      base: "main",
+      base_commit: "base",
+      head: "head",
+      after_run: null,
+      session_id: null,
+      state: "waiting-user",
+      supervisor: null,
+      turns: 0,
+      turn_limit: 5,
+      turn: null,
+      probed: true,
+      briefed: true,
+      resumed: false,
+      delivered: [],
+      answers: [],
+      answered: [],
+      user_answers: [],
+      checks_reported: null,
+      reminders: 0,
+      denied: [],
+      message: "",
+      reason: null,
+      note: null,
+      stop: null,
+      started_at: at,
+      updated_at: at,
+    };
+    await writeHost(root, host);
+    vi.stubEnv(RUN_ENV, undefined);
+    vi.stubEnv(PROJECT_ENV, undefined);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true, maxRetries: 20 });
+  });
+  const batch = (text: string) =>
+    taskBatch({ run: "garden" }, root, Readable.from([Buffer.from(text)]));
+
+  it.each(["mark build", "mark signoff\nmark build"])(
+    "refuses build before the user's answer: %s",
+    async (text) => {
+      await mark("plan", { run: "garden" }, root);
+      const before = await readFile(eventsFile(root, "garden"));
+      await expect(batch(text)).rejects.toThrow(
+        "The user has not signed off the plan.",
+      );
+      expect(await readFile(eventsFile(root, "garden"))).toEqual(before);
+      await mark("signoff", { run: "garden" }, root);
+      await expect(batch("mark build")).rejects.toThrow(
+        "The user has not signed off the plan.",
+      );
+    },
+  );
+
+  it("requires an answer after the latest sign-off and cannot reuse it for a batch's new sign-off", async () => {
+    host.user_answers = [{ task: "signoff", at: "2000-01-01T00:00:00.000Z" }];
+    await writeHost(root, host);
+    await mark("signoff", { run: "garden" }, root);
+    await expect(batch("mark build")).rejects.toThrow(
+      "The user has not signed off the plan.",
+    );
+    host.user_answers.push({ task: "signoff", at: new Date().toISOString() });
+    await writeHost(root, host);
+    expect(await batch("mark build")).toContain("phase build.");
+    const before = await readFile(eventsFile(root, "garden"));
+    await expect(batch("mark signoff\nmark build")).rejects.toThrow(
+      "Line 2: The user has not signed off the plan.",
+    );
+    expect(await readFile(eventsFile(root, "garden"))).toEqual(before);
+  });
+});
 
 describe("a managed host, from start to close", () => {
   let root: string;
