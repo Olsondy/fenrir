@@ -186,7 +186,7 @@ Before every review dispatch, commit every intended change (host edits, worker c
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`.
 4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
    `passed` → register CI and merge (§2.1) and go to §6.
-   Every accepted fix goes back to a reviewer: `fenrir mark merge` refuses while the latest verdict is `needs_changes`.
+   The fix for a `needs_changes` always goes back to a reviewer: `fenrir mark merge` refuses until a later review passes.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options, in a task added with `--owner user --after <review-task>`. Their decision, recorded with `done`, allows the merge.
 
 ### Correction becomes a guard
