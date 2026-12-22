@@ -116,7 +116,7 @@ The host session carries the whole run, and every turn rereads all of it. Keep i
 
 ### 2.3 Verification
 
-Verification is the host's own check that the code works: the project's tests (scoped ones too), type-check, lint, build, and every other check the project rules or the plan name. `git`, `gh` and `fenrir` commands are not part of it.
+Verification is the host's own check that the code works: the project's tests (scoped ones too), type-check, lint, build, and every other check the project rules or the plan name, such as `git diff --check`. Commands that only move the run forward (reading a diff, committing, pushing, `gh`, `fenrir`) are not part of it.
 
 - **Verify in rounds.** A round is every verification command due at the same point, after all edits made for it. Never split a round into single commands.
 - **When your tool can start a subagent, run each round in one subagent.** Wait for its report before you end the turn. Only when a single command with short output is all that is due may you run it yourself.
