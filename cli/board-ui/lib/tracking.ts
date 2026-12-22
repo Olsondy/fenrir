@@ -1,9 +1,11 @@
 import type {
   BoardOverview,
+  ManagedHost,
   RunStatus,
   TrackingCard,
 } from "../../src/board/types.js";
-import { githubUrl } from "./format.js";
+import { githubUrl, money } from "./format.js";
+import type { Translate } from "./i18n.js";
 export function runStatusKey(status: RunStatus): string {
   return status === "active" ? "running" : status;
 }
@@ -23,6 +25,11 @@ export function cardTarget(card: TrackingCard): string | null {
 }
 export function waitingKey(card: TrackingCard): string {
   return card.run?.phase === "signoff" ? "waitConfirm" : "waitAct";
+}
+/** The managed host's state on a card, with its cost once one is reported. */
+export function hostLine(host: ManagedHost, t: Translate): string {
+  const state = t(`host.${host.state}`);
+  return host.usage?.cost ? `${state} · ${money(host.usage.cost)}` : state;
 }
 export function doneCards<T>(cards: T[], expanded: boolean): T[] {
   return expanded ? cards : cards.slice(0, 6);

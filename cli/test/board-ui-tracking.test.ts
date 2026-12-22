@@ -3,6 +3,7 @@ import {
   cardStatus,
   cardTarget,
   doneCards,
+  hostLine,
   runHeading,
   waitingKey,
 } from "../board-ui/lib/tracking.js";
@@ -91,6 +92,27 @@ describe("tracking cards", () => {
     expect(cardTarget(c)).toBe("#run=example");
     expect(cardStatus(c)).toBe("running");
     expect(waitingKey(c)).toBe("waitConfirm");
+  });
+  it("shows the host's state, with its cost only when one is reported", () => {
+    const host = {
+      state: "working" as const,
+      note: null,
+      turns: 2,
+      context_used: null,
+      usage: null,
+    };
+    const t = (key: string) => key;
+    expect(hostLine(host, t)).toBe("host.working");
+    expect(
+      hostLine(
+        {
+          ...host,
+          state: "blocked",
+          usage: { cost: { amount: 1.8, currency: "USD" } },
+        },
+        t,
+      ),
+    ).toBe("host.blocked · $1.80");
   });
   it("limits done cards until expanded", () => {
     const cards = [1, 2, 3, 4, 5, 6, 7];
