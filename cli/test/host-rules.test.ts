@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RunEvent } from "../src/events/schema.js";
 import type { Task } from "../src/events/tasks.js";
 import type { MergeFacts, PullRequest } from "../src/host/merge.js";
-import { pullRequests } from "../src/host/merge.js";
+import { commitsBehind, pullRequests } from "../src/host/merge.js";
 import {
   closingGaps,
   missingSignoff,
@@ -102,6 +102,7 @@ const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({
   state: "OPEN",
   url: "https://github.com/acme/garden/pull/7",
   head: "b".repeat(40),
+  base: "main",
   checks: [{ name: "test", result: "passed" }],
   ...extra,
 });
@@ -240,6 +241,43 @@ describe("sign-off", () => {
 });
 
 describe("closing conditions", () => {
+  it.each(["no number", "", "-1", "1.5", "null", "9007199254740992"])(
+    "rejects an invalid GitHub behind count %j",
+    async (output) => {
+      await expect(
+        commitsBehind({
+          root: "unused",
+          branch: "feat/garden",
+          base: "main",
+          head: "abc",
+          gh: async () => output,
+        }),
+      ).rejects.toThrow("invalid behind_by");
+    },
+  );
+
+  it.each([0, 2])(
+    "compares the encoded base and PR head through gh: %s",
+    async (behind) => {
+      expect(
+        await commitsBehind({
+          root: "unused",
+          branch: "feat/garden",
+          base: "release/next",
+          head: "abc",
+          gh: async (args) => {
+            expect(args).toEqual([
+              "api",
+              "repos/{owner}/{repo}/compare/release%2Fnext...abc?per_page=1",
+              "--jq",
+              ".behind_by",
+            ]);
+            return `${behind}\n`;
+          },
+        }),
+      ).toBe(behind);
+    },
+  );
   it("needs settled tasks, a merge, a clean worktree and a short summary", () => {
     const merged = facts({ merged: true });
     expect(closingGaps([task("a")], merged, 10)).toEqual([]);
@@ -265,6 +303,7 @@ describe("closing conditions", () => {
       state: "MERGED",
       url: "u",
       headRefOid: "c",
+      baseRefName: "main",
       isCrossRepository: false,
       statusCheckRollup: null,
     };
@@ -289,6 +328,7 @@ describe("closing conditions", () => {
       "feat/garden",
     );
     expect(result.map((entry) => entry.number)).toEqual([2, 1]);
+    expect(result[0]?.base).toBe("main");
     expect(result[0]?.checks.map((check) => check.result)).toEqual([
       "pending",
       "passed",

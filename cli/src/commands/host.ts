@@ -2,10 +2,12 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
+import { detectRepo, runGh } from "../board/github.js";
 import { type HostConfig, loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import type { BlockReason } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
+import { branchStatus, checkReasons } from "../host/merge.js";
 import { requirementFile, summaryFile } from "../host/prompts.js";
 import { openQuestions, questionKey } from "../host/rules.js";
 import {
@@ -24,6 +26,7 @@ import {
 } from "../host/state.js";
 import type { SupervisorTask } from "../host/supervisor.js";
 import { startDetached } from "../run/detached.js";
+import { samePath } from "../run/paths.js";
 import { PROJECT_ENV, RUN_ENV, selectRun } from "../run/select.js";
 import {
   git,
@@ -45,6 +48,7 @@ export interface HostStartOptions {
 /** What `fenrir host wait` prints: why the front has something to do. */
 export interface HostEvent {
   run: string;
+  title: string | null;
   state: "waiting-user" | "blocked" | "closed" | "stopped" | "interrupted";
   /** Tasks the user must decide. */
   questions: { task: string; title: string; text: string }[];
@@ -158,11 +162,29 @@ export async function hostStart(
       throw new Error(
         `Run "${run}" already exists. Choose a new id, or continue a managed run with fenrir host resume.`,
       );
-    const [open] = await openHosts(root);
-    if (open)
+    const open = await openHosts(root);
+    if (open.length >= config.max_open) {
+      if (config.max_open === 1)
+        throw new Error(
+          `Run "${open[0]}" still has an open host. One managed host runs per project: finish it, or fenrir host stop --run ${open[0]} --reason <text>.`,
+        );
       throw new Error(
-        `Run "${open}" still has an open host. One managed host runs per project: finish it, or fenrir host stop --run ${open} --reason <text>.`,
+        `Open hosts: ${open.join(", ")}. The host.max_open limit is ${config.max_open}. Finish one, or fenrir host stop --run <id> --reason <text>.`,
       );
+    }
+    for (const other of open) {
+      const host = await readHost(root, other);
+      if (
+        host &&
+        samePath(
+          join(root, ".worktree", host.branch),
+          join(root, ".worktree", options.branch),
+        )
+      )
+        throw new Error(
+          `Run "${other}" has an open host on branch "${options.branch}". Choose another branch.`,
+        );
+    }
   };
   const record = async (baseCommit: string, head: string) => {
     await requireFree();
@@ -227,6 +249,32 @@ async function managed(root: string, run: string): Promise<HostRecord> {
       `Run "${run}" has no managed host. Start one with fenrir host start.`,
     );
   return host;
+}
+
+export async function hostCheck(
+  options: { run: string },
+  cwd = process.cwd(),
+): Promise<{ message: string; code: 0 | 2 }> {
+  const root = await project(cwd);
+  const run = selectRun(root, options.run);
+  const host = await managed(root, run);
+  if (isFinished(host.state))
+    throw new Error(`The host of run "${run}" is ${host.state}.`);
+  const status = await branchStatus({
+    root,
+    ...host,
+    baseCommit: host.base_commit,
+    gh: (await detectRepo(root)) ? runGh(root) : null,
+  });
+  const reasons = checkReasons(status);
+  if (reasons.length > 0) return { message: reasons.join("\n"), code: 2 };
+  const pr = status.pr;
+  return {
+    message: pr
+      ? `Pull request #${pr.number} (${pr.url}), head ${pr.head}, base ${status.base}: ${pr.checks.length ? `${pr.checks.length} checks passed` : "GitHub reports no checks"}.`
+      : `Branch ${host.branch} is up to date with base ${host.base}.`,
+    code: 0,
+  };
 }
 
 export async function hostAnswer(
@@ -393,7 +441,8 @@ export async function hostWait(
   let staleSince: number | undefined;
   for (;;) {
     const host = await managed(root, run);
-    const questions = openQuestions(reduceTasks(await readEvents(root, run)));
+    const events = await readEvents(root, run);
+    const questions = openQuestions(reduceTasks(events));
     let state: HostEvent["state"] | undefined;
     if (FRONT_STATES.includes(host.state)) {
       // Between an answer and the host's next step there is nothing to ask.
@@ -409,6 +458,14 @@ export async function hostWait(
     if (state) {
       const event: HostEvent = {
         run,
+        title:
+          events
+            .flatMap((event) =>
+              event.type === "phase.marked" && event.title !== undefined
+                ? [event.title]
+                : [],
+            )
+            .at(-1) ?? null,
         state,
         questions: questions.map((task) => ({
           task: task.id,

@@ -10,6 +10,7 @@ const pullRequestsSchema = z.array(
     state: z.enum(["OPEN", "CLOSED", "MERGED"]),
     url: z.string(),
     headRefOid: z.string(),
+    baseRefName: z.string(),
     isCrossRepository: z.boolean(),
     statusCheckRollup: z
       .array(
@@ -30,6 +31,7 @@ export interface PullRequest {
   state: "OPEN" | "CLOSED" | "MERGED";
   url: string;
   head: string;
+  base: string;
   checks: { name: string; result: "pending" | "passed" | "failed" }[];
 }
 
@@ -72,7 +74,7 @@ export async function pullRequests(
       "--limit",
       "20",
       "--json",
-      "number,state,url,headRefOid,isCrossRepository,statusCheckRollup",
+      "number,state,url,headRefOid,baseRefName,isCrossRepository,statusCheckRollup",
     ],
     "",
   );
@@ -85,11 +87,109 @@ export async function pullRequests(
       state: pr.state,
       url: pr.url,
       head: pr.headRefOid,
+      base: pr.baseRefName,
       checks: (pr.statusCheckRollup ?? []).map((check) => ({
         name: check.name ?? check.context ?? "check",
         result: checkResult(check),
       })),
     }));
+}
+
+export interface BranchStatus extends MergeFacts {
+  base: string;
+  github: boolean;
+  behind: number | null;
+}
+
+/** Read outside the state lock: GitHub's comparison works without strict protection. */
+export async function branchStatus(
+  options: Parameters<typeof mergeFacts>[0],
+): Promise<BranchStatus> {
+  const facts = await mergeFacts(options);
+  const base = facts.pr?.base ?? options.base;
+  const behind =
+    options.gh && !facts.pr
+      ? null
+      : await commitsBehind({
+          root: options.root,
+          branch: options.branch,
+          base,
+          head: facts.pr?.head ?? facts.head,
+          gh: options.gh,
+        });
+  return { ...facts, base, github: options.gh !== null, behind };
+}
+
+/** Compare the current base with the PR head, or with the local branch without GitHub. */
+export async function commitsBehind(options: {
+  root: string;
+  branch: string;
+  base: string;
+  head: string;
+  gh: GhRunner | null;
+}): Promise<number> {
+  let output: string;
+  if (options.gh) {
+    output = await options.gh(
+      [
+        "api",
+        `repos/{owner}/{repo}/compare/${encodeURIComponent(options.base)}...${options.head}?per_page=1`,
+        "--jq",
+        ".behind_by",
+      ],
+      "",
+    );
+  } else {
+    output = (
+      await git(
+        "git",
+        ["rev-list", "--count", `${options.branch}..${options.base}`],
+        { cwd: options.root },
+      )
+    ).stdout;
+  }
+  if (
+    !/^\d+$/.test(output.trim()) ||
+    !Number.isSafeInteger(Number(output.trim()))
+  )
+    throw new Error(
+      `${options.gh ? "GitHub returned an invalid behind_by" : "Git returned an invalid behind"} count. Retry the check.`,
+    );
+  return Number(output.trim());
+}
+
+export function behindReason(behind: number, base: string): string {
+  return `The branch is ${behind} ${behind === 1 ? "commit" : "commits"} behind base ${base}. The host must merge the base into the branch, verify and push, and the checks must pass again.`;
+}
+
+/** Why the branch cannot be merged now; empty when it can. */
+export function checkReasons(status: BranchStatus): string[] {
+  const reasons: string[] = [];
+  const { pr } = status;
+  if (status.github) {
+    if (!pr) reasons.push("There is no pull request. Open one before merging.");
+    else {
+      if (pr.state !== "OPEN")
+        reasons.push(
+          `Pull request #${pr.number} is ${pr.state.toLowerCase()}.`,
+        );
+      if (pr.head !== status.head)
+        reasons.push(
+          `Pull request head ${pr.head} is not the branch's last commit ${status.head}. Push the branch.`,
+        );
+      for (const result of ["pending", "failed"] as const) {
+        const checks = pr.checks.filter((check) => check.result === result);
+        if (checks.length)
+          reasons.push(
+            `Checks ${result}: ${checks.map((check) => check.name).join(", ")}.`,
+          );
+      }
+    }
+  }
+  if (status.behind) reasons.push(behindReason(status.behind, status.base));
+  if (status.dirty)
+    reasons.push("The feature worktree has uncommitted changes.");
+  return reasons;
 }
 
 async function succeeds(root: string, args: string[]): Promise<boolean> {

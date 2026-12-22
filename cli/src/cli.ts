@@ -6,6 +6,7 @@ import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
 import {
   hostAnswer,
+  hostCheck,
   hostResume,
   hostStart,
   hostStop,
@@ -73,6 +74,16 @@ program
 const host = program
   .command("host")
   .description("Start, follow and close the managed host of a run");
+
+host
+  .command("check")
+  .description("Check the run's branch before merging")
+  .requiredOption("--run <id>", "Run id")
+  .action(async (options) => {
+    const result = await hostCheck(options);
+    console.log(result.message);
+    process.exitCode = result.code;
+  });
 
 host
   .command("start")

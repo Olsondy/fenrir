@@ -379,6 +379,28 @@ describe("loadConfig", () => {
     ).toBe(false);
   });
 
+  it("defaults to one open host and accepts two", () => {
+    const host = { kind: "claude", launch_args: [] };
+    expect(configSchema.parse({ ...validConfig(), host }).host?.max_open).toBe(
+      1,
+    );
+    expect(
+      configSchema.parse({ ...validConfig(), host: { ...host, max_open: 2 } })
+        .host?.max_open,
+    ).toBe(2);
+  });
+
+  it.each([0, 1.5, 11])(
+    "rejects host.max_open %s at its field path",
+    (max_open) => {
+      const result = configSchema.safeParse({
+        ...validConfig(),
+        host: { kind: "claude", launch_args: [], max_open },
+      });
+      expect(result.error?.issues[0]?.path).toEqual(["host", "max_open"]);
+    },
+  );
+
   it.each(["", "null", "[]"])(
     "rejects an empty or non-object document (%j)",
     async (source) => {

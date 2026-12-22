@@ -15,7 +15,7 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
-import { readHost } from "../host/state.js";
+import { openHosts, readHost } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
@@ -267,6 +267,14 @@ export async function dispatch(
   const adapter = getAdapter(role.kind, config);
   const worktree = await validateBranch(root, options.branch);
   const readState = async () => {
+    for (const other of await openHosts(root)) {
+      if (other === id) continue;
+      const host = await readHost(root, other);
+      if (host && samePath(join(root, ".worktree", host.branch), worktree))
+        throw new Error(
+          `Run "${other}" has an open host on branch "${options.branch}". Choose another branch.`,
+        );
+    }
     // Again under the lock: `fenrir host start` may have taken the run meanwhile.
     await requireSignOff(root, id, options.role, config.plan_partner);
     return readDispatchState(root, id, options, role.kind, worktree);
