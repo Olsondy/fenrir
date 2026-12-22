@@ -46,5 +46,5 @@ Flow rules for a host session, to copy into your own global agent rules and adap
 
 - Give a worker only self-contained modules with a fixed interface (backend, algorithms, data processing, performance work). The host writes fixes from review, changes of a few dozen lines, and features that need back-and-forth on an interface.
 - The worker sees only its task and its worktree: put the interface, acceptance criteria and every sibling place that must change together into the task.
-- The host installs dependencies, runs networked tests, commits and pushes. After the worker returns, read its diff and run the tests yourself.
+- The host installs dependencies, runs networked tests, commits and pushes. After the worker returns, read its diff and verify it yourself, with the test runs in a subagent when your tool has one.
 - For a large plan, write your own and have a second vendor write one independently, given only the requirement and necessary background, never your draft or leanings. Merge them: where they disagree, code and data decide; verify what the partner marks as a guess. Show the user one merged plan stating what both agreed on, what was adopted from the partner, what was rejected and why, and lay out unresolved disagreements as they are for the user to decide.
