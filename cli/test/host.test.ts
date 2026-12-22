@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
+import { dispatch } from "../src/commands/dispatch.js";
 import {
   type HostEvent,
   hostAnswer,
@@ -26,8 +27,10 @@ import {
 } from "../src/commands/host.js";
 import { watch } from "../src/commands/watch.js";
 import { readEvents } from "../src/events/log.js";
-import { readHost, supervisorAlive } from "../src/host/state.js";
-import { readRunOrEmpty } from "../src/run/store.js";
+import { readHost, supervisorAlive, writeHost } from "../src/host/state.js";
+import { PROJECT_ENV, RUN_ENV } from "../src/run/select.js";
+import { readRunOrEmpty, withRunLock, writeRun } from "../src/run/store.js";
+import { holdWorktrees } from "./helpers/slow-worktree.js";
 import { within, withinSeconds } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
@@ -61,6 +64,9 @@ describe("a managed host, from start to close", () => {
         fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
       ]),
     );
+    // The suite may itself run in a managed host's session, which may not start hosts.
+    vi.stubEnv(RUN_ENV, undefined);
+    vi.stubEnv(PROJECT_ENV, undefined);
     vi.stubEnv("FENRIR_HOST_POLL_MS", "50");
     vi.stubEnv("CLAUDECODE", "1");
   });
@@ -96,6 +102,11 @@ describe("a managed host, from start to close", () => {
       stringify({
         roles: {
           worker: {
+            kind: "codex",
+            instructions: "worker.md",
+            launch_args: launchArgs,
+          },
+          builder: {
             kind: "codex",
             instructions: "worker.md",
             launch_args: launchArgs,
@@ -217,6 +228,78 @@ describe("a managed host, from start to close", () => {
       root,
     );
     await hostStop({ run: "orchard", reason: "test over" }, root);
+  });
+
+  it("prepares the worktree without the state lock, and still starts one host", async () => {
+    const held = await holdWorktrees(root, "task");
+    try {
+      const first = start("work");
+      await held.task.started();
+      await withRunLock(root, async () => {
+        expect(await readHost(root, "garden")).toBeNull();
+      });
+      const second = expect(
+        hostStart(
+          { run: "orchard", branch: "feat/b", promptFile: "requirement.txt" },
+          root,
+        ),
+      ).rejects.toThrow('Run "garden" still has an open host');
+      await held.task.release();
+      await first;
+      await second;
+      expect(await readHost(root, "orchard")).toBeNull();
+    } finally {
+      await held.task.release();
+    }
+  });
+
+  it("checks the sign-off again after the preparation", async () => {
+    await start("work");
+    const host = await readHost(root, "garden");
+    if (!host) throw new Error("The host was not recorded.");
+    const held = await holdWorktrees(root, "early");
+    try {
+      const pending = expect(
+        dispatch(
+          {
+            run: "orchard",
+            role: "builder",
+            branch: "feat/early",
+            promptFile: "requirement.txt",
+          },
+          root,
+        ),
+      ).rejects.toThrow('Run "orchard" is not in the build phase');
+      // The preparation has begun, so the checks before it found no host.
+      await held.early.started();
+      await mkdir(join(root, ".fenrir/runs/orchard"), { recursive: true });
+      await withRunLock(root, () =>
+        writeHost(root, { ...host, run: "orchard", state: "stopped" }),
+      );
+      await held.early.release();
+      await pending;
+      expect((await readRunOrEmpty(root, "orchard")).agents).toEqual([]);
+    } finally {
+      await held.early.release();
+    }
+  });
+
+  it("refuses a run id that was taken during the preparation", async () => {
+    const held = await holdWorktrees(root, "task");
+    try {
+      const pending = expect(start("work")).rejects.toThrow(
+        'Run "garden" already exists',
+      );
+      await held.task.started();
+      await withRunLock(root, () =>
+        writeRun(root, { id: "garden", agents: [] }),
+      );
+      await held.task.release();
+      await pending;
+      expect(await readHost(root, "garden")).toBeNull();
+    } finally {
+      await held.task.release();
+    }
   });
 
   it("blocks when the preflight fails, and checks again on resume", async () => {

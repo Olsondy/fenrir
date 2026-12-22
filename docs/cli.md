@@ -221,7 +221,8 @@ Run state is always stored under the main checkout:
   roles/               # optional project role packets
   runs/
     .current-run
-    .state.lock/
+    .dispatch.lock       # while a worktree is prepared
+    .state.lock/         # while state is read or written
     <run-id>/
       run.json
       events.jsonl
@@ -230,7 +231,7 @@ Run state is always stored under the main checkout:
       messages/<agent>-<attempt>.sent.txt  # what the attempt was sent
 ```
 
-Names starting with `.` are never run ids, so the pointer and the lock are not
+Names starting with `.` are never run ids, so the pointer and the locks are not
 listed as runs. Whether `.fenrir/` is committed is the project's choice; fenrir
 writes no ignore rules. A project that shares its configuration but not its runs
 ignores `.fenrir/runs/`; ignoring all of `.fenrir/` keeps the configuration local
@@ -258,8 +259,23 @@ State writers serialize through `.fenrir/runs/.state.lock` and replace JSON file
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
 `readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
 Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
+The state lock is held only for short reads and writes, never while git runs.
 If a writer is forcibly killed while holding the lock, later writes fail
 after 10 seconds with instructions to remove the abandoned lock.
+
+`dispatch` and `host start` prepare worktrees one at a time under a second lock,
+`.fenrir/runs/.dispatch.lock` (`withDispatchLock`). They check the state, release
+the state lock while git works, then check the state again before they record the
+agent or host. If the state no longer allows it, the command fails without a
+record; a worktree it has created stays and is reused by the next attempt. The
+order is dispatch lock, then state lock; never take the dispatch lock while
+holding the state lock.
+
+`.dispatch.lock` is a file with its owner's process id. Another dispatch waits up
+to 5 minutes for a running owner. If the owner was killed, the next dispatch or
+host start fails at once and names the file. To recover from either abandoned
+lock, make sure that no fenrir command is using it, remove the path named in the
+message (`.state.lock` is a directory, `.dispatch.lock` a file) and retry.
 
 `.fenrir/` is fenrir's working state, like an editor's or agent's own
 directory in a project. fenrir writes no Git ignore rules: whether `.fenrir/` is
