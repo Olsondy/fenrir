@@ -148,7 +148,9 @@ function MessageCard({
       <div class="bubble">
         <header>
           <b>{displayName(m.from, t)}</b>
+          {m.kind && m.from !== "host" && <span class="vendor">{m.kind}</span>}
           <span class="to">→ {displayName(m.to, t)}</span>
+          {m.kind && m.from === "host" && <span class="vendor">{m.kind}</span>}
           {m.status && (
             <StatusToken status={m.status} label={t(`task.${m.status}`)} />
           )}
@@ -223,6 +225,7 @@ function Working({
       <Face who={lane.role} roles={roles} />
       <span class="bubble">
         <b>{lane.role}</b>
+        <span class="vendor">{lane.kind}</span>
         <span class="doing" title={activity?.summary}>
           {activity ? (
             <>
