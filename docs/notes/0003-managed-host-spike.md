@@ -30,3 +30,23 @@ In the fourth attempt the rewritten form was allowed as well, and nothing was de
 ## Not covered
 
 Both requirements were small. The user's answers were simulated. The merge was local, without a pull request or CI. No host code, subagents or UI prototype were involved, and no host other than Claude Code was tried.
+
+## Trial of the implementation
+
+The same day, the implementation of ADR 0009 ran two requirements in a row in another throwaway repository, again with Claude Sonnet 5.5 as the host and simulated answers. The host now carries the full fenrir skill, so it starts larger than in the spike.
+
+| | First run | Second run |
+| --- | --- | --- |
+| Context with the requirement, first call | 21.7k tokens | 21.7k tokens |
+| Context at the end | 38.8k tokens | 35.6k tokens |
+| Host turns | 9, three of them after a block | 5 |
+| Host cost as Claude Code reports it | $0.34 | $0.26 |
+
+- The second host read only the first run's `summary.md`.
+- The preflight named the missing shell, then the rewritten `git` commands. A refused test command ended in `blocked`. Each time `fenrir host resume` continued after the configuration was fixed.
+- In the first run the host wrote the code itself; in the second a worker did.
+
+It also showed two defects, both fixed with a guard:
+
+- The detached supervisor started `git` without hiding its window, so console windows kept opening on the desktop. All child processes now hide their window, and a test checks the source for it.
+- The second host saw no open decision and signed off its own plan. `fenrir mark build` and dispatches now need the user's answer in a managed run. A repeat with a similar requirement stopped at the sign-off.
