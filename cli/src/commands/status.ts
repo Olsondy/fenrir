@@ -1,7 +1,13 @@
 import { readEvents } from "../events/log.js";
 import type { TokenUsage } from "../events/schema.js";
 import { reduceTasks, type Task } from "../events/tasks.js";
-import { attemptKey, attemptUsage, sumUsage } from "../events/usage.js";
+import {
+  attemptKey,
+  attemptUsage,
+  hostUsage,
+  sumUsage,
+} from "../events/usage.js";
+import { type HostRecord, readHost } from "../host/state.js";
 import {
   currentRun,
   isMissingRun,
@@ -43,6 +49,13 @@ export function usageLine(total: TokenUsage | null): string[] {
   return text === "-" ? [] : [`Usage: ${text}`];
 }
 
+function hostLine(host: HostRecord | null): string[] {
+  if (!host) return [];
+  return [
+    `Host: ${host.state}, ${host.turns} turns${host.note ? `: ${host.note}` : ""}`,
+  ];
+}
+
 function taskTable(tasks: Task[]): string[] {
   if (tasks.length === 0) return [];
   return [
@@ -78,13 +91,16 @@ export async function status(
     if (isMissingRun(error) && events.length > 0) return { id, agents: [] };
     throw error;
   });
+  const host = await readHost(root, id);
   const tasks = reduceTasks(events);
   const usageByAttempt = attemptUsage(events);
-  const total = sumUsage(
-    [...usageByAttempt.values()].flatMap((entry) =>
+  const hosted = hostUsage(events);
+  const total = sumUsage([
+    ...[...usageByAttempt.values()].flatMap((entry) =>
       entry.usage ? [entry.usage] : [],
     ),
-  );
+    ...(hosted ? [hosted] : []),
+  ]);
   const agents = run.agents.map((agent) => {
     const reported = usageByAttempt.get(
       attemptKey(agent.name, agent.attempt ?? 1),
@@ -106,6 +122,11 @@ export async function status(
       run: id,
       agents,
       ...(total ? { usage: total } : {}),
+      ...(host
+        ? {
+            host: { state: host.state, turns: host.turns, note: host.note },
+          }
+        : {}),
       ...(tasks.length > 0 ? { tasks } : {}),
     });
   }
@@ -123,6 +144,7 @@ export async function status(
   ];
   return [
     `Run: ${id}`,
+    ...hostLine(host),
     columns.map(([title]) => title).join("\t"),
     ...agents.map((agent) => columns.map(([, cell]) => cell(agent)).join("\t")),
     ...usageLine(total),

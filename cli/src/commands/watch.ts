@@ -3,8 +3,9 @@ import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { appendEvent } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
+import { isManaged } from "../host/state.js";
+import { selectRun } from "../run/select.js";
 import {
-  currentRun,
   projectPaths,
   RunLockTimeoutError,
   readRun,
@@ -39,6 +40,22 @@ export async function watch(
   options: WatchOptions,
   cwd = process.cwd(),
 ): Promise<WatchResult> {
+  const { root } = await projectPaths(cwd);
+  const id = selectRun(root, options.run);
+  if (await isManaged(root, id)) {
+    throw new Error(
+      `Run "${id}" has a managed host, and each agent exit is reported once. The host ends its turn and is woken; to follow the run, use fenrir host wait --run ${id}.`,
+    );
+  }
+  return watchRun(root, id, options);
+}
+
+/** Waits for the next agent exit of a run and marks it reported. */
+export async function watchRun(
+  root: string,
+  id: string,
+  options: Pick<WatchOptions, "timeout">,
+): Promise<WatchResult> {
   const seconds =
     options.timeout === undefined ? undefined : Number(options.timeout);
   if (
@@ -51,11 +68,6 @@ export async function watch(
   }
   const deadline =
     seconds === undefined ? Infinity : performance.now() + seconds * 1000;
-  const { root } = await projectPaths(cwd);
-  const id = options.run ?? (await currentRun(root));
-  if (!id) {
-    return { message: "No runs yet. Start one with fenrir dispatch.", code: 0 };
-  }
   // Older run records have no monitor pid. Give their monitor time to commit
   // completion after the vendor process disappears before recovering the record.
   const missingSince = new Map<string, number>();

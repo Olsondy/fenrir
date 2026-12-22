@@ -285,6 +285,7 @@ export function buildSpecDetail(
       waiting,
       updated_at: spec.updated_at,
       phase: null,
+      host: null,
       active_agents: 0,
       lanes: 0,
       warnings: [],

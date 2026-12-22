@@ -607,15 +607,43 @@ describe("task and mark commands", () => {
     expect(build).not.toHaveProperty("title");
   });
 
-  it("uses the current run and fails clearly without one", async () => {
-    await expect(mark("plan", {}, root)).rejects.toThrow("--run");
+  it("writes only to a named run, also when a current run exists", async () => {
     await mkdir(join(root, ".fenrir"), { recursive: true });
     await writeFile(join(root, ".fenrir/current-run"), "current\n");
-    await mark("build", {}, root);
-    expect((await readEvents(root, "current"))[0]).toMatchObject({
-      run: "current",
-      phase: "build",
-    });
+    await expect(mark("plan", {}, root)).rejects.toThrow("--run");
+    await expect(
+      taskAdd("card", { title: "Card", owner: "host" }, root),
+    ).rejects.toThrow("--run");
+    expect(await readEvents(root, "current")).toEqual([]);
+  });
+
+  it("refuses the merge phase until a fix is reviewed or the user decides", async () => {
+    const run = "fix";
+    const add = (task: string, owner: string, after: string[] = []) =>
+      taskAdd(task, { run, title: task, owner, after }, root);
+    const done = (task: string, verdict?: string) =>
+      taskSet(
+        task,
+        "done",
+        { run, note: "note", ...(verdict ? { verdict } : {}) },
+        root,
+      );
+    await add("review-1", "host");
+    await done("review-1", "needs_changes");
+    await expect(mark("merge", { run }, root)).rejects.toThrow("review-1");
+    // An unrelated answer from the user is no decision about the review.
+    await add("signoff", "user");
+    await done("signoff");
+    await expect(mark("merge", { run }, root)).rejects.toThrow("review-1");
+    await add("review-2", "host", ["review-1"]);
+    await done("review-2", "passed");
+    await mark("merge", { run }, root);
+    await add("review-3", "host");
+    await done("review-3", "needs_changes");
+    await expect(mark("merge", { run }, root)).rejects.toThrow("review-3");
+    await add("decide", "user", ["review-3"]);
+    await done("decide");
+    await mark("merge", { run }, root);
   });
 
   it("leaves status unchanged for runs without tasks", async () => {

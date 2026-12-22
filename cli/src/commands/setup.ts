@@ -20,7 +20,7 @@ import {
 } from "../config/index.js";
 import { samePath } from "../run/paths.js";
 import { atomicWrite, projectPaths } from "../run/store.js";
-import { draftConfig } from "../setup/draft.js";
+import { draftConfig, draftHost } from "../setup/draft.js";
 import { applyMigration, planMigration } from "../setup/migrate.js";
 import {
   checkInstalledSkills,
@@ -35,6 +35,8 @@ export interface SetupOptions {
   dryRun?: boolean;
   skillsOnly?: boolean;
   configOnly?: boolean;
+  /** Also draft a managed host section. */
+  host?: boolean;
 }
 
 export interface SetupIO {
@@ -305,6 +307,40 @@ class Setup {
     else await this.draft(root);
   }
 
+  /** Appends a managed host section; the rest of the file stays as written. */
+  async host(cwd: string): Promise<void> {
+    let root: string;
+    let loaded: Awaited<ReturnType<typeof loadConfigWithMeta>>;
+    try {
+      root = (await projectPaths(cwd)).root;
+      loaded = await loadConfigWithMeta(root);
+    } catch (error) {
+      // A dry run or a declined draft leaves no file to add to.
+      this.io.out(
+        `warn host: not added: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return;
+    }
+    if (loaded.config.host) {
+      this.io.out("ok host: the configuration already has a host section.");
+      return;
+    }
+    const section = draftHost(loaded.config.verification);
+    if (Object.keys(loaded.config.verification).length === 0)
+      this.io.out(
+        "warn host: no verification commands are configured, so the host may not run any tests. Allow them in host.launch_args.",
+      );
+    this.io.out(`plan host: add to ${CONFIG_PATH}`);
+    this.io.out(indent(section));
+    const decision = await this.decide("Add this managed host section?");
+    this.report("host", decision);
+    if (decision !== "apply") return;
+    const text = await readFile(loaded.path, "utf8");
+    await atomicWrite(loaded.path, `${text.trimEnd()}\n\n${section}`);
+    await loadConfigWithMeta(root);
+    this.io.out("ok host: added.");
+  }
+
   async migrate(root: string): Promise<void> {
     let plan: Awaited<ReturnType<typeof planMigration>>;
     try {
@@ -391,7 +427,10 @@ export async function setup(
     await run.skills();
     await run.claude(cwd);
   }
-  if (!options.skillsOnly) await run.project(cwd);
+  if (!options.skillsOnly) {
+    await run.project(cwd);
+    if (options.host) await run.host(cwd);
+  }
   if (run.needsConsent)
     io.out("Rerun with --yes to apply, or --dry-run to preview.");
   return { exitCode: run.exitCode };

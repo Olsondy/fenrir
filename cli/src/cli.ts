@@ -3,6 +3,13 @@ import { Command, CommanderError } from "commander";
 import { board, exportBoard } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
 import { doctor, formatDoctor } from "./commands/doctor.js";
+import {
+  hostAnswer,
+  hostResume,
+  hostStart,
+  hostStop,
+  hostWait,
+} from "./commands/host.js";
 import { setup } from "./commands/setup.js";
 import { status } from "./commands/status.js";
 import { mark, taskAdd, taskSet } from "./commands/task.js";
@@ -21,6 +28,7 @@ program
   .option("--dry-run", "Preview changes without writing")
   .option("--skills-only", "Only install skills")
   .option("--config-only", "Only create project configuration")
+  .option("--host", "Add a managed host section to the configuration")
   .action(async (options) => {
     const result = await setup(options);
     process.exitCode = result.exitCode;
@@ -32,7 +40,7 @@ program
   .requiredOption("--role <role>", "Configured role")
   .requiredOption("--branch <branch>", "Worktree branch")
   .requiredOption("--prompt-file <file>", "Task prompt file")
-  .option("--run <id>", "Run id (defaults to the current run)")
+  .requiredOption("--run <id>", "Run id")
   .option("--resume <agent>", "Resume a finished agent in this run")
   .option("--task <id>", "Task this attempt works on (see fenrir task add)")
   .option(
@@ -51,7 +59,7 @@ program
 program
   .command("watch")
   .description("Wait for an agent to exit and print one event")
-  .option("--run <id>", "Run id (defaults to the current run)")
+  .requiredOption("--run <id>", "Run id")
   .option("--timeout <s>", "Maximum wait in seconds (non-negative)")
   .action(async (options) => {
     const result = await watch(options);
@@ -60,6 +68,54 @@ program
     else console.error(result.message);
     process.exitCode = result.code;
   });
+
+const host = program
+  .command("host")
+  .description("Start, follow and close the managed host of a run");
+
+host
+  .command("start")
+  .description("Start the host of a new run in a session of its own")
+  .requiredOption("--run <id>", "New run id")
+  .requiredOption("--branch <branch>", "Feature branch of the run")
+  .requiredOption("--prompt-file <file>", "The requirement")
+  .option("--after-run <id>", "Finished run whose summary the host reads")
+  .action(async (options) => console.log(await hostStart(options)));
+
+host
+  .command("wait")
+  .description(
+    "Wait until the host needs the user, is blocked or is closed, and print one event",
+  )
+  .requiredOption("--run <id>", "Run id")
+  .option("--timeout <s>", "Maximum wait in seconds (non-negative)")
+  .action(async (options) => {
+    const result = await hostWait(options);
+    if (result.code === 3) console.error(result.message);
+    else console.log(result.message);
+    process.exitCode = result.code;
+  });
+
+host
+  .command("answer")
+  .description("Pass the user's answer to a waiting task")
+  .requiredOption("--run <id>", "Run id")
+  .requiredOption("--task <id>", "Task that waits for the user")
+  .requiredOption("--file <file>", "The user's words")
+  .action(async (options) => console.log(await hostAnswer(options)));
+
+host
+  .command("resume")
+  .description("Continue a blocked or interrupted host in its session")
+  .requiredOption("--run <id>", "Run id")
+  .action(async (options) => console.log(await hostResume(options)));
+
+host
+  .command("stop")
+  .description("Close the host without the closing checks")
+  .requiredOption("--run <id>", "Run id")
+  .requiredOption("--reason <text>", "Why the run is abandoned")
+  .action(async (options) => console.log(await hostStop(options)));
 
 const collect = (value: string, previous: string[]) => [...previous, value];
 const task = program
@@ -77,7 +133,7 @@ task
     collect,
     [],
   )
-  .option("--run <id>", "Run id (defaults to the current run)")
+  .requiredOption("--run <id>", "Run id")
   .action(async (id: string, options) =>
     console.log(await taskAdd(id, options)),
   );
@@ -97,7 +153,7 @@ task
     "Review outcome for done: passed or needs_changes",
   )
   .option("--by <task>", "Registered task sending this task back (rework only)")
-  .option("--run <id>", "Run id (defaults to the current run)")
+  .requiredOption("--run <id>", "Run id")
   .action(async (id: string, value: string, options) =>
     console.log(await taskSet(id, value, options)),
   );
@@ -115,7 +171,7 @@ program
     [],
   )
   .option("--title <text>", "The requirement's title for the tracking board")
-  .option("--run <id>", "Run id (defaults to the current run)")
+  .requiredOption("--run <id>", "Run id")
   .action(async (phase: string, options) =>
     console.log(await mark(phase, options)),
   );

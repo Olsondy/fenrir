@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentKindSchema } from "../config/index.js";
+import { agentKindSchema } from "../config/schema.js";
 
 export const taskStatusSchema = z.enum([
   "planned",
@@ -56,6 +56,17 @@ export const tokenUsageSchema = z
     message: "Usage must include at least one field.",
   });
 export type TokenUsage = z.infer<typeof tokenUsageSchema>;
+
+/** Why a managed host stopped and an answer from the user cannot help. */
+export const blockReasonSchema = z.enum([
+  "preflight",
+  "permission",
+  "no-progress",
+  "max-turns",
+  "turn-failed",
+  "error",
+]);
+export type BlockReason = z.infer<typeof blockReasonSchema>;
 
 const envelope = { at: z.iso.datetime(), run: z.string() };
 const cli = { ...envelope, source: z.literal("cli") };
@@ -173,6 +184,40 @@ export const eventSchema = z.discriminatedUnion("type", [
     title: z.string().trim().min(1).optional(),
     /** GitHub issues this run works on; the latest record that names any wins. */
     issues: z.array(z.number().int().positive()).min(1).optional(),
+  }),
+  /** The managed host (ADR 0009): fenrir started it, or continues it after a block. */
+  z.object({
+    ...cli,
+    type: z.literal("host.started"),
+    branch: z.string(),
+    resumed: z.boolean(),
+  }),
+  z.object({
+    ...cli,
+    type: z.literal("host.turn_started"),
+    turn: z.number().int().positive(),
+  }),
+  z.object({
+    ...cli,
+    type: z.literal("host.turn_ended"),
+    turn: z.number().int().positive(),
+    status: z.enum(["succeeded", "failed"]),
+    model: z.string().min(1).optional(),
+    /** This turn's tokens and cost; the context as the turn left it. */
+    usage: tokenUsageSchema.optional(),
+  }),
+  z.object({
+    ...cli,
+    type: z.literal("host.blocked"),
+    reason: blockReasonSchema,
+    note: z.string(),
+  }),
+  z.object({
+    ...cli,
+    type: z.literal("host.closed"),
+    /** `done` passed the closing checks; `stopped` skipped them on request. */
+    status: z.enum(["done", "stopped"]),
+    note: z.string().optional(),
   }),
 ]);
 

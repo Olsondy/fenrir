@@ -6,7 +6,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { agentKindSchema } from "../config/index.js";
+import { agentKindSchema } from "../config/schema.js";
 import { isInside, nativePath } from "./paths.js";
 
 export const git = promisify(execFile);

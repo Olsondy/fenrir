@@ -1,6 +1,6 @@
 # ADR 0009: fenrir can start and close the host
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (the host is the user's own session)
 
@@ -16,7 +16,7 @@ A spike let a script own the host's session ([note 0003](../notes/0003-managed-h
 
 - **Front**: the conversation the user has open. It starts a run, reports progress, passes questions to the user and passes the answers back. It does no work on the run.
 - **Managed host**: a headless session that belongs to one run and does what the fenrir skill asks of the host.
-- **Supervisor**: a background process of the fenrir CLI, without a model. It starts the host, wakes it, and closes it by the rules below.
+- **Supervisor**: a background process of the fenrir CLI, without a model. It starts the host, wakes it, and closes it by the rules below. It exits while only the user can continue the run.
 
 The host works in turns. It ends its turn whenever it has to wait, and no host process exists until the supervisor resumes the session. Closing a host means that its session is never resumed again.
 
@@ -59,7 +59,7 @@ The supervisor checks all of these itself:
 
 1. Every task is `done` or `dropped`, and at least one is `done`.
 2. The run's branch is merged: its pull request is merged on GitHub and contains the branch's last commit. Without a GitHub remote, the base branch contains that commit.
-3. No agent of the run is running or unreported.
+3. No agent of the run is running or unreported, and the feature worktree has no uncommitted changes.
 4. `summary.md` exists in the run directory and has at most 6000 characters: what changed, public interfaces, decisions, open points.
 
 A host is closed per run, not per ADR. An ADR may need several runs, and one session for all of them would grow again.

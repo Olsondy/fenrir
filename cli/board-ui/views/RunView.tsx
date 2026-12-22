@@ -16,7 +16,7 @@ import {
   readDockPref,
   writeDockPref,
 } from "../lib/dock.js";
-import { ago } from "../lib/format.js";
+import { ago, money, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
@@ -225,6 +225,22 @@ export function RunView({
                 </span>
               </span>
             )}
+            {sum.host && (
+              <span
+                class="progress"
+                title={t("hostFacts", { turns: sum.host.turns })}
+              >
+                {[
+                  t(`host.${sum.host.state}`),
+                  sum.host.context_used === null
+                    ? null
+                    : tokens(sum.host.context_used),
+                  sum.host.usage?.cost ? money(sum.host.usage.cost) : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
             <Tools />
           </div>
           {d.phases.length > 0 && (
@@ -251,6 +267,11 @@ export function RunView({
                   {w.title}
                 </button>
               ))}
+            </div>
+          )}
+          {sum.host?.state === "blocked" && (
+            <div class="warn" role="status">
+              {t("host.blocked")}: {sum.host.note}
             </div>
           )}
           {sum.warnings.map((w) => (

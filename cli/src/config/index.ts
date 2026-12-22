@@ -16,6 +16,7 @@ export {
   type BuiltinRolePacket,
   configSchema,
   type FenrirConfig,
+  type HostConfig,
   modelNameSchema,
   setsModel,
 } from "./schema.js";

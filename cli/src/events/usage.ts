@@ -91,3 +91,14 @@ export function usageBaseline(
   });
   return sumUsage(earlier) ?? undefined;
 }
+
+/** Tokens and cost of a managed host, added over its turns; undefined without any. */
+export function hostUsage(events: readonly RunEvent[]): RunUsage | undefined {
+  return (
+    sumUsage(
+      events.flatMap((event) =>
+        event.type === "host.turn_ended" && event.usage ? [event.usage] : [],
+      ),
+    ) ?? undefined
+  );
+}

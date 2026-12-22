@@ -164,9 +164,10 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       }
     }
 
-    for (const kind of new Set(
-      Object.values(config.roles).map((role) => role.kind),
-    )) {
+    for (const kind of new Set([
+      ...Object.values(config.roles).map((role) => role.kind),
+      ...(config.host ? [config.host.kind] : []),
+    ])) {
       const configured = config.agents[kind].command;
       const command = isRelativeCommandPath(configured)
         ? resolve(root, configured)

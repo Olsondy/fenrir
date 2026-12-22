@@ -219,6 +219,62 @@ function fixture(): RunEvent[] {
 }
 
 describe("board model", () => {
+  it("shows a managed host, counts its usage, and asks for a blocked one", () => {
+    const usage = (amount: number, context: number) => ({
+      input_tokens: context,
+      context_used: context,
+      cost: { amount, currency: "USD" },
+    });
+    const cli = { source: "cli" } as const;
+    const events = [
+      event(1, {
+        ...cli,
+        type: "host.started",
+        branch: "feat/garden",
+        resumed: false,
+      }),
+      event(2, { ...cli, type: "host.turn_started", turn: 1 }),
+      event(3, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        usage: usage(0.1, 1000),
+      }),
+      event(4, { ...cli, type: "host.turn_started", turn: 2 }),
+      event(5, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 2,
+        status: "succeeded",
+        usage: usage(0.2, 1500),
+      }),
+      event(6, {
+        ...cli,
+        type: "host.blocked",
+        reason: "permission",
+        note: "Not permitted: pnpm test",
+      }),
+    ];
+    const at4 = buildRunDetail(snapshot(events), { until: 4 }).summary;
+    expect(at4).toMatchObject({ status: "active", host: { state: "working" } });
+    const {
+      host,
+      status,
+      usage: total,
+    } = buildRunDetail(snapshot(events)).summary;
+    expect(status).toBe("waiting-user");
+    expect(host).toMatchObject({
+      state: "blocked",
+      note: "Not permitted: pnpm test",
+      turns: 2,
+      context_used: 1500,
+    });
+    expect(host?.usage?.cost?.amount).toBeCloseTo(0.3);
+    expect(total?.input_tokens).toBe(2500);
+    expect(buildRunDetail(snapshot([])).summary.host).toBeNull();
+  });
+
   it("limits verdicts and send-backs to replay state and retains registration order", () => {
     const rework = (second: number, task: string, by: string) =>
       event(second, {

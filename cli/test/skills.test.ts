@@ -26,7 +26,7 @@ const skillFiles = readdirSync(skillsDir)
   .map((name) => join(skillsDir, name, "SKILL.md"))
   .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
 
-/** CLI commands the skill may name; `task` has subcommands. */
+/** CLI commands the skill may name; `task` and `host` have subcommands. */
 const commands = [
   "dispatch",
   "watch",
@@ -37,6 +37,11 @@ const commands = [
   "setup",
   "task add",
   "task set",
+  "host start",
+  "host wait",
+  "host answer",
+  "host resume",
+  "host stop",
 ];
 
 function helpFlags(command: string): Set<string> {
@@ -60,8 +65,8 @@ function skillUses() {
       let command = line[1] ?? "";
       let rest = line[2] ?? "";
       const sub = /^ ([a-z]+)/.exec(rest);
-      if (command === "task" && sub) {
-        command = `task ${sub[1]}`;
+      if ((command === "task" || command === "host") && sub) {
+        command = `${command} ${sub[1]}`;
         rest = rest.slice(sub[0].length);
       }
       uses.push({

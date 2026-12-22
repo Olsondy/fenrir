@@ -2,7 +2,7 @@
 // Node and zod runtime imports: type-only imports from Node-side modules are fine.
 import type { RunEvent, TaskStatus } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
-import { sumUsage } from "../events/usage.js";
+import { hostUsage, sumUsage } from "../events/usage.js";
 import { agentWorktree, relativeText } from "./relative.js";
 import { buildTalk } from "./talk.js";
 import {
@@ -12,6 +12,7 @@ import {
   type Decision,
   type FlowStep,
   laneActivityLimit,
+  type ManagedHost,
   type PhaseEntry,
   type ReplayLog,
   type ReworkRecord,
@@ -495,19 +496,23 @@ export function buildRunDetail(
   const merged = tasks.some(
     (task) => task.id === "merge" && task.status === "done",
   );
+  const host = managedHost(events);
+  // A blocked host needs the user as much as a question does.
   const status: RunStatus =
-    counts.waiting_user > 0
-      ? "waiting-user"
-      : activeAgents > 0 || counts.running > 0
-        ? "active"
-        : merged
-          ? "done"
-          : counts.failed > 0
-            ? "failed"
-            : (counts.total > 0 && counts.done === counts.total) ||
-                (tasks.length === 0 && lanes.length > 0 && activeAgents === 0)
-              ? "done"
-              : "idle";
+    host?.state === "stopped"
+      ? "idle"
+      : counts.waiting_user > 0 || host?.state === "blocked"
+        ? "waiting-user"
+        : activeAgents > 0 || counts.running > 0 || host?.state === "working"
+          ? "active"
+          : merged
+            ? "done"
+            : counts.failed > 0
+              ? "failed"
+              : (counts.total > 0 && counts.done === counts.total) ||
+                  (tasks.length === 0 && lanes.length > 0 && activeAgents === 0)
+                ? "done"
+                : "idle";
   const agentTimes =
     snapshot.run?.agents.flatMap((agent) => [
       agent.started_at,
@@ -524,14 +529,16 @@ export function buildRunDetail(
       waiting: tasks
         .filter((task) => task.status === "waiting-user")
         .map(({ id, title }) => ({ id, title })),
+      host,
       // A replay shows the run as of its events; run.json reflects later times.
       updated_at:
         newest(events.map((event) => event.at)) ??
         (limited ? null : newest(agentTimes)),
       warnings,
-      usage: sumUsage(
-        lanes.flatMap((lane) => (lane.usage ? [lane.usage] : [])),
-      ),
+      usage: sumUsage([
+        ...lanes.flatMap((lane) => (lane.usage ? [lane.usage] : [])),
+        ...(host?.usage ? [host.usage] : []),
+      ]),
       ...requirement(events),
       started_at:
         events[0]?.at ??
@@ -551,6 +558,53 @@ export function buildRunDetail(
     flow_steps: flowSteps(snapshot.events),
     talk: buildTalk(events, snapshot),
   };
+}
+
+/** The managed host as of these events; null when the run has none. */
+function managedHost(events: readonly RunEvent[]): ManagedHost | null {
+  let host: ManagedHost | null = null;
+  const next = (change: Partial<ManagedHost>) => {
+    host = {
+      state: "waiting",
+      note: null,
+      turns: 0,
+      context_used: null,
+      usage: null,
+      ...host,
+      ...change,
+    };
+  };
+  for (const event of events) {
+    switch (event.type) {
+      case "host.started":
+        next({ state: "waiting", note: null });
+        break;
+      case "host.turn_started":
+        next({ state: "working", turns: event.turn });
+        break;
+      case "host.turn_ended":
+        next({
+          state: "waiting",
+          ...(event.usage?.context_used === undefined
+            ? {}
+            : { context_used: event.usage.context_used }),
+        });
+        break;
+      case "host.blocked":
+        next({ state: "blocked", note: event.note });
+        break;
+      case "host.closed":
+        next({
+          state: event.status === "done" ? "closed" : "stopped",
+          note: event.note ?? null,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  if (host) next({ usage: hostUsage(events) ?? null });
+  return host;
 }
 
 export function sortRunSummaries(runs: readonly RunSummary[]): RunSummary[] {

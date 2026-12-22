@@ -241,6 +241,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
         branch,
         "--prompt-file",
         join(root, "task.txt"),
+        ...(extra.includes("--run") ? [] : ["--run", "test"]),
         ...extra,
       ],
       cwd,
@@ -400,14 +401,22 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
   });
 
-  it("creates a default run and reuses it on later dispatches", async () => {
-    const first = await dispatch();
-    const id = (
-      await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")
-    ).trim();
-    await completed(id, first);
-    await completed(id, await dispatch("feat/second"));
-    expect((await readRun(root, id)).agents).toHaveLength(2);
+  it("requires a named run and records it as the current one", async () => {
+    const unnamed = await cli([
+      "dispatch",
+      "--role",
+      "worker",
+      "--branch",
+      "feat/task",
+      "--prompt-file",
+      join(root, "task.txt"),
+    ]);
+    expect(unnamed.code).toBe(1);
+    expect(unnamed.stderr).toContain("--run");
+    await completed("test", await dispatch());
+    expect(
+      (await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")).trim(),
+    ).toBe("test");
   });
 
   it("sends the bundled packet for a packet role", async () => {
@@ -434,17 +443,6 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(receipt.stdin).toBe(
       `${packet.trim()}\n\n${await readFile(join(root, "task.txt"), "utf8")}`,
     );
-  });
-
-  it("continues a run named only by the legacy pointer", async () => {
-    await configure();
-    await mkdir(join(root, ".fenrir"), { recursive: true });
-    await writeFile(join(root, ".fenrir/current-run"), "older\n");
-    await completed("older", await dispatch());
-    expect((await readRun(root, "older")).agents).toHaveLength(1);
-    expect(
-      (await readFile(join(root, ".fenrir/runs/.current-run"), "utf8")).trim(),
-    ).toBe("older");
   });
 
   it.each(["codex", "claude", "agy"])(
@@ -945,12 +943,13 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
     // A new CLI process has no in-memory relationship with dispatch or its child.
     let returned = false;
-    const watching = cli(["watch", "--timeout", "15"], agent.worktree).then(
-      (value) => {
-        returned = true;
-        return value;
-      },
-    );
+    const watching = cli(
+      ["watch", "--run", "test", "--timeout", "15"],
+      agent.worktree,
+    ).then((value) => {
+      returned = true;
+      return value;
+    });
     await setTimeout(500);
     expect(returned).toBe(false);
     const ended = Date.now();
@@ -975,7 +974,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(stored?.reported_at).not.toBeNull();
     expect(stored?.status).toBe("succeeded");
     expect(await readFile(agent.final_message_file, "utf8")).toBe("completed");
-    const again = await cli(["watch"]);
+    const again = await cli(["watch", "--run", "test"]);
     expect(again.code).toBe(0);
     expect(again.stdout).toContain("No agents running or unreported");
   });
@@ -1003,7 +1002,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "test",
       await dispatch("feat/fast", ["--run", "test"]),
     );
-    const event = await cli(["watch", "--timeout", "0"]);
+    const event = await cli(["watch", "--run", "test", "--timeout", "0"]);
     expect(event.code).toBe(0);
     expect(JSON.parse(event.stdout).agent).toBe(fast.name);
     expect(
@@ -1012,9 +1011,9 @@ describe("dispatch, status and watch with a fake adapter", () => {
       )?.status,
     ).toBe("running");
     await writeFile(gate, "");
-    expect(JSON.parse((await cli(["watch"])).stdout).agent).toBe(
-      slow.stdout.trim(),
-    );
+    expect(
+      JSON.parse((await cli(["watch", "--run", "test"])).stdout).agent,
+    ).toBe(slow.stdout.trim());
   });
 
   it.each([
@@ -1043,7 +1042,13 @@ describe("dispatch, status and watch with a fake adapter", () => {
     await configure();
     const result = await dispatch("feat/task", ["--run", "test"]);
     expect(result.code).toBe(0);
-    const timeout = await cli(["watch", "--timeout", withinSeconds(0.05)]);
+    const timeout = await cli([
+      "watch",
+      "--run",
+      "test",
+      "--timeout",
+      withinSeconds(0.05),
+    ]);
     expect(timeout.code).toBe(3);
     expect(timeout.stdout).toBe("");
     expect(timeout.stderr).toContain("Timed out");
@@ -1051,7 +1056,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(running?.status).toBe("running");
     expect(running?.reported_at).toBeNull();
     await writeFile(gate, "");
-    expect((await cli(["watch"])).code).toBe(0);
+    expect((await cli(["watch", "--run", "test"])).code).toBe(0);
   });
 
   it.each(["still running", "late completion", "zero timeout"] as const)(
@@ -1107,7 +1112,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       }
       expect((await readRun(root, "test")).agents[0]?.reported_at).toBeNull();
       if (scenario !== "still running") {
-        const later = await cli(["watch", "--timeout", "0"]);
+        const later = await cli(["watch", "--run", "test", "--timeout", "0"]);
         expect(later.code).toBe(0);
         expect(JSON.parse(later.stdout).agent).toBe(finished.agents[0]?.name);
       }
@@ -1123,7 +1128,10 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "test",
       await dispatch("feat/two", ["--run", "test"]),
     );
-    const results = await Promise.all([cli(["watch"]), cli(["watch"])]);
+    const results = await Promise.all([
+      cli(["watch", "--run", "test"]),
+      cli(["watch", "--run", "test"]),
+    ]);
     expect(results.map((result) => result.code)).toEqual([0, 0]);
     expect(
       new Set(results.map((result) => JSON.parse(result.stdout).agent)),
@@ -1133,10 +1141,10 @@ describe("dispatch, status and watch with a fake adapter", () => {
       await dispatch("feat/one", ["--resume", first.name]),
     );
     expect(resumed.reported_at).toBeNull();
-    const event = JSON.parse((await cli(["watch"])).stdout);
+    const event = JSON.parse((await cli(["watch", "--run", "test"])).stdout);
     expect(event.agent).toBe(first.name);
     expect(event.final_message_file).toBe(resumed.final_message_file);
-    expect((await cli(["watch"])).stdout).toContain(
+    expect((await cli(["watch", "--run", "test"])).stdout).toContain(
       "No agents running or unreported",
     );
   });
@@ -1154,7 +1162,13 @@ describe("dispatch, status and watch with a fake adapter", () => {
     await withRunLock(root, async () => {});
     process.kill(agent.monitor_pid as number, "SIGKILL");
     process.kill(agent.pid as number, "SIGKILL");
-    const recovered = await cli(["watch", "--timeout", withinSeconds(0.5)]);
+    const recovered = await cli([
+      "watch",
+      "--run",
+      "test",
+      "--timeout",
+      withinSeconds(0.5),
+    ]);
     expect(recovered.code).toBe(2);
     expect(JSON.parse(recovered.stdout)).toMatchObject({
       agent: agent.name,
@@ -1182,9 +1196,11 @@ describe("dispatch, status and watch with a fake adapter", () => {
     delete legacy.agents[0].reported_at;
     delete legacy.agents[0].monitor_pid;
     await writeFile(file, JSON.stringify(legacy));
-    expect(JSON.parse((await cli(["watch"])).stdout).agent).toBe(agent.name);
+    expect(
+      JSON.parse((await cli(["watch", "--run", "test"])).stdout).agent,
+    ).toBe(agent.name);
     await writeFile(file, JSON.stringify({ id: "test", agents: [] }));
-    const empty = await cli(["watch"]);
+    const empty = await cli(["watch", "--run", "test"]);
     expect(empty.code).toBe(0);
     expect(empty.stdout).toContain("No agents running or unreported");
   });
@@ -1203,7 +1219,13 @@ describe("dispatch, status and watch with a fake adapter", () => {
     delete legacy.agents[0].reported_at;
     delete legacy.agents[0].monitor_pid;
     await writeFile(file, JSON.stringify(legacy));
-    const recovered = await cli(["watch", "--timeout", withinSeconds(0.5)]);
+    const recovered = await cli([
+      "watch",
+      "--run",
+      "test",
+      "--timeout",
+      withinSeconds(0.5),
+    ]);
     expect(recovered.code).toBe(2);
     expect(JSON.parse(recovered.stdout)).toMatchObject({
       status: "failed",
@@ -1211,15 +1233,15 @@ describe("dispatch, status and watch with a fake adapter", () => {
     });
   });
 
-  it("handles no current run, missing explicit runs, invalid ids and corrupt state", async () => {
-    const absent = await cli(["watch"]);
-    expect(absent.code).toBe(0);
-    expect(absent.stdout).toContain("No runs yet");
+  it("handles an unnamed run, missing explicit runs, invalid ids and corrupt state", async () => {
+    const unnamed = await cli(["watch"]);
+    expect(unnamed.code).toBe(1);
+    expect(unnamed.stderr).toContain("--run");
     expect((await cli(["watch", "--run", "missing"])).code).toBe(1);
     expect((await cli(["watch", "--run", "../escape"])).code).toBe(1);
     await completed("test", await dispatch("feat/task", ["--run", "test"]));
     await writeFile(join(root, ".fenrir/runs/test/run.json"), "{broken");
-    const corrupt = await cli(["watch"]);
+    const corrupt = await cli(["watch", "--run", "test"]);
     expect(corrupt.code).toBe(1);
     expect(corrupt.stderr).toContain("Cannot read run");
   });
@@ -1227,7 +1249,13 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it.each(["-1", "NaN", "Infinity", "", "1e309"])(
     "rejects invalid watch timeout %j",
     async (timeout) => {
-      const result = await cli(["watch", "--timeout", timeout]);
+      const result = await cli([
+        "watch",
+        "--run",
+        "test",
+        "--timeout",
+        timeout,
+      ]);
       expect(result.code).toBe(1);
       expect(result.stderr).toContain("Invalid timeout");
       expect(result.stdout).toBe("");

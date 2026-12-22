@@ -1,0 +1,148 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import type { GhRunner } from "../board/github.js";
+import { git } from "../run/store.js";
+
+const pullRequestsSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+    url: z.string(),
+    headRefOid: z.string(),
+    isCrossRepository: z.boolean(),
+    statusCheckRollup: z
+      .array(
+        z.object({
+          name: z.string().optional(),
+          context: z.string().optional(),
+          status: z.string().nullish(),
+          conclusion: z.string().nullish(),
+          state: z.string().nullish(),
+        }),
+      )
+      .nullable(),
+  }),
+);
+
+export interface PullRequest {
+  number: number;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  url: string;
+  head: string;
+  checks: { name: string; result: "pending" | "passed" | "failed" }[];
+}
+
+export interface MergeFacts {
+  head: string;
+  merged: boolean;
+  /** The feature worktree has uncommitted changes. */
+  dirty: boolean;
+  /** The branch's pull request, the newest one first; null without GitHub or without one. */
+  pr: PullRequest | null;
+}
+
+const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+
+/** A check run has a status and a conclusion; a commit status has only a state. */
+function checkResult(check: {
+  status?: string | null | undefined;
+  conclusion?: string | null | undefined;
+  state?: string | null | undefined;
+}): "pending" | "passed" | "failed" {
+  const outcome = check.conclusion || check.state;
+  if (check.status && check.status !== "COMPLETED") return "pending";
+  if (!outcome || outcome === "PENDING" || outcome === "EXPECTED")
+    return "pending";
+  return PASSED.has(outcome) ? "passed" : "failed";
+}
+
+export async function pullRequests(
+  gh: GhRunner,
+  branch: string,
+): Promise<PullRequest[]> {
+  const output = await gh(
+    [
+      "pr",
+      "list",
+      "--head",
+      branch,
+      "--state",
+      "all",
+      "--limit",
+      "20",
+      "--json",
+      "number,state,url,headRefOid,isCrossRepository,statusCheckRollup",
+    ],
+    "",
+  );
+  return pullRequestsSchema
+    .parse(JSON.parse(output))
+    .filter((pr) => !pr.isCrossRepository)
+    .sort((a, b) => b.number - a.number)
+    .map((pr) => ({
+      number: pr.number,
+      state: pr.state,
+      url: pr.url,
+      head: pr.headRefOid,
+      checks: (pr.statusCheckRollup ?? []).map((check) => ({
+        name: check.name ?? check.context ?? "check",
+        result: checkResult(check),
+      })),
+    }));
+}
+
+async function succeeds(root: string, args: string[]): Promise<boolean> {
+  return git("git", args, { cwd: root }).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Whether the run's branch is merged, and what stands in the way. */
+export async function mergeFacts(options: {
+  root: string;
+  branch: string;
+  base: string;
+  baseCommit: string;
+  /** The branch's last known commit, used once the branch is gone. */
+  head: string;
+  /** Null when the project has no GitHub remote. */
+  gh: GhRunner | null;
+}): Promise<MergeFacts> {
+  const { root, branch } = options;
+  const head = await git(
+    "git",
+    ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+    { cwd: root },
+  ).then(
+    ({ stdout }) => stdout.trim(),
+    () => options.head,
+  );
+  const worktree = join(root, ".worktree", branch);
+  const present = await stat(join(worktree, ".git")).then(
+    () => true,
+    () => false,
+  );
+  const dirty =
+    present &&
+    (
+      await git("git", ["status", "--porcelain"], { cwd: worktree })
+    ).stdout.trim() !== "";
+  const contains = (target: string) =>
+    succeeds(root, ["merge-base", "--is-ancestor", head, target]);
+  // Without a commit of its own the branch has nothing to merge.
+  const unchanged = await contains(options.baseCommit);
+  if (!options.gh) {
+    const merged = unchanged || (await contains(options.base));
+    return { head, merged, dirty, pr: null };
+  }
+  const all = await pullRequests(options.gh, branch);
+  // GitHub may have added commits on top, for example by updating the branch.
+  const included = async (pr: PullRequest) =>
+    pr.head === head || (await contains(pr.head));
+  let merged = unchanged;
+  for (const pr of all)
+    if (!merged && pr.state === "MERGED") merged = await included(pr);
+  return { head, merged, dirty, pr: all[0] ?? null };
+}

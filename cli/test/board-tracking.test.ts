@@ -46,6 +46,7 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
     updated_at: earlier,
     started_at: earlier,
     latest_lane: null,
+    host: null,
     warnings: [],
     usage: null,
     ...extra,

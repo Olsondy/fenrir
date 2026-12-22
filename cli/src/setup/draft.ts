@@ -22,6 +22,59 @@ function chooseKind(probes: AgentProbe[], worker: AgentKind): AgentKind {
   );
 }
 
+/**
+ * A managed host section (ADR 0009). Its permissions cover what the fenrir
+ * skill asks of a host, except merging, which the front does once the user agrees.
+ */
+export function draftHost(
+  verification: Record<string, string | string[]>,
+): string {
+  const commands = [...new Set(Object.values(verification).flat())];
+  const allowed = [
+    "Read",
+    "Grep",
+    "Glob",
+    "Agent",
+    "Edit(/.fenrir/runs/**)",
+    "Write(/.fenrir/runs/**)",
+    "Edit(/.worktree/**)",
+    "Write(/.worktree/**)",
+    ...["mark", "task", "dispatch", "status"].map(
+      (name) => `Bash(fenrir ${name}:*)`,
+    ),
+    "Bash(git:*)",
+    ...["pr create", "pr view", "pr checks", "run view", "issue view"].map(
+      (name) => `Bash(gh ${name}:*)`,
+    ),
+    ...commands.map((command) => `Bash(${command}:*)`),
+  ];
+  const host = {
+    kind: "claude",
+    launch_args: [
+      "--permission-mode",
+      "default",
+      "--strict-mcp-config",
+      "--tools",
+      "Bash,Read,Grep,Glob,Write,Edit,Agent",
+      "--allowedTools",
+      allowed.join(","),
+      "--disallowedTools",
+      [
+        "Bash(gh pr merge:*)",
+        "Bash(git push --force:*)",
+        "Bash(git push -f:*)",
+        "Bash(fenrir host:*)",
+      ].join(","),
+    ],
+    max_turns: 30,
+  };
+  return [
+    "# Managed host: fenrir starts and closes the host of each run. Remove this section to be the host yourself.",
+    "# The rules guard against mistakes; they are not a sandbox. Add the commands your project needs.",
+    stringify({ host }, { lineWidth: 0 }),
+  ].join("\n");
+}
+
 /** Render a safe starter configuration from detected agent CLIs. */
 export function draftConfig(input: DraftInput): string {
   const installed = input.probes.filter((probe) => probe.version);

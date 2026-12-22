@@ -225,6 +225,18 @@ export interface Decision {
   note: string;
 }
 
+/** The run's managed host as its events tell it; runs whose host is the user's session have none. */
+export interface ManagedHost {
+  state: "working" | "waiting" | "blocked" | "closed" | "stopped";
+  /** Why it is blocked, or was stopped. */
+  note: string | null;
+  turns: number;
+  /** The context as the last turn left it. */
+  context_used: number | null;
+  /** Tokens and cost added over all turns. */
+  usage: RunUsage | null;
+}
+
 export interface RunSummary {
   id: string;
   status: RunStatus;
@@ -233,6 +245,8 @@ export interface RunSummary {
   active_agents: number;
   lanes: number;
   waiting: { id: string; title: string }[];
+  /** Null without a managed host. */
+  host: ManagedHost | null;
   /** Time of the newest event, else the newest `run.json` agent time, else null. */
   updated_at: string | null;
   warnings: BoardMessage[];
