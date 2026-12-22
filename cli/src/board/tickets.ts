@@ -309,6 +309,7 @@ export function buildSpecDetail(
     decisions: [],
     reworks: [],
     flow_steps: [],
+    talk: [],
     event_count: 0,
     as_of: null,
   };

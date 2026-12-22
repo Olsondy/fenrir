@@ -11,6 +11,7 @@ import {
 import { frameLoader } from "./lib/replay.js";
 import { type BoardRoute, initialRoute, parseHash } from "./lib/router.js";
 import { readSnapshot, useBoardData } from "./lib/store.js";
+import { messageLoader } from "./lib/talk.js";
 import { runHeading } from "./lib/tracking.js";
 import { RunView } from "./views/RunView.js";
 import { SpecView, WaitingView } from "./views/SpecView.js";
@@ -90,6 +91,9 @@ export function App() {
                   run.summary.id,
                   data.isSnapshot ? data.replays : null,
                 )}
+                loadMessage={
+                  data.isSnapshot ? null : messageLoader(run.summary.id)
+                }
                 liveTick={data.liveTick}
               />
             ) : (

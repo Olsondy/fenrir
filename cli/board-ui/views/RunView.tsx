@@ -21,9 +21,17 @@ import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
 import { useNow } from "../lib/store.js";
+import type { LoadMessage } from "../lib/talk.js";
 import { runHeading, runStatusKey } from "../lib/tracking.js";
 import { Graph } from "./Graph.js";
+import { Messages } from "./Messages.js";
 
+const views = {
+  graph: "viewGraph",
+  messages: "viewMessages",
+  list: "viewList",
+} as const;
+type View = keyof typeof views;
 const phases = ["plan", "signoff", "build", "review", "ci", "merge"];
 export function TaskRows({
   tasks,
@@ -93,6 +101,7 @@ export function RunView({
   overview,
   openFile,
   loadFrame,
+  loadMessage,
   liveTick = 0,
 }: {
   detail: RunDetail;
@@ -100,11 +109,13 @@ export function RunView({
   /** Opens a run file; null in a static export, where files show their path only. */
   openFile: ((path: string) => void) | null;
   loadFrame: LoadFrame;
+  /** Loads a whole message; null in a static export. */
+  loadMessage: LoadMessage | null;
   liveTick?: number;
 }) {
   const t = useT(),
     [dock, setDock] = useState(() => initialDockState(readDockPref())),
-    [view, setView] = useState<"graph" | "list">("graph"),
+    [view, setView] = useState<View>("graph"),
     selected = dock.selectedTaskId,
     setSelected = (id: string) => setDock((s) => dockSelectTask(s, id)),
     closeTask = () => setDock(dockCloseTask),
@@ -148,9 +159,9 @@ export function RunView({
     return () => clearTimeout(timer);
   }, [playing, replay, speed]);
   // A restart is a jump, not a step: no effects carry over from the end.
-  // Every replay start shows the graph, whichever control started it.
+  // The task list has no replay: it gives way to the graph.
   const restart = () => {
-    setView("graph");
+    setView((current) => (current === "list" ? "graph" : current));
     void seek(0)
       .then(() => setPlaying(true))
       .catch(() => setPlaying(false));
@@ -253,17 +264,15 @@ export function RunView({
             <div class="flow-head">
               <h2 class="label">{t("workflow")}</h2>
               <div class="view-switch" title={t("flowViewAria")}>
-                {(["graph", "list"] as const).map((v) => (
+                {(Object.keys(views) as View[]).map((v) => (
                   <button
                     type="button"
-                    // A replay always shows the graph; the switch waits until it ends.
-                    disabled={Boolean(replay)}
-                    aria-pressed={
-                      (replay ? "graph" : view) === v ? "true" : "false"
-                    }
+                    // The task list waits until a replay ends.
+                    disabled={v === "list" && Boolean(replay)}
+                    aria-pressed={view === v}
                     onClick={() => setView(v)}
                   >
-                    {t(v === "graph" ? "viewGraph" : "viewList")}
+                    {t(views[v])}
                   </button>
                 ))}
               </div>
@@ -279,7 +288,7 @@ export function RunView({
                   {t("replay")}
                 </button>
               )}
-              {d.decisions.length > 0 && (
+              {view !== "messages" && d.decisions.length > 0 && (
                 <div class="card">
                   <h3>{t("decisions")}</h3>
                   <ol>
@@ -293,7 +302,14 @@ export function RunView({
                 </div>
               )}
             </div>
-            {view === "graph" || replay ? (
+            {view === "messages" ? (
+              <Messages
+                detail={d}
+                select={setSelected}
+                now={d.as_of ? Date.parse(d.as_of) : now}
+                load={loadMessage}
+              />
+            ) : view === "graph" ? (
               <Graph
                 detail={d}
                 tasks={d.tasks}
@@ -312,18 +328,21 @@ export function RunView({
                 embedded
               />
             )}
-            <div class="caption">
-              {cap.step && <span class="step">{cap.step}</span>}
-              <span class="what">{cap.text}</span>
-              {replay &&
-                "note" in cap &&
-                typeof cap.note === "string" &&
-                cap.note && (
-                  <span class="note" title={cap.note}>
-                    {cap.note}
-                  </span>
-                )}
-            </div>
+            {/* Live, the end of the messages already says what the caption would. */}
+            {(replay || view !== "messages") && (
+              <div class="caption">
+                {cap.step && <span class="step">{cap.step}</span>}
+                <span class="what">{cap.text}</span>
+                {replay &&
+                  "note" in cap &&
+                  typeof cap.note === "string" &&
+                  cap.note && (
+                    <span class="note" title={cap.note}>
+                      {cap.note}
+                    </span>
+                  )}
+              </div>
+            )}
             {replay && (
               <div class="replay">
                 <button

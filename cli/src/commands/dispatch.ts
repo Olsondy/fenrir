@@ -1,11 +1,19 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import { loadConfig } from "../config/index.js";
 import { readRoleInstructions } from "../config/roles.js";
+import { excerptOf } from "../events/excerpt.js";
 import { appendEvent, readEvents } from "../events/log.js";
+import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
@@ -37,6 +45,14 @@ export interface DispatchOptions {
   task?: string;
   /** A base to diff against: status, commits and diff are appended to the prompt. */
   attachDiff?: string;
+}
+
+type Sent = NonNullable<
+  Extract<NewEvent, { type: "agent.dispatched" }>["sent"]
+>;
+
+interface Prepared extends WorkerTask {
+  sent: Sent;
 }
 
 async function ensureWorktree(root: string, branch: string): Promise<string> {
@@ -189,7 +205,7 @@ export async function dispatch(
     ? resolve(root, command)
     : command;
   const adapter = getAdapter(role.kind, config);
-  const task = await withRunLock(root, async (): Promise<WorkerTask> => {
+  const prepared = await withRunLock(root, async (): Promise<Prepared> => {
     const id = options.run ?? (await currentRun(root)) ?? `run-${randomUUID()}`;
     const directory = runDirectory(root, id);
     const run: RunRecord = await readRunOrEmpty(root, id);
@@ -276,7 +292,18 @@ export async function dispatch(
         `${name}-${randomUUID()}.txt`,
       ),
     };
-    const taskPrompt = `${instructions.trim()}\n\n${prompt}${attached}`;
+    const head = `${instructions.trim()}\n\n`;
+    const taskPrompt = `${head}${prompt}${attached}`;
+    // Kept as sent: the prompt file may be rewritten or lie outside the project.
+    const sent: Sent = {
+      file: `${name}-${agent.attempt}.sent.txt`,
+      ...excerptOf(prompt),
+      start: head.length,
+      end: head.length + prompt.length,
+    };
+    await writeFile(join(directory, "messages", sent.file), taskPrompt, {
+      mode: 0o600,
+    });
     const adapterOptions = {
       launchArgs: role.launch_args,
       ...(role.model === undefined ? {} : { model: role.model }),
@@ -309,9 +336,11 @@ export async function dispatch(
       agent,
       command: invocation.argv,
       stdin: invocation.stdin,
+      sent,
       ...(baseline ? { usageBaseline: baseline } : {}),
     };
   });
+  const { sent, ...task } = prepared;
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
   let dispatched = false;
   try {
@@ -326,6 +355,7 @@ export async function dispatch(
       task: task.agent.task ?? null,
       resumed: Boolean(options.resume),
       ...(task.agent.model ? { model: task.agent.model } : {}),
+      sent,
     });
     dispatched = true;
     await startWorker(task);

@@ -1,6 +1,6 @@
 # ADR 0002: Observable workflow board
 
-- Status: accepted; event log tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md); full mode dropped by [ADR 0004](0004-lite-and-board-no-full-mode.md); frontend build step amended by [ADR 0005](0005-board-ui-preact-build.md); read-only page amended by [ADR 0007](0007-board-role-model-config.md) (a role's model may be set)
+- Status: accepted; event log tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md); full mode dropped by [ADR 0004](0004-lite-and-board-no-full-mode.md); frontend build step amended by [ADR 0005](0005-board-ui-preact-build.md); read-only page amended by [ADR 0007](0007-board-role-model-config.md) (a role's model may be set); event fields and serving `messages/` amended by [ADR 0008](0008-handover-messages.md)
 - Date: 2026-12-03
 
 ## Context

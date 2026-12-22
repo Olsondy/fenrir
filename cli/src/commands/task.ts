@@ -120,6 +120,19 @@ export async function taskAdd(
   return `Added task ${task} to run ${run}.`;
 }
 
+/** Why a record needs `--note`, or undefined: a reader must see what was asked or sent back. */
+function noteNeeded(status: TaskStatus, verdict?: string): string | undefined {
+  if (status === "waiting-user")
+    return 'Status "waiting-user" needs --note with what the user must decide.';
+  if (status === "rework")
+    return 'Status "rework" needs --note with what is wrong.';
+  if (status === "failed" || status === "dropped")
+    return `Status "${status}" needs --note with the reason.`;
+  if (verdict === "needs_changes")
+    return 'Verdict "needs_changes" needs --note with what must change.';
+  return undefined;
+}
+
 export async function taskSet(
   task: string,
   status: string,
@@ -155,9 +168,10 @@ export async function taskSet(
       throw new Error(`Task "${task}" cannot be sent back by itself.`);
     }
   }
-  if ((next === "failed" || next === "dropped") && !options.note?.trim()) {
-    throw new Error(`Status "${next}" needs --note with the reason.`);
-  }
+  const missingNote = options.note?.trim()
+    ? undefined
+    : noteNeeded(next, options.verdict);
+  if (missingNote) throw new Error(missingNote);
   const { root } = await projectPaths(cwd);
   const run = await selectRun(root, options.run);
   const ref =

@@ -60,6 +60,38 @@ beforeEach(async () => {
   await writeFile(join(root, ".fenrir/runs/r1/logs/agent.log"), "secret");
 });
 
+describe("message route", () => {
+  it("serves one side of a known attempt and nothing else in messages/", async () => {
+    await mkdir(join(root, ".fenrir/runs/r1/messages"));
+    await writeFile(join(root, ".fenrir/runs/r1/messages/a.txt"), "Whole");
+    const id = { source: "cli", agent: "agent-a", attempt: 1 } as const;
+    await appendEvent(root, "r1", {
+      ...id,
+      type: "agent.exited",
+      status: "succeeded",
+      exit_code: 0,
+      recovered: false,
+      reply: { file: "a.txt", excerpt: "W", chars: 5 },
+    });
+    await start();
+    const path = "/api/runs/r1/message?agent=agent-a&attempt=1";
+    const reply = await get(`${path}&side=reply`);
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toMatchObject({ text: "Whole" });
+    expect((await get(`${path}&side=sent`)).status).toBe(404);
+    expect((await get(`${path}&side=other`)).status).toBe(400);
+    expect((await get(`${path}&side=reply`, { host: "evil" })).status).toBe(
+      403,
+    );
+    expect(
+      (await get("/api/runs/r1/message?agent=..%2Fx&attempt=1&side=reply"))
+        .status,
+    ).toBe(400);
+    const file = encodeURIComponent(".fenrir/runs/r1/messages/a.txt");
+    expect((await get(`/api/runs/r1/file?path=${file}`)).status).toBe(403);
+  });
+});
+
 afterEach(async () => {
   await board?.close();
   board = undefined;
@@ -639,7 +671,7 @@ describe("board server", () => {
     await taskSet(
       "review",
       "done",
-      { run: "r1", verdict: "needs_changes" },
+      { run: "r1", verdict: "needs_changes", note: "Fix it" },
       root,
     );
     await taskSet(

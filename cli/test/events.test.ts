@@ -328,6 +328,8 @@ describe("task and mark commands", () => {
           "r",
           "--verdict",
           verdict,
+          "--note",
+          "Reason",
         ],
         { cwd: root },
       );
@@ -384,6 +386,17 @@ describe("task and mark commands", () => {
     ],
     ["done", ["--by", "y"], '--by is only valid with status "rework".'],
     [
+      "waiting-user",
+      ["--note", " "],
+      'Status "waiting-user" needs --note with what the user must decide.',
+    ],
+    ["rework", [], 'Status "rework" needs --note with what is wrong.'],
+    [
+      "done",
+      ["--verdict", "needs_changes"],
+      'Verdict "needs_changes" needs --note with what must change.',
+    ],
+    [
       "rework",
       ["--by", "../y"],
       'Invalid task id "../y". Use 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.',
@@ -391,7 +404,7 @@ describe("task and mark commands", () => {
     ["rework", ["--by", "x"], 'Task "x" cannot be sent back by itself.'],
     [
       "rework",
-      ["--by", "y"],
+      ["--by", "y", "--note", "Wrong"],
       'Unknown --by task "y" in run "r". Add it first.',
     ],
   ])(
