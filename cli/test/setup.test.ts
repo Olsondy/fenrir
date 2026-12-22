@@ -472,7 +472,7 @@ describe("draftConfig", () => {
     });
   });
 
-  it("writes explicit sandbox args, with the unelevated sandbox on Windows", () => {
+  it("writes explicit sandbox args, with a sandbox the worker can test in on Windows", () => {
     const linux = configSchema.parse(
       parse(draftConfig({ probes: [probe("codex")], platform: "linux" })),
     );
@@ -484,12 +484,19 @@ describe("draftConfig", () => {
       "--sandbox",
       "read-only",
     ]);
-    const win = configSchema.parse(
-      parse(draftConfig({ probes: [probe("codex")], platform: "win32" })),
-    );
+    const text = draftConfig({ probes: [probe("codex")], platform: "win32" });
+    expect(text).not.toMatch(BYPASS);
+    expect(text).toContain("administrator approval");
+    const win = configSchema.parse(parse(text));
     expect(win.roles.worker?.launch_args).toEqual([
       "--sandbox",
       "workspace-write",
+      "-c",
+      'windows.sandbox="elevated"',
+    ]);
+    expect(win.roles.reviewer?.launch_args).toEqual([
+      "--sandbox",
+      "read-only",
       "-c",
       'windows.sandbox="unelevated"',
     ]);

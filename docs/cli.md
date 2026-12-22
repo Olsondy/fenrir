@@ -62,8 +62,10 @@ created, `setup` copies the skill and warns that upgrades need another
     installed. The planner and reviewer prefer a different vendor.
   - **Instructions.** Every role uses a built-in packet.
   - **Launch args.** They are written out explicitly. Codex roles get
-    `--sandbox workspace-write` (worker) or `--sandbox read-only`, plus
-    `windows.sandbox="unelevated"` on Windows (see [Windows](#windows)).
+    `--sandbox workspace-write` (worker) or `--sandbox read-only`. On Windows
+    they also choose Codex's Windows sandbox: `windows.sandbox="elevated"` for
+    the worker, so that it can run tests, and `"unelevated"` for read-only
+    roles (see [Codex's sandbox on Windows](#codexs-sandbox-on-windows)).
     Claude and agy roles get none. No drafted flag bypasses a sandbox.
   - **Verification.** Commands come from the `lint`, `type-check`, `test` and
     `build` scripts in `package.json`, run with the lockfile's package manager.
@@ -112,6 +114,14 @@ Checks include:
   - **Shadowing files:** a project file named like a built-in packet
     (`.fenrir/roles/worker.md`) whose content differs from that packet is
     `warn`. Keep it if the change is intended.
+- `sandbox.<role>`, on Windows, for each codex role that runs in a sandbox.
+  It reads the role's `launch_args` and never fails. See
+  [Codex's sandbox on Windows](#codexs-sandbox-on-windows). It is `warn` when:
+  - `launch_args` do not set `windows.sandbox`;
+  - the role may write and uses `unelevated`, where many tests cannot run;
+  - the role uses `elevated` and Codex has not set that sandbox up for this
+    user (no `.sandbox/setup_marker.json` in `CODEX_HOME`, by default
+    `~/.codex`).
 - `skills.fenrir` and `skills.dev-sop`: `warn` when the copy in
   `~/.agents/skills` is missing or differs from the skills this fenrir
   carries. Run `fenrir setup`. These checks never fail.
@@ -140,8 +150,8 @@ Checks include:
 
 Status probes run without a shell, with stdin closed, a 10-second timeout and
 a 1 MiB output limit. Adapter version probes also have a 10-second timeout.
-Doctor does not validate launch arguments or prove that a future inference
-request will succeed; authentication results reflect the status probe only.
+Apart from `sandbox.<role>`, doctor does not validate launch arguments. It does
+not prove that a future inference request will succeed; authentication results reflect the status probe only.
 
 ## Dispatch and status
 
@@ -1025,12 +1035,47 @@ fenrir runs on Windows with the same commands and state layout. Differences:
   Windows' 32,767-character command-line limit does not apply to it.
 - The repository's `.gitattributes` keeps text files LF in every checkout,
   including with `core.autocrlf=true`.
-- Codex's `elevated` Windows sandbox (`[windows] sandbox = "elevated"` in
-  the Codex configuration) cannot start shell commands under `codex exec`:
-  every command fails with `orchestrator_helper_exit_nonzero`, and the agent
-  can still read and patch files but cannot run anything. Give the role
-  `-c, 'windows.sandbox="unelevated"'` in its `launch_args`; it stays inside
-  the sandbox chosen with `--sandbox`. Other platforms ignore the setting.
+
+### Codex's sandbox on Windows
+
+Codex has two Windows sandboxes. Both keep the role inside the limits chosen
+with `--sandbox`; other platforms ignore the setting. Give a worker the
+`elevated` one, so that it can test what it writes:
+
+```yaml
+worker:
+  packet: worker
+  kind: codex
+  launch_args: [--sandbox, workspace-write, -c, 'windows.sandbox="elevated"']
+```
+
+**`elevated`** runs commands as a separate Windows user. Test runners, builds
+and tests that start processes work.
+
+- It needs one setup with administrator approval. Start `codex` once in a
+  terminal and accept its sandbox setup; `fenrir doctor` warns until then.
+- Codex can need the setup again, for example when a proxy port in the
+  environment changes and the role has no network access. `codex exec` cannot
+  ask for the approval: every command then fails with
+  `orchestrator_helper_exit_nonzero`, and `sandbox.<date>.log` in
+  `~/.codex/.sandbox` gives the reason after `sandbox setup required`. Start
+  `codex` in a terminal with the same environment and accept the setup.
+- Programs and settings that only your own account may read are not available.
+  A tool installed in your user profile can fail with `Access is denied`.
+
+**`unelevated`** needs no setup, but blocks the named pipes through which Node
+reads the output of a process it starts. Anything that does so fails with
+`spawn EPERM`: Vitest's default pool, esbuild, tests that call `git`. Use it
+where the setup is not possible. Vitest then still runs tests that start no
+process, in threads:
+
+```sh
+pnpm exec vitest run --pool=threads <test files>
+```
+
+In both, the worker cannot write the Git index of its worktree, which lies in
+the main checkout's `.git`. It deletes files directly instead of with `git rm`;
+the host commits.
 
 ## Development checks
 

@@ -97,6 +97,7 @@ describe("doctor with non-billing fake executables", () => {
     const env = withPath(bin, {
       // Never the host's ~/.agents/skills.
       FENRIR_SKILLS_DIR: join(root, ".skills-home"),
+      CODEX_HOME: join(root, ".codex-home"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
@@ -241,6 +242,23 @@ describe("doctor with non-billing fake executables", () => {
     expect(
       after.checks.find((item) => item.name === "skills.fenrir"),
     ).toMatchObject({ status: "warn" });
+  });
+
+  it("checks the sandbox of codex roles on Windows only", async () => {
+    const sandbox = report(await cli()).checks.filter((entry) =>
+      entry.name.startsWith("sandbox."),
+    );
+    expect(sandbox).toEqual(
+      windows
+        ? [
+            {
+              name: "sandbox.codex",
+              status: "warn",
+              message: expect.stringContaining("do not choose"),
+            },
+          ]
+        : [],
+    );
   });
 
   it("does not check gh without a GitHub remote", async () => {

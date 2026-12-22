@@ -96,8 +96,13 @@ export function draftConfig(input: DraftInput): string {
       role === "worker"
         ? ["--sandbox", "workspace-write"]
         : ["--sandbox", "read-only"];
+    // A worker runs tests, which start processes; only the elevated sandbox lets
+    // Node read their output.
     if (input.platform === "win32")
-      result.push("-c", 'windows.sandbox="unelevated"');
+      result.push(
+        "-c",
+        `windows.sandbox="${role === "worker" ? "elevated" : "unelevated"}"`,
+      );
     return result;
   };
   const roles = {
@@ -155,6 +160,11 @@ export function draftConfig(input: DraftInput): string {
     "# Built-in packets update with fenrir; copy one into .fenrir/roles/ to customize it.",
     "# Launch args are explicit and keep each agent inside its configured sandbox.",
   ];
+  if (input.platform === "win32" && worker === "codex")
+    comments.push(
+      "# Codex's elevated Windows sandbox needs one setup with administrator approval: start codex once and accept it.",
+      "# fenrir doctor reports whether that has happened.",
+    );
   if (!scripts)
     comments.push(
       "# Add verification commands under package.json scripts to populate verification.",
