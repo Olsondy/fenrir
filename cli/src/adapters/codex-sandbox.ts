@@ -24,6 +24,25 @@ export async function elevatedSandboxPrepared(
 }
 
 /**
+ * The sandbox mode launch args choose: the last `--sandbox x`, `--sandbox=x`,
+ * `-s x`, `-s=x` or `-sx`, else a `sandbox_mode` override. The bypass flags
+ * count as `danger-full-access`.
+ */
+function sandboxMode(args: readonly string[]): string | undefined {
+  if (
+    args.includes("--yolo") ||
+    args.includes("--dangerously-bypass-approvals-and-sandbox")
+  )
+    return "danger-full-access";
+  let mode: string | undefined;
+  for (const [index, arg] of args.entries()) {
+    if (arg === "--sandbox" || arg === "-s") mode = args[index + 1];
+    else mode = /^(?:--sandbox=|-s=?)(.+)$/.exec(arg)?.[1] ?? mode;
+  }
+  return mode ?? codexConfigValue(args, "sandbox_mode");
+}
+
+/**
  * What a codex role can run on Windows, judged from its launch args.
  * Undefined when the role chose to run without a sandbox.
  */
@@ -31,11 +50,9 @@ export function diagnoseCodexSandbox(
   args: readonly string[],
   prepared: boolean,
 ): SandboxDiagnosis | undefined {
-  if (args.some((arg) => /danger-full-access|dangerously-bypass/.test(arg)))
-    return undefined;
-  const readOnly = args.some((arg) =>
-    /^(?:--sandbox=|-s=?)?read-only$/.test(arg),
-  );
+  const sandbox = sandboxMode(args);
+  if (sandbox === "danger-full-access") return undefined;
+  const readOnly = sandbox === "read-only";
   const mode = codexConfigValue(args, "windows.sandbox");
   if (mode === "elevated")
     return prepared
@@ -52,8 +69,12 @@ export function diagnoseCodexSandbox(
           status: "warn",
           message: `In Codex's unelevated Windows sandbox, Node cannot read the output of processes it starts, so many test runners and builds fail with spawn EPERM. Use ${setting("elevated")} in launch_args, or see docs/cli.md#windows for what still runs.`,
         };
+  const advised = setting(readOnly ? "unelevated" : "elevated");
   return {
     status: "warn",
-    message: `launch_args do not choose a Windows sandbox, so Codex's own configuration decides whether commands run. Add ${setting(readOnly ? "unelevated" : "elevated")}. See docs/cli.md#windows.`,
+    message:
+      mode === undefined
+        ? `launch_args do not choose a Windows sandbox, so Codex's own configuration decides whether commands run. Add ${advised}. See docs/cli.md#windows.`
+        : `launch_args set windows.sandbox to "${mode}", which is neither elevated nor unelevated. Use ${advised}. See docs/cli.md#windows.`,
   };
 }

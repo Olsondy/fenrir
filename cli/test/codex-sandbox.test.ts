@@ -55,10 +55,48 @@ it("names the setting to add when launch args leave it out", () => {
   ).toContain('windows.sandbox="unelevated"');
 });
 
-it("says nothing about a role without a sandbox", () => {
+it("names an unknown windows.sandbox value", () => {
   expect(
-    diagnoseCodexSandbox(["--sandbox", "danger-full-access"], true),
-  ).toBeUndefined();
+    diagnoseCodexSandbox([...write, "-c", 'windows.sandbox="elevate"'], true),
+  ).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining('windows.sandbox to "elevate"'),
+  });
+});
+
+it("reads the sandbox mode in every spelling; the last flag wins", () => {
+  for (const args of [
+    ["--sandbox", "read-only"],
+    ["--sandbox=read-only"],
+    ["-s", "read-only"],
+    ["-s=read-only"],
+    ["-sread-only"],
+    ["-c", 'sandbox_mode="read-only"'],
+    [...write, "--sandbox", "read-only"],
+  ])
+    expect(
+      diagnoseCodexSandbox([...args, ...unelevated], true)?.status,
+      args.join(" "),
+    ).toBe("ok");
+  for (const args of [
+    ["--sandbox", "read-only", ...write],
+    ["--profile", "read-only", ...write],
+    [...write, "-c", 'sandbox_mode="read-only"'],
+  ])
+    expect(
+      diagnoseCodexSandbox([...args, ...unelevated], true)?.status,
+      args.join(" "),
+    ).toBe("warn");
+});
+
+it("says nothing about a role without a sandbox", () => {
+  for (const args of [
+    ["--sandbox", "danger-full-access"],
+    ["-c", 'sandbox_mode="danger-full-access"'],
+    ["--yolo"],
+    ["--dangerously-bypass-approvals-and-sandbox"],
+  ])
+    expect(diagnoseCodexSandbox(args, true), args.join(" ")).toBeUndefined();
 });
 
 it("recognizes Codex's setup marker", async () => {

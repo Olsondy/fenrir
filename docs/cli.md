@@ -117,7 +117,7 @@ Checks include:
 - `sandbox.<role>`, on Windows, for each codex role that runs in a sandbox.
   It reads the role's `launch_args` and never fails. See
   [Codex's sandbox on Windows](#codexs-sandbox-on-windows). It is `warn` when:
-  - `launch_args` do not set `windows.sandbox`;
+  - `launch_args` do not set `windows.sandbox`, or set an unknown value;
   - the role may write and uses `unelevated`, where many tests cannot run;
   - the role uses `elevated` and Codex has not set that sandbox up for this
     user (no `.sandbox/setup_marker.json` in `CODEX_HOME`, by default
