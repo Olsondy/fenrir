@@ -43,6 +43,8 @@ export function draftHost(
       (name) => `Bash(fenrir ${name}:*)`,
     ),
     "Bash(git:*)",
+    // Agent output is copied into the run's records, not written out again.
+    "Bash(cp:*)",
     ...["pr create", "pr view", "pr checks", "run view", "issue view"].map(
       (name) => `Bash(gh ${name}:*)`,
     ),
