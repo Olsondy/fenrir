@@ -13,7 +13,8 @@ const root = process.cwd();
 const directory = path.join(root, ".fenrir/runs", run);
 const resumed = args.includes("--resume");
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const git = (...rest) => execFileSync("git", rest, { cwd: root });
+const git = (...rest) =>
+  execFileSync("git", rest, { cwd: root, windowsHide: true });
 const fenrir = (...rest) =>
   execFileSync(
     process.execPath,
@@ -21,6 +22,7 @@ const fenrir = (...rest) =>
     {
       cwd: root,
       encoding: "utf8",
+      windowsHide: true,
     },
   );
 const denied = [];

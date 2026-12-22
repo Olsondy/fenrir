@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { type ExecFileOptions, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -9,7 +9,23 @@ import { z } from "zod";
 import { agentKindSchema } from "../config/schema.js";
 import { isInside, nativePath } from "./paths.js";
 
-export const git = promisify(execFile);
+const execute = promisify(execFile);
+
+/**
+ * Runs git. Always without a window: a detached process has no console, so on
+ * Windows every console program it starts would otherwise open one on the desktop.
+ */
+export function git(
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  return execute(file, args, {
+    ...options,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+}
 
 const agentSchema = z.object({
   name: z.string(),
