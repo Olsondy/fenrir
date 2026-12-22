@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { parseBatch } from "../src/commands/batch.js";
 import { within } from "./helpers/timing.js";
 
 // Guards for the skills shipped in this repository: every SKILL.md must have
@@ -37,6 +38,7 @@ const commands = [
   "setup",
   "task add",
   "task set",
+  "task batch",
   "host start",
   "host wait",
   "host answer",
@@ -127,6 +129,28 @@ describe("skills", () => {
     expect(
       unknown,
       "Skill text names CLI flags that do not exist. Fix the skill or the CLI so they match `fenrir <command> --help`.",
+    ).toEqual([]);
+  });
+
+  it("shows only batches that the CLI can parse", () => {
+    const batches = [
+      ...markdownFiles(join(skillsDir, "fenrir")),
+      join(repo, "docs", "cli.md"),
+    ].flatMap((path) =>
+      [
+        ...readFileSync(path, "utf8").matchAll(
+          /^fenrir task batch[^\n]*<<'EOF'\r?\n([\s\S]*?)^EOF\r?$/gm,
+        ),
+      ].map((match) => ({ file: relative(repo, path), text: match[1] ?? "" })),
+    );
+    expect(new Set(batches.map(({ file }) => file)).size).toBeGreaterThan(1);
+    expect(
+      batches.flatMap(({ file, text }) =>
+        parseBatch(text).problems.map(
+          ({ line, message }) => `${file}: batch line ${line}: ${message}`,
+        ),
+      ),
+      "A documented `fenrir task batch` example is invalid. Write each line like the single command, without `fenrir`, `task` and `--run`.",
     ).toEqual([]);
   });
 });

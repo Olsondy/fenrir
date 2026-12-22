@@ -457,10 +457,47 @@ mark that carries a title or issues replaces the earlier value.
 `needs_changes`. A later review must pass, or a task with `--owner user` and
 `--after <that review>` must be `done`.
 
+**Batches.** `fenrir task batch --run <id>` records any number of these updates
+in one call:
+
+```sh
+fenrir task batch --run example <<'EOF'
+set signoff done --note "Option A"
+mark build
+add card-2 --title "Fix #20: long inputs" --owner worker --after signoff
+add receipt-2 --title "Check card 2" --owner host --after card-2
+EOF
+```
+
+Each line is an entry: `add`, `set` or `mark` with the arguments and options of
+the single command, without `--run`. The entries take effect in order, and the
+rules of the single commands apply to each with the earlier ones in place, so a
+task can depend on one added above it. If any entry is invalid, the command is
+exit 1, records nothing and lists every problem with its line number; the
+corrected batch can be run again as a whole. A valid batch is one write to the
+event log under the state lock.
+
+Text with spaces is quoted: in `"…"`, `\"` and `\\` stand for a quote and a
+backslash; `'…'` is taken literally. Quoted text may span lines. There are no
+comments and no variables: `#20` and `$HOME` are plain text. Blank lines are
+skipped.
+
+The input must be UTF-8; anything else is exit 1. How to pass it depends on the
+shell:
+
+- Bash (also Git Bash): in the command, as above. Keep the quotes around `'EOF'`,
+  or Bash expands the text first.
+- PowerShell: save the lines as a UTF-8 file and pass `--file <file>`, resolved
+  from the caller's directory. PowerShell has no `<<'EOF'`, and Windows
+  PowerShell 5.1 turns non-ASCII text into `?` in a pipe, which fenrir cannot
+  detect. Its `Set-Content` does not write UTF-8 by default either: add
+  `-Encoding utf8`.
+
 `task` and `mark` need no earlier dispatch: on a new run they create the run directory and event log but
-no `run.json`, and do not change `current-run`. `task add` and `task set`
-validate against the log under the state lock; `mark` only appends. `task add` reads the configuration for role names; `task set` and
-`mark` need no configuration.
+no `run.json`, and do not change `current-run`. `task add`, `task set` and
+`task batch` validate against the log under the state lock; `mark` only appends.
+`task add`, and a batch with an `add` entry, read the configuration for role
+names; the others need no configuration.
 
 ## Managed host
 

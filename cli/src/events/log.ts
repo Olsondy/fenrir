@@ -49,10 +49,20 @@ export async function appendEvent(
   run: string,
   event: NewEvent,
 ): Promise<void> {
-  const line = formatEvent(run, event);
+  await appendEvents(root, run, [event]);
+}
+
+/** Validate all events before creating the run, then append them in one write. */
+export async function appendEvents(
+  root: string,
+  run: string,
+  events: readonly NewEvent[],
+): Promise<void> {
+  if (events.length === 0) return;
+  const lines = events.map((event) => formatEvent(run, event)).join("");
   await mkdir(runDirectory(root, run), { recursive: true });
   await retryTransient(() =>
-    appendFile(eventsFile(root, run), line, { mode: 0o600 }),
+    appendFile(eventsFile(root, run), lines, { mode: 0o600 }),
   );
 }
 

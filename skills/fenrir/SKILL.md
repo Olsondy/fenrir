@@ -13,7 +13,7 @@ You are the **host**: one LLM session that does the judgment work for one requir
 
 Lite mode runs one requirement as one linear thread with no tickets. Shared state is files in the run directory, never shared conversations.
 
-Talk to the user in their language: the language their own rules name, otherwise the language of their messages. That covers every progress report, plan summary, sign-off message, question and option text, and the titles and notes you record with `fenrir task add`, `fenrir task set` and `fenrir mark`: the board shows them to the user. Prompts and task cards for agents, files committed to the repository, commits, issues and PRs follow the project's language rules.
+Talk to the user in their language: the language their own rules name, otherwise the language of their messages. That covers every progress report, plan summary, sign-off message, question and option text, and the titles and notes you record with `fenrir task batch`, `fenrir task add`, `fenrir task set` and `fenrir mark`: the board shows them to the user. Prompts and task cards for agents, files committed to the repository, commits, issues and PRs follow the project's language rules.
 
 ## Who is the host
 
@@ -69,15 +69,34 @@ Write the host-authored files yourself. Copy an agent's output from the `final_m
 
 The event log shows the user where the work is and what is still open. The CLI records agent lifecycle and activity; you record tasks and phases.
 
-- Mark each phase when you enter it: `fenrir mark --run <id> <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
+Record all updates that are due at the same moment in one call of `fenrir task batch`. Use `fenrir task add`, `fenrir task set` and `fenrir mark` only for an update that stands alone. After the user signs off, for example:
+
+```bash
+fenrir task batch --run <id> <<'EOF'
+set signoff done --note "Option A"
+mark build
+add card-1 --title "Export endpoint" --owner worker --after signoff
+add page --title "Export page" --owner host --after signoff
+add receipt-1 --title "Check the export endpoint" --owner host --after card-1
+add review-1 --title "Review cycle 1" --owner reviewer --after receipt-1 --after page
+EOF
+```
+
+- One update per line, written like the single command without `fenrir`, `task` and `--run`. Later lines may use tasks added by earlier ones. Quote text with `"…"` (`\"` for a quote inside) or `'…'`; quoted text may span lines.
+- In Bash, put the lines in the command as above. In PowerShell, never pipe them: write them to a UTF-8 file in the run directory with your file tool and pass `--file <file>`. Do the same when the shell refuses the form above.
+- If any line is wrong, nothing is recorded and every problem is listed with its line: correct them and run the whole batch again.
+
+What to record:
+
+- Mark each phase when you enter it: `mark <phase>` with `plan` (start of 3.1), `signoff` (when you show the plan), `build` (after sign-off), `review` (before the first review dispatch), `ci` (PR opened), `merge`.
 - At `plan`, name the requirement for the board: `--title <text>` (in the user's language), and `--issue <n>` for each GitHub issue the run works on, when there is one.
-- Register a task before work on it starts: `fenrir task add --run <id> <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
-  - At the start of 3.1: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
-  - At sign-off: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role).
+- Register a task before work on it starts: `add <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
+  - At the start of 3.1, in one batch with the phase `plan`: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
+  - At sign-off, in one batch with the phase `build`: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role).
   - When a review passes: CI (`--after` the passing review) and merge (`--after` CI). Not earlier: a task's `after` cannot change once it is registered.
   - Later: each correction, review cycle and CI fix when it appears.
 - Every dispatch passes `--task <task>`. A resume stays on its task.
-- Update status with `fenrir task set --run <id> <task> <status>`:
+- Update status with `set <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
   - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--by <the task that checked it>` and `--note`;
   - a review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
@@ -183,7 +202,7 @@ Before every review dispatch, commit every intended change (host edits, worker c
 
    `--attach-diff` appends the worktree status, the commits and the full diff to the prompt, so a reviewer that cannot run git still sees them. Do not copy git output into the prompt or the worktree yourself.
 
-3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`.
+3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict, `set <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`, in one batch with the tasks that step 4 registers.
 4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
    `passed` → register CI and merge (§2.1) and go to §6.
    The fix for a `needs_changes` always goes back to a reviewer: `fenrir mark merge` refuses until a later review passes.

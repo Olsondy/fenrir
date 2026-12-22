@@ -58,7 +58,8 @@ Each run gets `.fenrir/runs/<id>/events.jsonl`, append-only, one JSON object per
 - **Host records**, through new commands:
   - `fenrir task add --run <id> <task> --title <text> --owner <who> [--after <task>...]`;
   - `fenrir task set --run <id> <task> <status> [--note <text>] [--ref <path>] [--verdict passed|needs_changes] [--by <task>]`: `--verdict` (with `done`) records a review's outcome, `--by` (with `rework`) the task whose check sent the work back, so the board can draw send-backs from data rather than from note text;
-  - `fenrir mark --run <id> <phase> [--note <text>]` for workflow phases: `plan`, `signoff`, `build`, `review`, `ci`, `merge`.
+  - `fenrir mark --run <id> <phase> [--note <text>]` for workflow phases: `plan`, `signoff`, `build`, `review`, `ci`, `merge`;
+  - `fenrir task batch --run <id> [--file <file>]`: any number of the three above in one call, one per line in the same syntax, recorded together or not at all.
 
   The `fenrir` skill tells the host when to call each one.
 

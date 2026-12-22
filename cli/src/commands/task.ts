@@ -1,7 +1,10 @@
+import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
+import type { Readable } from "node:stream";
 import { loadConfig } from "../config/index.js";
-import { appendEvent, readEvents } from "../events/log.js";
+import { appendEvent, appendEvents, readEvents } from "../events/log.js";
 import {
+  type NewEvent,
   type Phase,
   phaseSchema,
   type RunEvent,
@@ -11,10 +14,12 @@ import {
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { missingSignoff } from "../host/rules.js";
-import { readHost } from "../host/state.js";
+import { type HostRecord, readHost } from "../host/state.js";
 import { isInside } from "../run/paths.js";
 import { selectRun } from "../run/select.js";
 import { projectPaths, validateId, withRunLock } from "../run/store.js";
+
+import { parseBatch } from "./batch.js";
 
 export interface TaskAddOptions {
   run?: string;
@@ -67,46 +72,73 @@ function projectRelative(root: string, cwd: string, path: string): string {
   return relative(root, file).split(sep).join("/");
 }
 
-export async function taskAdd(
-  task: string,
-  options: TaskAddOptions,
-  cwd = process.cwd(),
-): Promise<string> {
+type AddedEvent = Extract<NewEvent, { type: "task.added" }>;
+type StatusEvent = Extract<NewEvent, { type: "task.status" }>;
+type MarkedEvent = Extract<NewEvent, { type: "phase.marked" }>;
+
+function prepareAdd(task: string, options: TaskAddOptions): AddedEvent {
   validateId(task, "task");
   const after = options.after ?? [];
   for (const id of after) validateId(id, "task");
   if (after.includes(task))
     throw new Error(`Task "${task}" cannot depend on itself.`);
   const title = required(options.title, "--title");
-  const { root } = await projectPaths(cwd);
-  const run = selectRun(root, options.run);
-  const config = await loadConfig(root);
-  const owners = ["host", "user", ...Object.keys(config.roles)];
+  return {
+    source: "host",
+    type: "task.added",
+    task,
+    title,
+    owner: options.owner,
+    after: [...after],
+  };
+}
+
+function validateOwner(
+  options: Pick<TaskAddOptions, "owner">,
+  owners: string[],
+): void {
   if (!owners.includes(options.owner)) {
     throw new Error(
       `Unknown owner "${options.owner}". Use one of: ${owners.join(", ")}.`,
     );
   }
-  await withRunLock(root, async () => {
-    const known = new Set(
-      reduceTasks(await readEvents(root, run)).map((entry) => entry.id),
+}
+
+/** `failedAdds` are tasks whose own entry is already reported: references to them are no further problem. */
+function validateAdd(
+  event: AddedEvent,
+  run: string,
+  events: readonly RunEvent[],
+  failedAdds: ReadonlySet<string> = new Set(),
+): AddedEvent {
+  const task = event.task;
+  const known = new Set(reduceTasks(events).map((entry) => entry.id));
+  if (known.has(task))
+    throw new Error(`Task "${task}" already exists in run "${run}".`);
+  const missing = event.after.filter(
+    (id) => !known.has(id) && !failedAdds.has(id),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `Unknown --after task(s) in run "${run}": ${missing.join(", ")}. Add them first.`,
     );
-    if (known.has(task))
-      throw new Error(`Task "${task}" already exists in run "${run}".`);
-    const missing = after.filter((id) => !known.has(id));
-    if (missing.length > 0) {
-      throw new Error(
-        `Unknown --after task(s) in run "${run}": ${missing.join(", ")}. Add them first.`,
-      );
-    }
-    await appendEvent(root, run, {
-      source: "host",
-      type: "task.added",
-      task,
-      title,
-      owner: options.owner,
-      after: [...new Set(after)],
-    });
+  }
+  return { ...event, after: [...new Set(event.after)] };
+}
+
+export async function taskAdd(
+  task: string,
+  options: TaskAddOptions,
+  cwd = process.cwd(),
+): Promise<string> {
+  const event = prepareAdd(task, options);
+  const { root } = await projectPaths(cwd);
+  const run = selectRun(root, options.run);
+  const config = await loadConfig(root);
+  validateOwner(options, ["host", "user", ...Object.keys(config.roles)]);
+  await withRunLock(root, async () => {
+    const validated = validateAdd(event, run, await readEvents(root, run));
+    await appendEvent(root, run, validated);
   });
   return `Added task ${task} to run ${run}.`;
 }
@@ -150,12 +182,11 @@ function noteNeeded(status: TaskStatus, verdict?: string): string | undefined {
   return undefined;
 }
 
-export async function taskSet(
+function prepareSet(
   task: string,
   status: string,
   options: TaskSetOptions,
-  cwd = process.cwd(),
-): Promise<string> {
+): StatusEvent {
   validateId(task, "task");
   const parsed = taskStatusSchema.safeParse(status);
   if (!parsed.success) {
@@ -189,46 +220,68 @@ export async function taskSet(
     ? undefined
     : noteNeeded(next, options.verdict);
   if (missingNote) throw new Error(missingNote);
-  const { root } = await projectPaths(cwd);
-  const run = selectRun(root, options.run);
-  const ref =
-    options.ref === undefined
-      ? undefined
-      : projectRelative(root, cwd, options.ref);
-  await withRunLock(root, async () => {
-    const tasks = reduceTasks(await readEvents(root, run));
-    if (!tasks.some((entry) => entry.id === task)) {
-      throw new Error(
-        `Unknown task "${task}" in run "${run}". Add it with fenrir task add.`,
-      );
-    }
-    if (
-      options.by !== undefined &&
-      !tasks.some((entry) => entry.id === options.by)
-    ) {
-      throw new Error(
-        `Unknown --by task "${options.by}" in run "${run}". Add it first.`,
-      );
-    }
-    await appendEvent(root, run, {
-      source: "host",
-      type: "task.status",
-      task,
-      status: next,
-      ...(options.note?.trim() ? { note: options.note } : {}),
-      ...(ref === undefined ? {} : { ref }),
-      ...(verdict?.success ? { verdict: verdict.data } : {}),
-      ...(options.by === undefined ? {} : { by: options.by }),
-    });
-  });
-  return `Task ${task} is ${next} in run ${run}.`;
+  return {
+    source: "host",
+    type: "task.status",
+    task,
+    status: next,
+    ...(options.note?.trim() ? { note: options.note } : {}),
+    ...(verdict?.success ? { verdict: verdict.data } : {}),
+    ...(options.by === undefined ? {} : { by: options.by }),
+  };
 }
 
-export async function mark(
-  phase: string,
-  options: MarkOptions,
+function validateSet(
+  event: StatusEvent,
+  run: string,
+  events: readonly RunEvent[],
+  failedAdds: ReadonlySet<string> = new Set(),
+): void {
+  const known = new Set([
+    ...reduceTasks(events).map((entry) => entry.id),
+    ...failedAdds,
+  ]);
+  if (!known.has(event.task)) {
+    throw new Error(
+      `Unknown task "${event.task}" in run "${run}". Add it with fenrir task add.`,
+    );
+  }
+  if (event.by !== undefined && !known.has(event.by)) {
+    throw new Error(
+      `Unknown --by task "${event.by}" in run "${run}". Add it first.`,
+    );
+  }
+}
+
+function setRef(
+  event: StatusEvent,
+  options: TaskSetOptions,
+  root: string,
+  cwd: string,
+): StatusEvent {
+  return options.ref === undefined
+    ? event
+    : { ...event, ref: projectRelative(root, cwd, options.ref) };
+}
+
+export async function taskSet(
+  task: string,
+  status: string,
+  options: TaskSetOptions,
   cwd = process.cwd(),
 ): Promise<string> {
+  const prepared = prepareSet(task, status, options);
+  const { root } = await projectPaths(cwd);
+  const run = selectRun(root, options.run);
+  const event = setRef(prepared, options, root, cwd);
+  await withRunLock(root, async () => {
+    validateSet(event, run, await readEvents(root, run));
+    await appendEvent(root, run, event);
+  });
+  return `Task ${task} is ${event.status} in run ${run}.`;
+}
+
+function prepareMark(phase: string, options: MarkOptions): MarkedEvent {
   const parsed = phaseSchema.safeParse(phase);
   if (!parsed.success) {
     throw new Error(
@@ -240,24 +293,166 @@ export async function mark(
   if (options.title !== undefined && !options.title.trim()) {
     throw new Error("Provide a non-empty --title, or leave it out.");
   }
-  const { root } = await projectPaths(cwd);
-  const run = selectRun(root, options.run);
-  if (next === "build") {
-    const host = await readHost(root, run);
-    const reason = host && missingSignoff(host, await readEvents(root, run));
-    if (reason) throw new Error(reason);
-  }
-  if (next === "merge") {
-    const reason = unreviewedFix(await readEvents(root, run));
-    if (reason) throw new Error(reason);
-  }
-  await appendEvent(root, run, {
+  return {
     source: "host",
     type: "phase.marked",
     phase: next,
     ...(options.note?.trim() ? { note: options.note } : {}),
     ...(options.title !== undefined ? { title: options.title.trim() } : {}),
     ...(issues.length > 0 ? { issues } : {}),
+  };
+}
+
+function validateMark(
+  event: MarkedEvent,
+  host: HostRecord | null,
+  events: readonly RunEvent[],
+): void {
+  const reason =
+    event.phase === "build" && host
+      ? missingSignoff(host, events)
+      : event.phase === "merge"
+        ? unreviewedFix(events)
+        : undefined;
+  if (reason) throw new Error(reason);
+}
+
+export async function mark(
+  phase: string,
+  options: MarkOptions,
+  cwd = process.cwd(),
+): Promise<string> {
+  const event = prepareMark(phase, options);
+  const { root } = await projectPaths(cwd);
+  const run = selectRun(root, options.run);
+  const host = event.phase === "build" ? await readHost(root, run) : null;
+  const events =
+    (event.phase === "build" && host) || event.phase === "merge"
+      ? await readEvents(root, run)
+      : [];
+  validateMark(event, host, events);
+  await appendEvent(root, run, event);
+  return `Run ${run} is in phase ${event.phase}.`;
+}
+
+export async function taskBatch(
+  options: { run?: string; file?: string },
+  cwd = process.cwd(),
+  input: Readable & { isTTY?: boolean } = process.stdin,
+): Promise<string> {
+  let bytes: Buffer;
+  if (options.file !== undefined) {
+    bytes = await readFile(resolve(cwd, options.file));
+  } else {
+    if (input.isTTY) {
+      throw new Error(
+        "Provide batch input through stdin with a heredoc, or pass --file <file> (UTF-8).",
+      );
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of input)
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    bytes = Buffer.concat(chunks);
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true })
+      .decode(bytes)
+      .replace(/^\uFEFF/, "");
+  } catch {
+    throw new Error("Batch input is not UTF-8. Save the input as UTF-8.");
+  }
+  const { entries, problems } = parseBatch(text);
+  if (entries.length === 0 && problems.length === 0) {
+    throw new Error(
+      "Nothing was recorded. Batch input must contain at least one entry.",
+    );
+  }
+  const { root } = await projectPaths(cwd);
+  const run = selectRun(root, options.run);
+  let owners: string[] = [];
+  let configError: unknown;
+  if (entries.some((entry) => entry.kind === "add")) {
+    try {
+      const config = await loadConfig(root);
+      owners = ["host", "user", ...Object.keys(config.roles)];
+    } catch (error) {
+      configError = error;
+    }
+  }
+  const pending: NewEvent[] = [];
+  await withRunLock(root, async () => {
+    const events = await readEvents(root, run);
+    let host = entries.some(
+      (entry) => entry.kind === "mark" && entry.phase === "build",
+    )
+      ? await readHost(root, run)
+      : null;
+    const failedAdds = new Set<string>();
+    for (const entry of entries) {
+      if (entry.kind === "invalid") {
+        if (entry.failedAdd) failedAdds.add(entry.failedAdd);
+        continue;
+      }
+      try {
+        let event: NewEvent;
+        switch (entry.kind) {
+          case "add":
+            event = prepareAdd(entry.task, entry.options);
+            if (configError) throw configError;
+            validateOwner(entry.options, owners);
+            event = validateAdd(event, run, events, failedAdds);
+            break;
+          case "set":
+            event = setRef(
+              prepareSet(entry.task, entry.status, entry.options),
+              entry.options,
+              root,
+              cwd,
+            );
+            validateSet(event, run, events, failedAdds);
+            break;
+          case "mark":
+            event = prepareMark(entry.phase, entry.options);
+            validateMark(event, host, events);
+            // An existing answer cannot approve a sign-off begun by this batch.
+            if (event.phase === "signoff" && host)
+              host = { ...host, user_answers: [] };
+            break;
+        }
+        pending.push(event);
+        events.push({
+          ...event,
+          run,
+          at: new Date().toISOString(),
+        });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        if (entry.kind === "add") failedAdds.add(entry.task);
+        problems.push({ line: entry.line, message: error.message });
+      }
+    }
+    if (problems.length > 0) {
+      throw new Error(
+        [
+          "Nothing was recorded.",
+          ...problems
+            .sort((a, b) => a.line - b.line)
+            .map((problem) => `Line ${problem.line}: ${problem.message}`),
+        ].join("\n"),
+      );
+    }
+    await appendEvents(root, run, pending);
   });
-  return `Run ${run} is in phase ${next}.`;
+  const added = pending.filter((event) => event.type === "task.added").length;
+  const set = pending.filter((event) => event.type === "task.status").length;
+  const phase = pending
+    .flatMap((event) => (event.type === "phase.marked" ? [event.phase] : []))
+    .at(-1);
+  const parts = [
+    ...(added ? [`${added} ${added === 1 ? "task" : "tasks"} added`] : []),
+    ...(set ? [`${set} ${set === 1 ? "status" : "statuses"} set`] : []),
+    ...(phase ? [`phase ${phase}`] : []),
+  ];
+  return `Recorded ${pending.length} ${pending.length === 1 ? "update" : "updates"} in run ${run}: ${parts.join(", ")}.`;
 }
