@@ -31,6 +31,7 @@ import {
   runDirectory,
   updateAgent,
   validateId,
+  withDispatchLock,
   withRunLock,
   writeCurrentRun,
   writeRun,
@@ -56,11 +57,25 @@ interface Prepared extends WorkerTask {
   sent: Sent;
 }
 
+/** Checks the branch name and returns its worktree path. Needs no lock. */
+export async function validateBranch(
+  root: string,
+  branch: string,
+): Promise<string> {
+  const worktree = projectFile(join(root, ".worktree"), branch);
+  await git("git", ["check-ref-format", "--branch", branch], { cwd: root });
+  return worktree;
+}
+
+/**
+ * Creates or reuses the worktree of a branch that validateBranch accepted.
+ * Call while holding withDispatchLock, and never while holding withRunLock:
+ * a checkout can take longer than other processes wait for the state.
+ */
 export async function ensureWorktree(
   root: string,
   branch: string,
 ): Promise<string> {
-  await git("git", ["check-ref-format", "--branch", branch], { cwd: root });
   const target = projectFile(join(root, ".worktree"), branch);
   const { stdout } = await git(
     "git",
@@ -138,6 +153,88 @@ async function recordFailedStart(
   });
 }
 
+/** Only the plan partner works before the user has signed off the plan. */
+async function requireSignOff(
+  root: string,
+  id: string,
+  role: string,
+  planPartner: string,
+): Promise<void> {
+  if (role === planPartner || !(await readHost(root, id))) return;
+  const signedOff = (await readEvents(root, id)).some(
+    (event) => event.type === "phase.marked" && event.phase === "build",
+  );
+  if (!signedOff)
+    throw new Error(
+      `Run "${id}" is not in the build phase. Get the user's sign-off, then run fenrir mark --run ${id} build.`,
+    );
+}
+
+/** Reads the run and checks that it allows this dispatch. Call while holding withRunLock. */
+async function readDispatchState(
+  root: string,
+  id: string,
+  options: DispatchOptions,
+  kind: AgentRecord["kind"],
+  worktree: string,
+): Promise<{
+  run: RunRecord;
+  previous: AgentRecord | undefined;
+  taskId: string | null;
+}> {
+  const run = await readRunOrEmpty(root, id);
+  const previous = options.resume
+    ? run.agents.find((agent) => agent.name === options.resume)
+    : undefined;
+  if (options.resume && !previous)
+    throw new Error(`Unknown agent "${options.resume}" in run "${id}".`);
+  if (previous) {
+    if (previous.status === "running")
+      throw new Error(`Agent "${previous.name}" is still running.`);
+    if (!previous.session_id)
+      throw new Error(`Agent "${previous.name}" has no session id to resume.`);
+    if (previous.role !== options.role || previous.kind !== kind)
+      throw new Error("Resume requires the original role and agent kind.");
+    if (options.task && previous.task && options.task !== previous.task)
+      throw new Error(
+        `Agent "${previous.name}" works on task "${previous.task}"; a resume stays on its task.`,
+      );
+  }
+  const taskId = options.task ?? previous?.task ?? null;
+  if (
+    taskId !== null &&
+    !reduceTasks(await readEvents(root, id)).some(
+      (entry) => entry.id === taskId,
+    )
+  )
+    throw new Error(
+      `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
+    );
+  if (previous && previous.worktree !== worktree)
+    throw new Error("Resume requires the original worktree branch.");
+  const runs = await readdir(join(root, ".fenrir", "runs"), {
+    withFileTypes: true,
+  }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const entry of runs.filter(
+    (entry) => entry.isDirectory() && isValidId(entry.name),
+  )) {
+    const other =
+      entry.name === id ? run : await readRunOrEmpty(root, entry.name);
+    if (
+      other.agents.some(
+        (agent) => agent.status === "running" && agent.worktree === worktree,
+      )
+    )
+      throw new Error(
+        `An agent is already running in ${worktree}. Wait for it to finish.`,
+      );
+  }
+  return { run, previous, taskId };
+}
+
 export async function dispatch(
   options: DispatchOptions,
   cwd = process.cwd(),
@@ -154,18 +251,7 @@ export async function dispatch(
     throw new Error(
       `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
     );
-  // Only the plan partner works before the user has signed off the plan.
-  const host = await readHost(root, id);
-  if (
-    host &&
-    options.role !== config.plan_partner &&
-    !(await readEvents(root, id)).some(
-      (event) => event.type === "phase.marked" && event.phase === "build",
-    )
-  )
-    throw new Error(
-      `Run "${id}" is not in the build phase. Get the user's sign-off, then run fenrir mark --run ${id} build.`,
-    );
+  await requireSignOff(root, id, options.role, config.plan_partner);
   const [instructions, prompt] = await Promise.all([
     readRoleInstructions(root, role),
     readFile(resolve(cwd, options.promptFile), "utf8"),
@@ -179,66 +265,15 @@ export async function dispatch(
     ? resolve(root, command)
     : command;
   const adapter = getAdapter(role.kind, config);
-  const prepared = await withRunLock(root, async (): Promise<Prepared> => {
+  const worktree = await validateBranch(root, options.branch);
+  const readState = async () => {
+    // Again under the lock: `fenrir host start` may have taken the run meanwhile.
+    await requireSignOff(root, id, options.role, config.plan_partner);
+    return readDispatchState(root, id, options, role.kind, worktree);
+  };
+  const record = async (attached: string): Promise<Prepared> => {
     const directory = runDirectory(root, id);
-    const run: RunRecord = await readRunOrEmpty(root, id);
-    const previous = options.resume
-      ? run.agents.find((agent) => agent.name === options.resume)
-      : undefined;
-    if (options.resume && !previous)
-      throw new Error(`Unknown agent "${options.resume}" in run "${id}".`);
-    if (previous) {
-      if (previous.status === "running")
-        throw new Error(`Agent "${previous.name}" is still running.`);
-      if (!previous.session_id)
-        throw new Error(
-          `Agent "${previous.name}" has no session id to resume.`,
-        );
-      if (previous.role !== options.role || previous.kind !== role.kind)
-        throw new Error("Resume requires the original role and agent kind.");
-      if (options.task && previous.task && options.task !== previous.task)
-        throw new Error(
-          `Agent "${previous.name}" works on task "${previous.task}"; a resume stays on its task.`,
-        );
-    }
-    const taskId = options.task ?? previous?.task ?? null;
-    if (
-      taskId !== null &&
-      !reduceTasks(await readEvents(root, id)).some(
-        (entry) => entry.id === taskId,
-      )
-    )
-      throw new Error(
-        `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
-      );
-    const worktree = projectFile(join(root, ".worktree"), options.branch);
-    if (previous && previous.worktree !== worktree)
-      throw new Error("Resume requires the original worktree branch.");
-    const runs = await readdir(join(root, ".fenrir", "runs"), {
-      withFileTypes: true,
-    }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    });
-    for (const entry of runs.filter(
-      (entry) => entry.isDirectory() && isValidId(entry.name),
-    )) {
-      const other =
-        entry.name === id ? run : await readRunOrEmpty(root, entry.name);
-      if (
-        other.agents.some(
-          (agent) => agent.status === "running" && agent.worktree === worktree,
-        )
-      )
-        throw new Error(
-          `An agent is already running in ${worktree}. Wait for it to finish.`,
-        );
-    }
-    await ensureWorktree(root, options.branch);
-    const attached =
-      options.attachDiff === undefined
-        ? ""
-        : `\n\n${await reviewInputs(worktree, options.attachDiff)}`;
+    const { run, previous, taskId } = await readState();
     await mkdir(join(directory, "logs"), { recursive: true });
     await mkdir(join(directory, "messages"), { recursive: true });
     const name = previous?.name ?? `agent-${randomUUID()}`;
@@ -312,6 +347,17 @@ export async function dispatch(
       sent,
       ...(baseline ? { usageBaseline: baseline } : {}),
     };
+  };
+  const prepared = await withDispatchLock(root, async () => {
+    await withRunLock(root, readState);
+    // Git may take long here, so other processes must be able to use the state.
+    await ensureWorktree(root, options.branch);
+    const attached =
+      options.attachDiff === undefined
+        ? ""
+        : `\n\n${await reviewInputs(worktree, options.attachDiff)}`;
+    // The state may have changed meanwhile: `record` reads and checks it again.
+    return withRunLock(root, () => record(attached));
   });
   const { sent, ...task } = prepared;
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };

@@ -22,11 +22,13 @@ import { readEvents } from "../src/events/log.js";
 import {
   type AgentRecord,
   readRun,
+  readRunOrEmpty,
   withRunLock,
   writeRun,
 } from "../src/run/store.js";
 import { bundledSkillDir } from "../src/skills/paths.js";
 import { windows } from "./helpers/platform.js";
+import { holdWorktrees } from "./helpers/slow-worktree.js";
 import { within, withinSeconds } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
@@ -399,6 +401,102 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(run.agents.every((agent) => agent.status === "succeeded")).toBe(
       true,
     );
+  });
+
+  it("starts a monitor and serves other commands while another dispatch prepares its worktree", async () => {
+    const held = await holdWorktrees(root, "one", "two");
+    try {
+      const first = dispatch("feat/one");
+      await held.one.started();
+      const second = dispatch("feat/two");
+      await held.one.release();
+      await held.two.started();
+      const one = await completed("test", await first);
+      expect(one.status).toBe("succeeded");
+      const added = await cli([
+        ...["task", "add", "--run", "test", "card"],
+        ...["--title", "Card", "--owner", "worker"],
+      ]);
+      expect(added.stderr).toBe("");
+      expect(added.code).toBe(0);
+      // All of this happened while git still worked for the second dispatch.
+      expect((await readRun(root, "test")).agents).toHaveLength(1);
+      await held.two.release();
+      const two = await completed("test", await second);
+      expect(two.status).toBe("succeeded");
+      // The second record was added to the state as it was after the preparation.
+      expect((await readRun(root, "test")).agents).toMatchObject([
+        { name: one.name, status: "succeeded" },
+        { name: two.name },
+      ]);
+    } finally {
+      await held.one.release();
+      await held.two.release();
+    }
+  });
+
+  it("starts one agent when two runs dispatch to the same branch at once", async () => {
+    launchArgs = [`--fake-gate=${join(root, "release")}`];
+    await configure();
+    const results = await Promise.all([
+      dispatch("feat/task", ["--run", "test"]),
+      dispatch("feat/task", ["--run", "other"]),
+    ]);
+    expect(results.map((result) => result.code).sort()).toEqual([0, 1]);
+    expect(results.find((result) => result.code === 1)?.stderr).toContain(
+      "already running",
+    );
+    const runs = await Promise.all(
+      ["test", "other"].map((id) => readRunOrEmpty(root, id)),
+    );
+    expect(runs.flatMap((run) => run.agents)).toHaveLength(1);
+  });
+
+  it("refuses without a record when the state changed during the preparation", async () => {
+    const finished = await completed(
+      "other",
+      await dispatch("feat/two", ["--run", "other"]),
+    );
+    await git("worktree", "remove", "--force", finished.worktree);
+    const held = await holdWorktrees(root, "two");
+    try {
+      const pending = dispatch("feat/two");
+      await held.two.started();
+      await withRunLock(root, () =>
+        writeRun(root, {
+          id: "other",
+          agents: [
+            { ...finished, status: "running", pid: null, monitor_pid: null },
+          ],
+        }),
+      );
+      await held.two.release();
+      const result = await pending;
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("already running");
+      expect((await readRunOrEmpty(root, "test")).agents).toEqual([]);
+    } finally {
+      await held.two.release();
+    }
+  });
+
+  it("leaves no record and no lock when the preparation fails", async () => {
+    await mkdir(join(root, ".worktree/feat/task"), { recursive: true });
+    await writeFile(join(root, ".worktree/feat/task/file"), "in the way");
+    const result = await dispatch();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("already exists");
+    expect((await readRunOrEmpty(root, "test")).agents).toEqual([]);
+    expect(await readdir(join(root, ".fenrir/runs"))).toEqual([]);
+  });
+
+  it("checks the branch name without waiting for a lock", async () => {
+    const runs = join(root, ".fenrir/runs");
+    await mkdir(join(runs, ".state.lock"), { recursive: true });
+    await writeFile(join(runs, ".dispatch.lock"), `${process.pid}\n`);
+    const result = await dispatch("feat/bad..name");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("not a valid branch name");
   });
 
   it("requires a named run and records it as the current one", async () => {

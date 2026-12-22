@@ -1,6 +1,14 @@
 import { type ExecFileOptions, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  type FileHandle,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
@@ -8,6 +16,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { agentKindSchema } from "../config/schema.js";
 import { isInside, nativePath } from "./paths.js";
+import { processExists } from "./process.js";
 
 const execute = promisify(execFile);
 
@@ -193,6 +202,76 @@ export async function withRunLock<T>(
     return await operation();
   } finally {
     await rm(lock, { recursive: true, force: true });
+  }
+}
+
+/** Far above any normal checkout: the owner may be creating a large worktree. */
+const dispatchLockWaitMs = 5 * 60_000;
+
+async function createLock(lock: string): Promise<boolean> {
+  let file: FileHandle;
+  try {
+    file = await retryTransient(() => open(lock, "wx", 0o600));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    await file.writeFile(`${process.pid}\n`);
+  } catch (error) {
+    await file.close();
+    await rm(lock, { force: true });
+    throw error;
+  }
+  await file.close();
+  return true;
+}
+
+/** The recorded owner if its process is gone; null while it may still work. */
+async function deadOwner(lock: string): Promise<number | null> {
+  try {
+    const content = await retryTransient(() => readFile(lock, "utf8"));
+    // The owner writes its id just after it creates the file.
+    if (!/^[1-9]\d*\n$/.test(content)) return null;
+    const pid = Number(content);
+    return processExists(pid) ? null : pid;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/**
+ * Serializes worktree preparation, which may take long, without holding the
+ * state lock. Inside it, take withRunLock for state access; never take this
+ * lock while holding the state lock.
+ */
+export async function withDispatchLock<T>(
+  root: string,
+  operation: () => Promise<T>,
+  options: { waitMs?: number } = {},
+): Promise<T> {
+  const directory = join(root, ".fenrir", "runs");
+  await mkdir(directory, { recursive: true });
+  const lock = join(directory, ".dispatch.lock");
+  const deadline = performance.now() + (options.waitMs ?? dispatchLockWaitMs);
+  while (!(await createLock(lock))) {
+    const pid = await deadOwner(lock);
+    // Read twice: the first owner may have released the lock and then exited.
+    if (pid !== null && (await deadOwner(lock)) === pid)
+      throw new Error(
+        `Worktree preparation is locked at ${lock}, but its owner (process ${pid}) has stopped. Remove that file, then retry.`,
+      );
+    if (performance.now() >= deadline)
+      throw new Error(
+        `Worktree preparation is locked at ${lock} by another dispatch or host start. Retry, or remove that file if its owner has stopped.`,
+      );
+    await setTimeout(50);
+  }
+  try {
+    return await operation();
+  } finally {
+    await retryTransient(() => rm(lock, { force: true }));
   }
 }
 

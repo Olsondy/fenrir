@@ -30,9 +30,10 @@ import {
   projectPaths,
   runDirectory,
   validateId,
+  withDispatchLock,
   withRunLock,
 } from "../run/store.js";
-import { ensureWorktree } from "./dispatch.js";
+import { ensureWorktree, validateBranch } from "./dispatch.js";
 
 export interface HostStartOptions {
   run: string;
@@ -145,9 +146,10 @@ export async function hostStart(
       throw new Error("The main checkout is not on a branch. Check one out.");
     })
   ).stdout.trim();
+  await validateBranch(root, options.branch);
   const id = newSupervisor();
-  await withRunLock(root, async () => {
-    const directory = runDirectory(root, run);
+  const directory = runDirectory(root, run);
+  const requireFree = async () => {
     if (
       (await exists(join(directory, "events.jsonl"))) ||
       (await exists(join(directory, "run.json"))) ||
@@ -161,8 +163,9 @@ export async function hostStart(
       throw new Error(
         `Run "${open}" still has an open host. One managed host runs per project: finish it, or fenrir host stop --run ${open} --reason <text>.`,
       );
-    await ensureWorktree(root, options.branch);
-    const baseCommit = await commit(root, "HEAD");
+  };
+  const record = async (baseCommit: string, head: string) => {
+    await requireFree();
     const now = new Date().toISOString();
     await mkdir(directory, { recursive: true });
     await writeFile(join(root, requirementFile(run)), requirement);
@@ -178,7 +181,7 @@ export async function hostStart(
       branch: options.branch,
       base,
       base_commit: baseCommit,
-      head: await commit(root, `refs/heads/${options.branch}`),
+      head,
       after_run: after,
       session_id: null,
       state: "running",
@@ -203,6 +206,15 @@ export async function hostStart(
       started_at: now,
       updated_at: now,
     });
+  };
+  await withDispatchLock(root, async () => {
+    await withRunLock(root, requireFree);
+    // Git may take long here, so other processes must be able to use the state.
+    await ensureWorktree(root, options.branch);
+    const baseCommit = await commit(root, "HEAD");
+    const head = await commit(root, `refs/heads/${options.branch}`);
+    // The state may have changed meanwhile: `record` checks it again.
+    await withRunLock(root, () => record(baseCommit, head));
   });
   await startSupervisor(root, run, id);
   return `Started the host of run ${run}. Follow it with fenrir host wait --run ${run}.`;

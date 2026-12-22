@@ -4,6 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { appendEvent } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { isManaged } from "../host/state.js";
+import { processExists } from "../run/process.js";
 import { selectRun } from "../run/select.js";
 import {
   projectPaths,
@@ -23,17 +24,6 @@ export interface WatchResult {
   code: 0 | 2 | 3;
   /** Printed on stderr; the event log could not record this step. */
   warning?: string;
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    if ((error as NodeJS.ErrnoException).code === "EPERM") return true;
-    throw error;
-  }
 }
 
 export async function watch(
