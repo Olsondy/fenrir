@@ -15,6 +15,11 @@ Lite mode runs one requirement as one linear thread with no tickets. Shared stat
 
 Talk to the user in their language: the language their own rules name, otherwise the language of their messages. That covers every progress report, plan summary, sign-off message, question and option text, and the titles and notes you record with `fenrir task add`, `fenrir task set` and `fenrir mark`: the board shows them to the user. Prompts and task cards for agents, files committed to the repository, commits, issues and PRs follow the project's language rules.
 
+## Who is the host
+
+- `.fenrir/config.yaml` has a `host` section → fenrir starts a separate host for each run, and you are the **front**: follow [front.md](front.md) and nothing below.
+- It has none → you are the host. Everything below applies to you.
+
 ## 0. Preflight (stop on any failure)
 
 ```bash
@@ -181,7 +186,8 @@ Before every review dispatch, commit every intended change (host edits, worker c
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`.
 4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
    `passed` → register CI and merge (§2.1) and go to §6.
-5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options.
+   The fix for a `needs_changes` always goes back to a reviewer: `fenrir mark merge` refuses until a later review passes.
+5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options, in a task added with `--owner user --after <review-task>`. Their decision, recorded with `done`, allows the merge.
 
 ### Correction becomes a guard
 

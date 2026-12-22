@@ -1,4 +1,3 @@
-import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -16,11 +15,13 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
+import { readHost } from "../host/state.js";
+import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
+import { selectRun } from "../run/select.js";
 import {
   type AgentRecord,
-  currentRun,
   git,
   isValidId,
   projectFile,
@@ -55,7 +56,10 @@ interface Prepared extends WorkerTask {
   sent: Sent;
 }
 
-async function ensureWorktree(root: string, branch: string): Promise<string> {
+export async function ensureWorktree(
+  root: string,
+  branch: string,
+): Promise<string> {
   await git("git", ["check-ref-format", "--branch", branch], { cwd: root });
   const target = projectFile(join(root, ".worktree"), branch);
   const { stdout } = await git(
@@ -104,54 +108,12 @@ async function ensureWorktree(root: string, branch: string): Promise<string> {
 }
 
 async function startWorker(task: WorkerTask): Promise<void> {
-  const source = import.meta.url.endsWith(".ts");
-  const worker = fork(
-    new URL(`../run/worker.${source ? "ts" : "js"}`, import.meta.url),
-    [],
-    {
-      detached: true,
-      windowsHide: true,
-      cwd: task.root,
-      execArgv: source ? ["--import", import.meta.resolve("tsx")] : [],
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-    },
+  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+  await startDetached(
+    new URL(`../run/worker.${extension}`, import.meta.url),
+    task,
+    { cwd: task.root, label: "Agent monitor" },
   );
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () =>
-          reject(new Error("Agent monitor did not start within 10 seconds.")),
-        10_000,
-      );
-      const cleanup = () => clearTimeout(timer);
-      worker.once("error", (error) => {
-        cleanup();
-        reject(error);
-      });
-      worker.once("exit", (code) => {
-        cleanup();
-        reject(new Error(`Agent monitor exited before startup (${code}).`));
-      });
-      worker.once("message", (message: { ready?: boolean; error?: string }) => {
-        cleanup();
-        if (message.ready) resolve();
-        else
-          reject(new Error(message.error ?? "Agent monitor failed to start."));
-      });
-      worker.send(task, (error) => {
-        if (error) {
-          cleanup();
-          reject(error);
-        }
-      });
-    });
-  } catch (error) {
-    worker.kill();
-    throw error;
-  } finally {
-    if (worker.connected) worker.disconnect();
-    worker.unref();
-  }
 }
 
 async function recordFailedStart(
@@ -180,10 +142,10 @@ export async function dispatch(
   options: DispatchOptions,
   cwd = process.cwd(),
 ): Promise<string> {
-  if (options.run) validateId(options.run);
   if (options.resume) validateId(options.resume);
   if (options.task) validateId(options.task, "task");
   const { root } = await projectPaths(cwd);
+  const id = selectRun(root, options.run);
   const config = await loadConfig(root);
   const role = Object.hasOwn(config.roles, options.role)
     ? config.roles[options.role]
@@ -191,6 +153,18 @@ export async function dispatch(
   if (!role)
     throw new Error(
       `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
+    );
+  // Only the plan partner works before the user has signed off the plan.
+  const host = await readHost(root, id);
+  if (
+    host &&
+    options.role !== config.plan_partner &&
+    !(await readEvents(root, id)).some(
+      (event) => event.type === "phase.marked" && event.phase === "build",
+    )
+  )
+    throw new Error(
+      `Run "${id}" is not in the build phase. Get the user's sign-off, then run fenrir mark --run ${id} build.`,
     );
   const [instructions, prompt] = await Promise.all([
     readRoleInstructions(root, role),
@@ -206,7 +180,6 @@ export async function dispatch(
     : command;
   const adapter = getAdapter(role.kind, config);
   const prepared = await withRunLock(root, async (): Promise<Prepared> => {
-    const id = options.run ?? (await currentRun(root)) ?? `run-${randomUUID()}`;
     const directory = runDirectory(root, id);
     const run: RunRecord = await readRunOrEmpty(root, id);
     const previous = options.resume

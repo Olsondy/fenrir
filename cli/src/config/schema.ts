@@ -74,6 +74,48 @@ const roleSchema = z
     }
   });
 
+/** Claude Code flags that turn its permission checks off; a managed host never runs with them. */
+export function bypassesPermissions(args: readonly string[]): boolean {
+  return args.some(
+    (arg, index) =>
+      /^--(?:allow-)?dangerously-skip-permissions(?:=|$)/.test(arg) ||
+      /^--permission-mode=bypassPermissions$/.test(arg) ||
+      (arg === "--permission-mode" && args[index + 1] === "bypassPermissions"),
+  );
+}
+
+/** The managed host (ADR 0009). Without this section the user's conversation is the host. */
+const hostSchema = z
+  .strictObject({
+    kind: z.literal("claude", {
+      error: "Only claude can be a managed host.",
+    }),
+    model: modelNameSchema.optional(),
+    /** The host's permissions; fenrir adds none. */
+    launch_args: z.array(z.string()),
+    /** Turns before fenrir stops and asks; `fenrir host resume` allows as many again. */
+    max_turns: z.number().int().min(1).max(500).default(30),
+  })
+  .superRefine((host, context) => {
+    if (bypassesPermissions(host.launch_args)) {
+      context.addIssue({
+        code: "custom",
+        path: ["launch_args"],
+        message:
+          "A managed host must not bypass permissions. Allow the commands it needs with --allowedTools.",
+      });
+    }
+    if (host.model !== undefined && setsModel(host.kind, host.launch_args)) {
+      context.addIssue({
+        code: "custom",
+        path: ["launch_args"],
+        message:
+          "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
+      });
+    }
+  });
+export type HostConfig = z.infer<typeof hostSchema>;
+
 const agentSchema = (kind: AgentKind) =>
   z.strictObject({
     command: nonEmptyString.default(kind),
@@ -92,6 +134,7 @@ export const configSchema = z
         message: "Define at least one named role with instructions and kind.",
       }),
     plan_partner: nonEmptyString,
+    host: hostSchema.optional(),
     review: z.strictObject({
       role: nonEmptyString,
       max_cycles: z

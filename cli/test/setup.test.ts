@@ -237,6 +237,33 @@ describe("setup: project", () => {
     await writeFile(join(root, ".gitignore"), "node_modules/\n");
   });
 
+  it("adds a managed host only on request, keeping the file as written", async () => {
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { test: "vitest" } }),
+    );
+    const config = join(root, ".fenrir/config.yaml");
+    await setup({ configOnly: true, yes: true }, root, io());
+    const before = await readFile(config, "utf8");
+    expect((await loadConfig(root)).host).toBeUndefined();
+
+    const options = { configOnly: true, host: true };
+    expect((await setup(options, root, io())).exitCode).toBe(1);
+    expect(await readFile(config, "utf8")).toBe(before);
+
+    await setup({ ...options, yes: true }, root, io());
+    const after = await readFile(config, "utf8");
+    expect(after.startsWith(before.trimEnd())).toBe(true);
+    const args = (await loadConfig(root)).host?.launch_args ?? [];
+    const allowed = args[args.indexOf("--allowedTools") + 1];
+    expect(allowed).toContain("Bash(npm run test:*)");
+    expect(allowed).not.toContain("merge");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
+
+    await setup({ ...options, yes: true }, root, io());
+    expect(await readFile(config, "utf8")).toBe(after);
+  });
+
   it("drafts a configuration and writes it only when applied", async () => {
     await writeFile(
       join(root, "package.json"),

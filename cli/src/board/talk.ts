@@ -25,6 +25,8 @@ export function buildTalk(
   const owners = new Map<string, string>();
   /** Questions the user has not answered yet, by task. */
   const asked = new Map<string, TalkMessage>();
+  /** Tasks whose answer is already shown; closing them without a note adds nothing. */
+  const answered = new Set<string>();
 
   const onStatus = (event: TaskStatusEvent, index: number) => {
     const base = { index, at: event.at, task: event.task };
@@ -44,6 +46,7 @@ export function buildTalk(
     if (question) question.status = null;
     asked.delete(event.task);
     if (event.status === "waiting-user") {
+      answered.delete(event.task);
       const next = message("host", "user");
       next.status = "waiting-user";
       asked.set(event.task, next);
@@ -56,6 +59,8 @@ export function buildTalk(
       (question !== undefined ||
         (owners.get(event.task) === "user" && event.status === "done"));
     if (answer) {
+      if (event.note === undefined && answered.has(event.task)) return;
+      if (event.note !== undefined) answered.add(event.task);
       const next = message("user", "host");
       if (next.text === null) next.status = "done";
       items.push(next);

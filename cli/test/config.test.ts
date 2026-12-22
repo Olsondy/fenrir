@@ -354,6 +354,31 @@ describe("loadConfig", () => {
     expect(config.roles.planner?.model).toBeUndefined();
   });
 
+  it.each([
+    ["--dangerously-skip-permissions"],
+    ["--allow-dangerously-skip-permissions"],
+    ["--permission-mode", "bypassPermissions"],
+    ["--permission-mode=bypassPermissions"],
+  ])("refuses a managed host that bypasses permissions (%s)", (...args) => {
+    const host = { kind: "claude", launch_args: args };
+    const result = configSchema.safeParse({ ...validConfig(), host });
+    expect(result.error?.issues[0]?.path).toEqual(["host", "launch_args"]);
+  });
+
+  it("leaves the host to the user's conversation unless configured", () => {
+    expect(configSchema.parse(validConfig()).host).toBeUndefined();
+    const host = { kind: "claude", launch_args: ["--permission-mode", "plan"] };
+    expect(configSchema.parse({ ...validConfig(), host }).host?.max_turns).toBe(
+      30,
+    );
+    expect(
+      configSchema.safeParse({
+        ...validConfig(),
+        host: { ...host, kind: "codex" },
+      }).success,
+    ).toBe(false);
+  });
+
   it.each(["", "null", "[]"])(
     "rejects an empty or non-object document (%j)",
     async (source) => {

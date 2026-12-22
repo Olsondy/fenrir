@@ -385,6 +385,7 @@ describe("buildSpecDetail", () => {
       branches: [],
       started_at: null,
       latest_lane: null,
+      host: null,
     });
     expect(detail).toMatchObject({
       phases: [],

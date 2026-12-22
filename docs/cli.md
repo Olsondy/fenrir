@@ -10,7 +10,7 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`setup`, `dispatch`, `status`, `watch`, `doctor`, `task`, `mark` and `board` are implemented. Help exits 0; usage and
+`setup`, `dispatch`, `status`, `watch`, `doctor`, `task`, `mark`, `host` and `board` are implemented. Help exits 0; usage and
 configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
 
 ## Setup
@@ -21,6 +21,7 @@ fenrir setup --dry-run    # show what would change, write nothing
 fenrir setup --yes        # apply without asking
 fenrir setup --skills-only
 fenrir setup --config-only
+fenrir setup --host       # also add a managed host section, see Managed host
 ```
 
 `setup` is the install entry, on Windows, macOS and Linux, without bash. Each
@@ -168,10 +169,10 @@ switching the main checkout's branch. A reused worktree must have the requested
 branch checked out. Two running agents cannot share a worktree, including across
 runs. Dependencies in new worktrees remain the host's responsibility.
 
-`--run <id>` selects or creates a named run on dispatch. Without it, dispatch
-reuses the current run (`.fenrir/runs/.current-run`), creating a generated run
-id on the first call. A pointer at the older `.fenrir/current-run` is still read.
-Every dispatch updates this pointer. Status uses the same pointer; a missing
+`--run <id>` is required on `dispatch`, `watch`, `task` and `mark`: a default
+could put one run's records into another. Dispatch creates the run when it does
+not exist and points `.fenrir/runs/.current-run` at it. Only `status` falls back
+to that pointer (or the older `.fenrir/current-run`); a missing
 run is an error when explicitly selected. With no current run, status exits 0
 and prints a message (JSON: `{"run":null,"agents":[]}`). Run and agent ids use
 1–128 letters, digits, underscores or hyphens, starting with a letter or digit.
@@ -286,12 +287,12 @@ a run with host records but no agents yet shows an empty agent list.
 ## Watch
 
 ```sh
-fenrir watch
+fenrir watch --run example
 fenrir watch --run example --timeout 60
 ```
 
-`watch` uses the selected run or the current run, including from a linked
-worktree. It returns the first unreported completion immediately, or polls every
+`watch` works from the main checkout or a linked worktree. It refuses a run with
+a [managed host](#managed-host), whose supervisor watches it. It returns the first unreported completion immediately, or polls every
 250 ms until an agent finishes. The dispatch caller may have exited before watch
 starts; completion and event consumption come from persisted state. Watch does
 not load configuration or invoke vendor CLIs.
@@ -309,8 +310,8 @@ consume the same completion. Resume makes the next attempt reportable again.
 If watch is interrupted after recording consumption but before printing, that
 event is consumed; use `status --json` to inspect the persisted completion.
 
-With no current run, or no running agents and no unreported completions, watch
-prints a clear message and exits 0 immediately. An explicitly selected missing
+With no running agents and no unreported completions, watch
+prints a clear message and exits 0 immediately. A missing
 run or invalid state returns exit 1. `--timeout` accepts finite, non-negative
 seconds, including fractions; `0` checks once without waiting. Timeout prints a
 message to stderr and exits 3 without consuming a completion or stopping agents.
@@ -436,11 +437,99 @@ requirement's title, both for the tracking board; numbers are positive
 integers, deduplicated and sorted, and a blank title is exit 1. The latest
 mark that carries a title or issues replaces the earlier value.
 
-`task` and `mark` take `--run <id>` or use the current run, and need no
-earlier dispatch: on a new run they create the run directory and event log but
+`fenrir mark merge` is exit 1 while the latest review verdict of the run is
+`needs_changes`. A later review must pass, or a task with `--owner user` and
+`--after <that review>` must be `done`.
+
+`task` and `mark` need no earlier dispatch: on a new run they create the run directory and event log but
 no `run.json`, and do not change `current-run`. `task add` and `task set`
 validate against the log under the state lock; `mark` only appends. `task add` reads the configuration for role names; `task set` and
 `mark` need no configuration.
+
+## Managed host
+
+By default the host of a run is the conversation that runs the fenrir skill.
+With a `host` section in the configuration, fenrir starts a separate headless
+session for each run and closes it when the run is finished, so a run never
+inherits the context of the one before it
+([ADR 0009](decisions/0009-managed-host.md)).
+
+```sh
+fenrir host start --run example --branch feat/example --prompt-file requirement.md
+fenrir host start --run second --branch feat/second --prompt-file next.md --after-run example
+fenrir host wait --run example --timeout 600
+fenrir host answer --run example --task signoff --file answer.md
+fenrir host resume --run example
+fenrir host stop --run example --reason "Superseded"
+```
+
+**Configuration.** `fenrir setup --host` drafts this section and adds it after
+confirmation. Everything the host may do is in its `launch_args`:
+
+```yaml
+host:
+  kind: claude              # the only kind so far
+  model: example-model      # optional
+  launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
+  max_turns: 30             # then the host is blocked; resume allows as many again
+```
+
+Flags that turn permission checks off are a configuration error. The draft
+allows what the skill asks of a host and the project's verification commands,
+but not `gh pr merge`. The rules match the start of a command, so they guard
+against mistakes and are not a sandbox.
+
+**How it runs.** `start` creates the run, the branch and its worktree, keeps the
+requirement as `requirement.md` in the run directory, and leaves a detached
+supervisor. The supervisor runs the host one turn at a time (`claude -p`, resumed
+in the same session) and wakes it when an agent of the run exits, the user
+answered, or the checks of the pull request finished. No process waits for the
+user. One managed host may be open per project. Commands that the host runs
+accept only its own run.
+
+**Preflight.** The first turn runs `fenrir status`, `git status` and `git status`
+in the worktree. If their results are missing from the output, the host is
+blocked before it gets the requirement. Common causes:
+
+- Claude Code offers no shell. On Windows it needs Git Bash; if Git is not in
+  its default location, set `CLAUDE_CODE_GIT_BASH_PATH` to Git's `bash.exe`.
+- A hook in the user's Claude Code settings rewrites commands, so `Bash(git:*)`
+  no longer matches. `note` shows the rewritten form to allow.
+
+**Sign-off.** In a managed run, `fenrir mark build` is exit 1 until the user has
+answered a task after the phase `signoff` was marked, and only the plan partner
+can be dispatched before `build`.
+
+**Events.** `wait` blocks until the front has something to do and prints one JSON
+object with `run`, `state`, `questions` (`task`, `title`, `text`), `reason`,
+`note`, `denied`, `message`, `turns` and `summary_file`:
+
+| `state` | Exit | Meaning |
+| --- | --- | --- |
+| `waiting-user` | 0 | Tasks wait for the user's decision; pass it on with `answer` |
+| `closed` | 0 | The run is finished; its result is in `summary_file` |
+| `stopped` | 0 | The run was abandoned |
+| `blocked` | 2 | An answer cannot help; fix the cause in `note`, then `resume` |
+| `interrupted` | 2 | The supervisor is gone, for example after a restart; `resume` |
+
+A timeout is exit 3. `reason` is `preflight`, `permission`, `no-progress`,
+`max-turns`, `turn-failed` or `error`. With several questions, the host is woken
+once all of them have an answer. After an interruption, `resume` hands over
+agent results and answers that no finished turn received.
+
+**Closing.** The supervisor closes the host when all of this holds:
+
+- every task is `done` or `dropped`, and at least one is `done`;
+- the branch is merged: a merged pull request contains its last commit or,
+  without a GitHub remote, the main checkout's branch does. A branch without a
+  commit of its own has nothing to merge;
+- no agent runs, and the worktree has no uncommitted changes;
+- `summary.md` exists and has at most 6000 characters.
+
+If something is missing, the host is told; after two reminders that change
+nothing it is blocked. State is in `host.json` and `host.beat` in the run
+directory, the raw output of each turn in `logs/host-<turn>.log`. `host.*` events
+in the event log let the board show the host's state, context size and cost.
 
 ## Board
 
@@ -692,6 +781,7 @@ agents:
   reads no vendor configuration. It must not start with `-`, and setting the
   model in `launch_args` as well (`--model`, or Codex `-m` / `-c model=…`) is a
   config error.
+- `host` is optional and turns on the [managed host](#managed-host).
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
   be an integer from 1 to 2, as specified for lite mode in ADR 0001.
 - `verification` maps command names to non-empty shell command strings or

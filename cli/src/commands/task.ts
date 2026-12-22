@@ -4,18 +4,17 @@ import { appendEvent, readEvents } from "../events/log.js";
 import {
   type Phase,
   phaseSchema,
+  type RunEvent,
   type TaskStatus,
   taskStatusSchema,
   taskVerdictSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
+import { missingSignoff } from "../host/rules.js";
+import { readHost } from "../host/state.js";
 import { isInside } from "../run/paths.js";
-import {
-  currentRun,
-  projectPaths,
-  validateId,
-  withRunLock,
-} from "../run/store.js";
+import { selectRun } from "../run/select.js";
+import { projectPaths, validateId, withRunLock } from "../run/store.js";
 
 export interface TaskAddOptions {
   run?: string;
@@ -54,14 +53,6 @@ function issueNumbers(values: readonly string[]): number[] {
   );
 }
 
-async function selectRun(root: string, run: string | undefined) {
-  const id = run ?? (await currentRun(root));
-  if (!id) {
-    throw new Error("No current run. Pass --run <id>.");
-  }
-  return validateId(id);
-}
-
 function required(value: string, flag: string): string {
   if (!value.trim()) throw new Error(`Provide a non-empty ${flag}.`);
   return value;
@@ -88,7 +79,7 @@ export async function taskAdd(
     throw new Error(`Task "${task}" cannot depend on itself.`);
   const title = required(options.title, "--title");
   const { root } = await projectPaths(cwd);
-  const run = await selectRun(root, options.run);
+  const run = selectRun(root, options.run);
   const config = await loadConfig(root);
   const owners = ["host", "user", ...Object.keys(config.roles)];
   if (!owners.includes(options.owner)) {
@@ -118,6 +109,32 @@ export async function taskAdd(
     });
   });
   return `Added task ${task} to run ${run}.`;
+}
+
+/**
+ * Why the run may not enter the merge phase yet, or undefined. The latest
+ * review verdict decides: work a review sent back needs a later review that
+ * passes, or the user's decision in a task that depends on that review.
+ */
+export function unreviewedFix(events: readonly RunEvent[]): string | undefined {
+  const latest = events
+    .flatMap((event) =>
+      event.type === "task.status" && event.verdict !== undefined
+        ? [event]
+        : [],
+    )
+    .at(-1);
+  if (latest?.verdict !== "needs_changes") return undefined;
+  const review = latest.task;
+  const decided = reduceTasks(events).some(
+    (task) =>
+      task.owner === "user" &&
+      task.status === "done" &&
+      task.after.includes(review),
+  );
+  return decided
+    ? undefined
+    : `Review "${review}" asked for changes and no later review passed. Dispatch another review, or ask the user in a task added with --owner user --after ${review}.`;
 }
 
 /** Why a record needs `--note`, or undefined: a reader must see what was asked or sent back. */
@@ -173,7 +190,7 @@ export async function taskSet(
     : noteNeeded(next, options.verdict);
   if (missingNote) throw new Error(missingNote);
   const { root } = await projectPaths(cwd);
-  const run = await selectRun(root, options.run);
+  const run = selectRun(root, options.run);
   const ref =
     options.ref === undefined
       ? undefined
@@ -224,7 +241,16 @@ export async function mark(
     throw new Error("Provide a non-empty --title, or leave it out.");
   }
   const { root } = await projectPaths(cwd);
-  const run = await selectRun(root, options.run);
+  const run = selectRun(root, options.run);
+  if (next === "build") {
+    const host = await readHost(root, run);
+    const reason = host && missingSignoff(host, await readEvents(root, run));
+    if (reason) throw new Error(reason);
+  }
+  if (next === "merge") {
+    const reason = unreviewedFix(await readEvents(root, run));
+    if (reason) throw new Error(reason);
+  }
   await appendEvent(root, run, {
     source: "host",
     type: "phase.marked",

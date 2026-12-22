@@ -19,6 +19,10 @@ roles:
     kind: codex
     launch_args: [--sandbox, read-only]
 
+# host:                        # optional: fenrir starts and closes a host session per run
+#   kind: claude               # `fenrir setup --host` drafts the section with its permissions
+#   launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
+
 plan_partner: planner
 review:
   role: reviewer

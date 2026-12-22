@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,6 +13,41 @@ import { resolveCommand } from "../src/run/command.js";
 import { isInside } from "../src/run/paths.js";
 import { retryTransient } from "../src/run/store.js";
 import { windows } from "./helpers/platform.js";
+
+describe("child processes", () => {
+  it("never open a console window on Windows", async () => {
+    const source = new URL("../src/", import.meta.url);
+    const violations: string[] = [];
+    for (const file of await readdir(source, { recursive: true })) {
+      if (!file.endsWith(".ts")) continue;
+      const text = await readFile(
+        new URL(file.replaceAll("\\", "/"), source),
+        "utf8",
+      );
+      if (!text.includes('from "node:child_process"')) continue;
+      for (const match of text.matchAll(
+        /(?<![\w.])(?:spawn|fork|execFile|execute)\((?=[^)])/g,
+      )) {
+        // `execute` is the promise form of execFile where a file defines it so.
+        if (
+          match[0].startsWith("execute") &&
+          !text.includes("execute = promisify(execFile)")
+        )
+          continue;
+        // A declaration of the same name, not a call.
+        if (/function $/.test(text.slice(0, match.index))) continue;
+        let end = match.index + match[0].length;
+        for (let depth = 1; depth > 0 && end < text.length; end++)
+          depth += text[end] === "(" ? 1 : text[end] === ")" ? -1 : 0;
+        if (!text.slice(match.index, end).includes("windowsHide: true"))
+          violations.push(
+            `${file}: ${match[0]}…) needs windowsHide: true; without it a detached fenrir process opens a window on the user's desktop`,
+          );
+      }
+    }
+    expect(violations, violations.join("\n")).toEqual([]);
+  });
+});
 
 describe("isInside", () => {
   it("accepts strict descendants only", () => {
