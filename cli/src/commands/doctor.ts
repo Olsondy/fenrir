@@ -1,6 +1,10 @@
 import { constants } from "node:fs";
 import { access, lstat, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import {
+  diagnoseCodexSandbox,
+  elevatedSandboxPrepared,
+} from "../adapters/codex-sandbox.js";
 import { getAdapter } from "../adapters/index.js";
 import { failure, probe } from "../adapters/probe.js";
 import { detectRepo } from "../board/github.js";
@@ -161,6 +165,16 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
           "fail",
           `Create a readable instructions file inside the project and fix roles.${name}.instructions.`,
         );
+      }
+    }
+
+    if (process.platform === "win32") {
+      const prepared = await elevatedSandboxPrepared();
+      for (const [name, role] of Object.entries(config.roles)) {
+        if (role.kind !== "codex") continue;
+        const diagnosis = diagnoseCodexSandbox(role.launch_args, prepared);
+        if (diagnosis)
+          add(`sandbox.${name}`, diagnosis.status, diagnosis.message);
       }
     }
 

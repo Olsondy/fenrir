@@ -35,6 +35,24 @@ function codexOverride(args: readonly string[], index: number): string {
   return /^(?:--config=|-c=?)(.*)$/.exec(arg)?.[1] ?? "";
 }
 
+/** The value Codex launch args give a config key, without quotes; the last one wins. */
+export function codexConfigValue(
+  args: readonly string[],
+  key: string,
+): string | undefined {
+  let value: string | undefined;
+  for (const index of args.keys()) {
+    const override = codexOverride(args, index);
+    const equals = override.indexOf("=");
+    if (equals > 0 && override.slice(0, equals).trim() === key)
+      value = override
+        .slice(equals + 1)
+        .trim()
+        .replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return value;
+}
+
 /** Launch args that already choose a model; `model` must not be set twice. */
 export function setsModel(kind: AgentKind, args: readonly string[]): boolean {
   return args.some((arg, index) => {
