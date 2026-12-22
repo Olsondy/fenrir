@@ -15,7 +15,7 @@
 
 ```text
 skills/dev-sop-herdr/   第一版：固定角色（prd/design/frontend/backend/review），在 Herdr 面板里运行 Agent，以 GitHub Issues 为工单
-skills/fenrir/          新版：配合 fenrir CLI 的 lite 模式主控技能和角色文件，见 skills/fenrir/SKILL.md
+skills/fenrir/          新版：配合 fenrir CLI 的 lite 模式技能和角色文件，见 skills/fenrir/SKILL.md
 cli/                   TypeScript CLI（@olsondy/fenrir），启动方式见 docs/cli.md
 docs/decisions/         架构决策记录
 install.sh              把技能复制到 ~/.agents/skills（供贡献者使用；`fenrir setup` 做同样的事）
