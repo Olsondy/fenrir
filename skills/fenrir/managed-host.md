@@ -20,7 +20,7 @@ Hosts of other runs may work in the same project at the same time.
 - When the main checkout's branch, called the base here, has new commits, take them in before you ask for the merge, and whenever the user's conversation tells you that the branch is behind:
   1. With a GitHub remote, `git -C <worktree> fetch origin`, then `git -C <worktree> merge origin/<base>`. Without one, `git -C <worktree> merge <base>`. Never rebase or force-push a pushed branch.
   2. Read what came in (`git diff --stat` first) and look for effects on your change: renamed or removed interfaces, changed behavior, the same number or name used twice.
-  3. Run the verification commands again, then push. You are woken when the checks finish.
+  3. Verify again (§2.3 of the skill), then push. You are woken when the checks finish.
   4. If you resolved a conflict or changed code to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
 - After an update, use `--attach-diff origin/<base>`, or `<base>` without a GitHub remote, so that the review shows only your change.
 - `fenrir mark merge` may refuse a branch that is behind. Update it, then mark again.
@@ -37,6 +37,7 @@ Hosts of other runs may work in the same project at the same time.
 
 - Your commands are limited by rules the user set. Use simple forms: one command per shell call, `git -C <worktree>` for git, `cd <worktree> && <command>` for the project's own commands, no pipes.
 - A refused command: use an allowed way that does the same, or end your turn and say exactly which command you need and why. Never work around the rules.
+- Your subagents run under the same rules: give them commands in the same simple forms.
 - You do not merge. When CI passes, add a user task that asks for the merge, with the pull request and a summary of what it changes. The conversation with the user merges it and tells you.
 - Without a GitHub remote there is no pull request: ask for the merge the same way, then run `fenrir mark merge` again and merge into the main checkout's branch yourself with `git merge --no-ff`.
 

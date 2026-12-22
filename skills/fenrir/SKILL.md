@@ -108,11 +108,27 @@ What to record:
 
 The host session carries the whole run, and every turn rereads all of it. Keep in it what the next judgment needs, not the material behind it.
 
-- **Delegate the hands-on work** when your tool can start a subagent with a fresh context that is discarded when it returns (for example Claude Code's `Agent` tool): exploring code, writing the host's parts (prototype, frontend, fixes), running verification and reading its output, comparing screenshots with the prototype. Give it file paths, the plan section and the done criteria; take back the files it changed, the commands it ran with their exit codes, and its open questions. Its work counts as the host's own.
+- **Delegate the hands-on work** when your tool can start a subagent with a fresh context that is discarded when it returns (for example Claude Code's `Agent` tool): exploring code, writing the host's parts (prototype, frontend, fixes), comparing screenshots with the prototype. Give it file paths, the plan section and the done criteria; take back the files it changed, the commands it ran with their exit codes, and its open questions. Its work counts as the host's own.
 - **Keep the judgment:** plan merge, sign-off, receipt checks against acceptance criteria, review dispositions, every dispatch and every message to the user.
-- **Read the least that decides the next step:** `git diff --stat` before a full diff, one file's diff before all of them, the failures and summary line of a test run, a narrow `rg -n` instead of whole files. Batch related checks into one shell call.
+- **Read the least that decides the next step:** `git diff --stat` before a full diff, one file's diff before all of them, a narrow `rg -n` instead of whole files. Batch related checks into one shell call.
 - **Agent logs are raw vendor streams:** read the final message; read the end of a log only when the agent failed.
 - **No images in the host session** unless the user asks you to look at one; a subagent does visual comparison.
+
+### 2.3 Verification
+
+Verification is the host's own check that the code works: the project's tests (scoped ones too), type-check, lint, build, and every other check the project rules or the plan name. `git`, `gh` and `fenrir` commands are not part of it.
+
+- **Verify in rounds.** A round is every verification command due at the same point, after all edits made for it. Never split a round into single commands.
+- **When your tool can start a subagent, run each round in one subagent.** Wait for its report before you end the turn. Only when a single command with short output is all that is due may you run it yourself.
+- **Give the subagent** the worktree path, the exact commands in the form your permissions allow, and these rules: run every command, also after one fails; edit nothing; do not work around a refusal. Leave out what a worker claimed.
+- **It returns only:**
+  - the commit (`git rev-parse HEAD`) and the `git status --short` it ran on;
+  - for each command: the exact command, its exit code and the tool's summary line;
+  - for each failure: the test or `file:line` and the error text verbatim;
+  - for each command that did not run: the refusal or error text.
+- **The round passed** only if every command you asked for is listed with exit code 0, on the commit and changes you meant to check. A command without an exit code did not run. After any further edit, run a new round.
+- **Without subagents,** run the round yourself and read only the failures and summary lines.
+- **A command refused in the subagent:** run it once yourself, in the same form. If it is refused again, treat it like any other refused command; do not retry.
 
 ## 3. Plan
 
@@ -176,7 +192,7 @@ On the worker's `watch` event:
 
 1. Copy its final message to `receipts/<n>-<slug>.md`.
 2. Read the worktree diff and check it against the card's acceptance criteria and sibling list.
-3. Run the verification commands yourself. The worker's claims are not evidence.
+3. Verify the worktree (§2.3). The worker's claims are not evidence.
 4. Small gaps: fix them yourself. A wrong approach: record it with `fenrir task set --run <id> <card-task> rework --by <receipt-task> --note <what is wrong>`, then resume the worker with the specific correction:
 
    ```bash
@@ -203,7 +219,7 @@ Before every review dispatch, commit every intended change (host edits, worker c
    `--attach-diff` appends the worktree status, the commits and the full diff to the prompt, so a reviewer that cannot run git still sees them. Do not copy git output into the prompt or the worktree yourself.
 
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict, `set <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`, in one batch with the tasks that step 4 registers.
-4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
+4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify (§2.3), commit, next cycle.
    `passed` → register CI and merge (§2.1) and go to §6.
    The fix for a `needs_changes` always goes back to a reviewer: `fenrir mark merge` refuses until a later review passes.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options, in a task added with `--owner user --after <review-task>`. Their decision, recorded with `done`, allows the merge.
@@ -221,7 +237,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 ## 6. CI and merge
 
 1. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
-2. CI must pass before merging. A CI failure is a finding: fix it with its guard, rerun.
+2. CI must pass before merging. A CI failure is a finding: fix it with its guard, re-verify (§2.3), push.
 3. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
 
 ## 7. Waiting
@@ -239,7 +255,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - Never bypass an agent's permission sandbox, and never add launch flags the user did not put in config.
 - An agent session never reviews its own work: every review is a fresh session. Cross-vendor review is the default, not a requirement (§5).
 - Ask the user before outward-facing, destructive or irreversible actions the project rules list. Plan sign-off does not cover them.
-- Report outcomes as verified: commands actually run and their results.
+- Report outcomes as verified: commands actually run and their results (§2.3).
 
 ## Host rules example
 

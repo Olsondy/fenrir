@@ -29,7 +29,7 @@ review:
   role: reviewer
   max_cycles: 2                # lite allows 1 or 2
 
-verification:                  # commands that exist in the project; the host runs them
+verification:                  # commands that exist in the project; the host verifies with them
   lint: pnpm lint
   type_check: pnpm type-check
   test: pnpm test
