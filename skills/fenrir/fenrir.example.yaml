@@ -22,6 +22,7 @@ roles:
 # host:                        # optional: fenrir starts and closes a host session per run
 #   kind: claude               # `fenrir setup --host` drafts the section with its permissions
 #   launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
+#   max_open: 1                # hosts open at once; each uses tokens of its own
 
 plan_partner: planner
 review:

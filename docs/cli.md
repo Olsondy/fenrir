@@ -457,6 +457,11 @@ mark that carries a title or issues replaces the earlier value.
 `needs_changes`. A later review must pass, or a task with `--owner user` and
 `--after <that review>` must be `done`.
 
+With several [managed hosts](#managed-host) (`host.max_open` above 1), `mark
+merge` of a managed run is also exit 1 while its branch lacks the latest commit
+of the base branch. On GitHub this needs an open or merged pull request. The
+check uses the network and also applies in a batch.
+
 **Batches.** `fenrir task batch --run <id>` records any number of these updates
 in one call:
 
@@ -497,7 +502,8 @@ shell:
 no `run.json`, and do not change `current-run`. `task add`, `task set` and
 `task batch` validate against the log under the state lock; `mark` only appends.
 `task add`, and a batch with an `add` entry, read the configuration for role
-names; the others need no configuration.
+names, and `mark merge` in a managed run reads `host.max_open`; the others need
+no configuration.
 
 ## Managed host
 
@@ -512,6 +518,7 @@ fenrir host start --run example --branch feat/example --prompt-file requirement.
 fenrir host start --run second --branch feat/second --prompt-file next.md --after-run example
 fenrir host wait --run example --timeout 600
 fenrir host answer --run example --task signoff --file answer.md
+fenrir host check --run example
 fenrir host resume --run example
 fenrir host stop --run example --reason "Superseded"
 ```
@@ -525,6 +532,7 @@ host:
   model: example-model      # optional
   launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
   max_turns: 30             # then the host is blocked; resume allows as many again
+  max_open: 1               # hosts open at once in this project, 1 to 10
 ```
 
 Flags that turn permission checks off are a configuration error. The draft
@@ -537,8 +545,35 @@ requirement as `requirement.md` in the run directory, and leaves a detached
 supervisor. The supervisor runs the host one turn at a time (`claude -p`, resumed
 in the same session) and wakes it when an agent of the run exits, the user
 answered, or the checks of the pull request finished. No process waits for the
-user. One managed host may be open per project. Commands that the host runs
-accept only its own run.
+user. Commands that the host runs accept only its own run.
+
+**Several hosts.** `host.max_open` is the number of hosts that may be open in the
+project at once, 1 by default. A host is open until it is closed or stopped, also
+while it waits for the user or is blocked.
+
+- `start` is exit 1 when the limit is reached, and names the open runs. The limit
+  does not affect `resume`, so lowering it stops no open run.
+- `start` and `dispatch` are exit 1 for a branch that an open host of another run
+  uses.
+- Follow each run with its own `wait`.
+- Each host and its agents use tokens at the same time. The board shows the usage
+  per run.
+- The hosts share the machine. Tests that use a fixed port or a shared database
+  can disturb each other.
+
+**Before a merge.** GitHub does not rerun a pull request's checks when another one
+is merged. `check` is exit 0 when the run can be merged now, and otherwise exit 2
+with the reasons:
+
+- there is no open pull request, or its head is not the branch's last commit;
+- a check is pending or failed. A pull request without checks passes, and the
+  output says so;
+- the branch lacks the latest commit of the base branch;
+- the feature worktree has uncommitted changes.
+
+Without a GitHub remote only the last two apply, against the main checkout's
+branch at the time of `start`. `check` changes nothing and cannot stop a merge made
+directly on GitHub; branch protection can, by requiring branches to be up to date.
 
 **Preflight.** The first turn runs `fenrir status`, `git status` and `git status`
 in the worktree. If their results are missing from the output, the host is
@@ -554,8 +589,9 @@ answered a task after the phase `signoff` was marked, and only the plan partner
 can be dispatched before `build`.
 
 **Events.** `wait` blocks until the front has something to do and prints one JSON
-object with `run`, `state`, `questions` (`task`, `title`, `text`), `reason`,
-`note`, `denied`, `message`, `turns` and `summary_file`:
+object with `run`, `title` (from `fenrir mark --title`, or null), `state`,
+`questions` (`task`, `title`, `text`), `reason`, `note`, `denied`, `message`,
+`turns` and `summary_file`:
 
 | `state` | Exit | Meaning |
 | --- | --- | --- |
@@ -600,7 +636,7 @@ interrupted (Ctrl+C) and needs no configuration: it works in any Git
 repository, from the main checkout, a linked worktree or a subdirectory, and
 shows an empty state when there are no runs.
 
-The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state, and its cost once reported. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
 
 A run page is titled by its requirement and shows the phase strip, anything
 waiting for the user, the latest decisions (notes from `fenrir task set --note`
