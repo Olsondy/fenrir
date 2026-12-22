@@ -75,8 +75,8 @@ The event log shows the user where the work is and what is still open. The CLI r
 - Update status with `fenrir task set --run <id> <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
   - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--by <the task that checked it>` and `--note`;
-  - a review task, once you have read the reviewer's verdict: `done --verdict passed` or `done --verdict needs_changes`;
-  - while you wait for the user: `waiting-user`;
+  - a review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
+  - while you wait for the user: `waiting-user` with `--note` stating the decision needed, the options and your recommendation, so it can be answered from the board alone; when the user answers, `done` with `--note` giving the answer;
   - `failed` or `dropped` with `--note` giving the reason.
 - Pass `--ref <file>` to point at the evidence: plan, prototype, card, receipt, review.
 
@@ -178,7 +178,7 @@ Before every review dispatch, commit every intended change (host edits, worker c
 
    `--attach-diff` appends the worktree status, the commits and the full diff to the prompt, so a reviewer that cannot run git still sees them. Do not copy git output into the prompt or the worktree yourself.
 
-3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`.
+3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict: `fenrir task set --run <id> <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`.
 4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify, commit, next cycle.
    `passed` → register CI and merge (§2.1) and go to §6.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options.

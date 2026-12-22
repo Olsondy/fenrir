@@ -1,4 +1,4 @@
-import type { NewEvent, TokenUsage } from "./schema.js";
+import type { NewEvent, Reply, TokenUsage } from "./schema.js";
 
 /** Usage records per attempt are at most this frequent; the last one is always written. */
 export const USAGE_INTERVAL_MS = 5000;
@@ -127,7 +127,11 @@ export function attemptRecorder(
       recordSession();
       release();
     },
-    exited(status: "succeeded" | "failed", exitCode: number | null) {
+    exited(
+      status: "succeeded" | "failed",
+      exitCode: number | null,
+      reply?: Reply,
+    ) {
       if (phase === "exited") return;
       if (phase === "started") {
         release();
@@ -145,6 +149,7 @@ export function attemptRecorder(
         status,
         exit_code: exitCode,
         recovered: false,
+        ...(reply ? { reply } : {}),
       });
     },
     /** Waits for queued writes; returns the first write failure once. */

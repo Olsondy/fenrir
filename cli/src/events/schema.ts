@@ -62,6 +62,14 @@ const cli = { ...envelope, source: z.literal("cli") };
 const host = { ...envelope, source: z.literal("host") };
 const attempt = { agent: z.string(), attempt: z.number().int().positive() };
 
+/** The start of a handed-over text; `file` in the run's `messages/` holds all of it. */
+const handover = {
+  file: z.string().min(1),
+  excerpt: z.string(),
+  /** Length of the whole text. */
+  chars: z.number().int().nonnegative(),
+};
+
 export const eventSchema = z.discriminatedUnion("type", [
   z.object({
     ...cli,
@@ -74,6 +82,17 @@ export const eventSchema = z.discriminatedUnion("type", [
     resumed: z.boolean(),
     /** The role's configured model; absent when the vendor default applies. */
     model: z.string().min(1).optional(),
+    /**
+     * What the agent was sent; absent in older logs. The file holds the role instructions, the
+     * prompt and any attached diff; `start` and `end` bound the prompt, which the excerpt shows.
+     */
+    sent: z
+      .object({
+        ...handover,
+        start: z.number().int().nonnegative(),
+        end: z.number().int().nonnegative(),
+      })
+      .optional(),
   }),
   z.object({
     ...cli,
@@ -94,6 +113,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     status: z.enum(["succeeded", "failed"]),
     exit_code: z.number().int().nullable(),
     recovered: z.boolean(),
+    /** The agent's final message; absent in older logs and when the monitor never got one. */
+    reply: z.object(handover).optional(),
   }),
   z.object({ ...cli, ...attempt, type: z.literal("agent.reported") }),
   z.object({
@@ -156,6 +177,10 @@ export const eventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type RunEvent = z.infer<typeof eventSchema>;
+
+export type Reply = NonNullable<
+  Extract<RunEvent, { type: "agent.exited" }>["reply"]
+>;
 
 type WithoutEnvelope<T> = T extends unknown ? Omit<T, "at" | "run"> : never;
 /** An event as a writer supplies it; the log adds `at` and `run`. */

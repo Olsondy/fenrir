@@ -235,14 +235,24 @@ export async function readRunFile(
     }
   });
   if (!permitted) throw new BoardFileError(403);
+  // A listed path may lead through a link to a forbidden file inside the
+  // project; check the resolved path against the same rules.
+  const file = await readFileInside(root, normalized, normalizeFile);
+  return { path: normalized, ...file };
+}
+
+/** The start of a file whose resolved path stays inside `directory`. */
+export async function readFileInside(
+  directory: string,
+  path: string,
+  checkResolved: (path: string) => void = () => {},
+): Promise<{ content: string; size: number; truncated: boolean }> {
   try {
     return await retryTransient(async () => {
-      const realRoot = await realpath(root);
-      const target = await realpath(join(root, normalized));
+      const realRoot = await realpath(directory);
+      const target = await realpath(join(directory, path));
       if (!isInside(realRoot, target)) throw new BoardFileError(403);
-      // A listed path may lead through a link to a forbidden file inside the
-      // project; check the resolved path against the same rules.
-      normalizeFile(relative(realRoot, target));
+      checkResolved(relative(realRoot, target));
       const handle = await open(target, "r");
       try {
         const stat = await handle.stat();
@@ -262,7 +272,6 @@ export async function readRunFile(
         const decoder = new StringDecoder("utf8");
         const content = decoder.write(buffer.subarray(0, length));
         return {
-          path: normalized,
           content,
           size: stat.size,
           truncated: stat.size > fileReadLimit,

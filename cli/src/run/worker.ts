@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { finished } from "node:stream/promises";
 import type { StreamParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
 import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
+import { excerptOf } from "../events/excerpt.js";
 import { appendEvent } from "../events/log.js";
 import type { TokenUsage } from "../events/schema.js";
 import { resolveCommand } from "./command.js";
@@ -184,7 +186,10 @@ async function execute(
     const status = result.ok ? "succeeded" : "failed";
     // The event log is complete before run.json publishes the end, so a
     // watcher that sees the end records agent.reported after agent.exited.
-    events.exited(status, exitCode);
+    events.exited(status, exitCode, {
+      file: basename(agent.final_message_file),
+      ...excerptOf(result.finalMessage),
+    });
     await drain(task, events);
     await updateAgent(root, run, agent.name, {
       session_id: sessionId,

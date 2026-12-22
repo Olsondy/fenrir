@@ -1,0 +1,337 @@
+/* The messages view: what was handed over between the host, its agents and the user. */
+
+/* Graph: what a running agent is doing, in place of the task id. */
+.doing-now {
+  color: var(--cobalt);
+}
+.doing-now text {
+  font: 600 11px var(--mono);
+  fill: var(--cobalt);
+}
+
+.talk {
+  padding: 14px 24px 0;
+  font-family: var(--btn-font);
+}
+.people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 12px;
+}
+.people button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-2);
+  font: 600 13px var(--btn-font);
+  cursor: pointer;
+}
+.people button:hover {
+  border-color: color-mix(in oklab, var(--ink) 35%, transparent);
+}
+.people button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--card-paper);
+  color: var(--ink);
+}
+.people .on {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cobalt);
+}
+html[data-motion="live"] .people .on {
+  animation: talk-on 1.6s ease-in-out infinite;
+}
+@keyframes talk-on {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: max(360px, calc(100vh - 470px));
+  overflow: auto;
+  padding: 4px 10px 16px 2px;
+  scrollbar-width: thin;
+}
+.stream > * {
+  flex: none;
+}
+.part {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-2);
+  font: 700 13px var(--btn-font);
+}
+.part::before,
+.part::after {
+  content: "";
+  flex: 1;
+  border-top: 1.5px dashed color-mix(in oklab, var(--ink) 28%, transparent);
+}
+
+.msg {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 10px;
+  width: min(620px, 82%);
+  text-align: left;
+}
+.msg.in {
+  align-self: flex-end;
+  grid-template-columns: minmax(0, 1fr) 34px;
+}
+.msg.in .face {
+  order: 2;
+}
+.face {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: color-mix(
+    in oklab,
+    var(--hue, var(--card-paper)) 38%,
+    var(--card-paper)
+  );
+  color: var(--ink);
+  font: 700 14px var(--btn-font);
+}
+.face.host {
+  background: var(--ink);
+  color: var(--cream);
+}
+.face .logo {
+  width: 19px;
+  height: 19px;
+}
+.face.user {
+  background: color-mix(in oklab, #fcc419 55%, var(--card-paper));
+}
+.bubble {
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px 14px 14px 14px;
+  background: var(--card-paper);
+}
+.msg.in .bubble {
+  border-radius: 14px 4px 14px 14px;
+  background: color-mix(in oklab, var(--sky) 32%, var(--card-paper));
+}
+.msg.mine .bubble {
+  background: color-mix(in oklab, #fcc419 18%, var(--card-paper));
+}
+.msg.waiting-user .bubble {
+  background: color-mix(in oklab, #fcc419 32%, var(--card-paper));
+  box-shadow: var(--shadow-cut);
+}
+.msg.failed .bubble {
+  background: color-mix(in oklab, var(--tomato) 18%, var(--card-paper));
+}
+.bubble header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.bubble .to {
+  color: var(--text-2);
+}
+.bubble time {
+  margin-left: auto;
+  font: 12px var(--mono);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.about {
+  display: block;
+  margin: 5px 0 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 700 15px var(--btn-font);
+  text-align: left;
+  cursor: pointer;
+}
+.about:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.text {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.text.open {
+  max-height: 420px;
+  overflow: auto;
+}
+.more {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cobalt);
+  font: 600 13px var(--btn-font);
+  cursor: pointer;
+}
+.more:hover {
+  text-decoration: underline;
+}
+.extra {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.extra summary {
+  cursor: pointer;
+  font: 600 12.5px var(--btn-font);
+  color: var(--text-2);
+}
+.extra pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  font: 12px / 1.55 var(--mono);
+  white-space: pre-wrap;
+}
+
+.judgment {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 86%;
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: 13px var(--btn-font);
+  text-align: left;
+  cursor: pointer;
+}
+.judgment:hover span:last-child {
+  color: var(--ink);
+}
+
+.working {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 13px var(--btn-font);
+  cursor: pointer;
+}
+.working .bubble {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1.5px dashed var(--cobalt);
+  overflow: hidden;
+}
+.doing {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.doing svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--cobalt);
+}
+.doing span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.working .bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 35%;
+  height: 2px;
+  background: var(--cobalt);
+}
+html[data-motion="live"] .working .bar {
+  animation: talk-bar 1.8s linear infinite;
+}
+@keyframes talk-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.talk :focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+@media (max-width: 700px) {
+  .talk {
+    padding: 12px 12px 0;
+  }
+  .msg {
+    width: 96%;
+  }
+}
+
+.text.cut {
+  max-height: 4.8em;
+  overflow: hidden;
+}
+.text h4 {
+  margin: 10px 0 2px;
+  font: 700 14px var(--btn-font);
+}
+.text .gap {
+  height: 6px;
+}
+.text .bullet {
+  position: relative;
+  padding-left: 15px;
+}
+.text .bullet::before {
+  content: "•";
+  position: absolute;
+  left: 2px;
+}
+.text code {
+  font: 12.5px var(--mono);
+}
+.text pre {
+  margin: 6px 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  font: 12px / 1.55 var(--mono);
+}
+.gone {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.talk-empty {
+  padding: 24px;
+}

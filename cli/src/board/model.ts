@@ -3,6 +3,8 @@
 import type { RunEvent, TaskStatus } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { sumUsage } from "../events/usage.js";
+import { agentWorktree, relativeText } from "./relative.js";
+import { buildTalk } from "./talk.js";
 import {
   type ActivityEntry,
   type AgentLane,
@@ -44,34 +46,17 @@ const active = (lane: AgentLane) =>
 const newest = (values: string[]): string | null =>
   values.sort().at(-1) ?? null;
 
-function relativeText(text: string, worktree: string | undefined): string {
-  if (!worktree) return text;
-  const windows =
-    /^[a-z]:[\\/]|^\\\\/i.test(worktree) || worktree.includes("\\");
-  const normalized = worktree.replace(/\\/g, "/").replace(/\/$/, "");
-  const index = (windows ? normalized.toLowerCase() : normalized).indexOf(
-    "/.worktree/",
-  );
-  const roots =
-    index === -1 ? [normalized] : [normalized, normalized.slice(0, index)];
-  return roots.reduce((value, root) => {
-    const escaped = root
-      .split("/")
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join("[\\\\/]");
-    return value.replace(
-      new RegExp(`${escaped}[\\\\/]`, windows ? "gi" : "g"),
-      "",
-    );
-  }, text);
-}
-
-/** The worktree of the agent an event belongs to, from `run.json`. */
-function agentWorktree(
-  snapshot: Pick<RunSnapshot, "run">,
-  agent: string,
-): string | undefined {
-  return snapshot.run?.agents.find((entry) => entry.name === agent)?.worktree;
+/** The excerpt with relative paths; a complete one keeps its length equal to `chars`. */
+function relativeHandover<T extends { excerpt: string; chars: number }>(
+  text: T,
+  worktree: string | undefined,
+): T {
+  const excerpt = relativeText(text.excerpt, worktree);
+  return {
+    ...text,
+    excerpt,
+    chars: text.chars - text.excerpt.length + excerpt.length,
+  };
 }
 
 /**
@@ -80,8 +65,13 @@ function agentWorktree(
  */
 export function replayLog(snapshot: RunSnapshot): ReplayLog {
   const events = snapshot.events.map((event): RunEvent => {
-    if (event.type !== "agent.activity") return event;
+    if (!("agent" in event)) return event;
     const worktree = agentWorktree(snapshot, event.agent);
+    if (event.type === "agent.dispatched" && event.sent)
+      return { ...event, sent: relativeHandover(event.sent, worktree) };
+    if (event.type === "agent.exited" && event.reply)
+      return { ...event, reply: relativeHandover(event.reply, worktree) };
+    if (event.type !== "agent.activity") return event;
     return {
       ...event,
       summary: relativeText(event.summary, worktree),
@@ -559,6 +549,7 @@ export function buildRunDetail(
     as_of: limited ? (events.at(-1)?.at ?? null) : null,
     reworks,
     flow_steps: flowSteps(snapshot.events),
+    talk: buildTalk(events, snapshot),
   };
 }
 

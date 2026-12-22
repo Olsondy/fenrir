@@ -225,7 +225,8 @@ Run state is always stored under the main checkout:
       run.json
       events.jsonl
       logs/<agent>.log
-      messages/<agent>-<attempt>.txt
+      messages/<agent>-<id>.txt            # an attempt's final message
+      messages/<agent>-<attempt>.sent.txt  # what the attempt was sent
 ```
 
 Names starting with `.` are never run ids, so the pointer and the lock are not
@@ -337,7 +338,7 @@ fenrir mark --run example plan --issue 20 --title "Long agent inputs"
 fenrir task add --run example card-1 --title "Activity parsers" --owner worker --after plan
 fenrir task set --run example card-1 done --ref .fenrir/runs/example/receipts/1-parsers.md
 fenrir task set --run example review-1 dropped --note "Superseded by cycle 2"
-fenrir task set --run example review-2 done --verdict needs_changes
+fenrir task set --run example review-2 done --verdict needs_changes --note "Partial lines are dropped"
 fenrir task set --run example card-1 rework --by review-2 --note "Handle partial lines"
 ```
 
@@ -347,13 +348,13 @@ state, agent state and the workflow phase are computed from it.
 
 | Source | Type | Fields | Written by |
 | --- | --- | --- | --- |
-| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?` | dispatch, before the monitor starts |
+| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?`, `sent?` | dispatch, before the monitor starts |
 | `cli` | `agent.started` | `agent`, `attempt`, `pid` | monitor |
 | `cli` | `agent.session` | `agent`, `attempt`, `session_id` | monitor, once per attempt |
 | `agent` | `agent.activity` | `agent`, `attempt`, `kind`, `summary`, `detail?`, `item?`, `state?` | monitor, while the agent runs |
 | `agent` | `agent.model` | `agent`, `attempt`, `model` | monitor, when the stream names a model |
 | `agent` | `agent.usage` | `agent`, `attempt`, `usage` | monitor, while the agent runs |
-| `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered` | monitor; dispatch on a failed start; watch on recovery |
+| `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered`, `reply?` | monitor; dispatch on a failed start; watch on recovery |
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
 | `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
@@ -365,6 +366,14 @@ or `message`; `summary` is one line of at most 240 characters; `detail` holds at
 most 4096 characters; `item` links the start and end of one action and `state`
 is `started`, `completed` or `failed`. Reasoning text is never recorded; the raw
 stream stays in the agent log.
+
+`agent.dispatched.sent` describes what the agent was given: `file` in the run's
+`messages/` holds the exact text (role instructions, prompt, attached diff),
+`start` and `end` bound the prompt in it, `excerpt` is the prompt's first 1000
+characters and `chars` its length. `agent.exited.reply` describes the final
+message the same way (`file`, `excerpt`, `chars`). Logs from before these fields
+lack them, as does an exit whose monitor never got a final message
+([ADR 0008](decisions/0008-handover-messages.md)).
 
 `agent.dispatched.model` is the role's configured model; `agent.model` is the
 model the vendor's stream names (Claude Code does; Codex and agy do not).
@@ -397,8 +406,9 @@ registers a task. Task ids follow the run id rules; the owner is `host`, `user`
 or a configured role; each `--after` task must already exist; a
 duplicate id or self-dependency is exit 1. `fenrir task set <task> <status>`
 records a status: `planned`, `ready`, `running`, `checking`, `rework`,
-`waiting-user`, `done`, `failed` or `dropped`. `failed` and `dropped` require
-`--note`. `--ref <path>` is resolved from the caller's directory, must be inside
+`waiting-user`, `done`, `failed` or `dropped`. `waiting-user` (what the user must
+decide), `rework` (what is wrong), `failed` and `dropped` (why) require
+`--note`, and so does `--verdict needs_changes`. `--ref <path>` is resolved from the caller's directory, must be inside
 the project and is stored project-relative with forward slashes.
 
 `--verdict passed|needs_changes` records a review outcome and is only valid
@@ -452,9 +462,10 @@ The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done 
 
 A run page is titled by its requirement and shows the phase strip, anything
 waiting for the user, the latest decisions (notes from `fenrir task set --note`
-and `fenrir mark --note`), the tasks as a graph by owner and dependency or, with
-the switch in the workflow header, as a list (open work first), and a caption
-narrating the latest step. A graph wider than the page scales down to 0.75 and
+and `fenrir mark --note`), the workflow, and a caption narrating the latest
+step. A switch in the workflow header shows the tasks as a graph by owner and
+dependency, the messages, or the tasks as a list (open work first). In the graph
+a task with a running agent shows what the agent is doing. A graph wider than the page scales down to 0.75 and
 then scrolls; it opens at the live task, and lane names stay visible while
 scrolling.
 
@@ -466,6 +477,19 @@ parts), plus the run's files. Selecting a task opens the dock with the task's
 details and its attempts; closing the task collapses a dock that it opened.
 Live updates never open the dock, and its open or collapsed state is
 remembered. Runs without an event log show their agents from `run.json`.
+
+**Messages.** The messages view shows what was handed over, in order: the host's
+dispatches on the left; agents' replies and the user's answers on the right; the
+host's judgments (sent back, passed, notes) between them; and at the end what
+each running agent is doing.
+- **Whole text.** A card shows the start of a message and opens to all of it,
+  with the attached diff and the role instructions folded below.
+- **Filter.** The names above the messages narrow them to one participant.
+- **Older runs.** A dispatch from before sent texts were kept says so. A reply
+  shows the agent's last recorded message.
+- **Limits.** Questions, answers and judgments are the notes given to
+  `fenrir task set`; the conversation between the host and the user is not
+  recorded.
 
 **Role models.** With no task selected, the open dock lists the configured
 roles with their kind and model.
@@ -512,7 +536,8 @@ Every other request method is refused with 405. A static export
 - Replay: steps through the run's workflow events (tasks, statuses, agent
   dispatches and exits, phases) from the start, keeping the whole run's
   layout; play or pause (also Space), step back or forward, drag the position,
-  speed `1×`, `2×` or `4×`. The caption describes each step.
+  speed `1×`, `2×` or `4×`. The caption describes each step. The graph and the
+  messages both replay; the task list does not.
 
 - Port: `4317` by default; if it is taken, a free port is used. An explicit
   `--port` that is taken is an error (exit 1). `--port 0` picks a free port.
@@ -529,7 +554,8 @@ Every other request method is refused with 405. A static export
 - Files: the page can open the run's host-written files (`*.md` at the run
   root and in `cards/`, `receipts/`, `reviews/`, `prompts/`, files under
   `prototype/`) and every `--ref` recorded for a task, up to 256 KiB each.
-  Agent logs, `messages/`, `run.json` and `events.jsonl` are never served.
+  Agent logs, `run.json` and `events.jsonl` are never served; `messages/` only as
+  the messages of a known agent attempt, up to 256 KiB each.
 
 Specs (GitHub issues with sub-issues) appear next to the runs when the
 project has a GitHub remote and `gh` is installed and logged in:
@@ -577,6 +603,8 @@ file is replaced (written to a temporary file beside it, then renamed).
   Content-Security-Policy is a `<meta>` tag that allows no connections. Replay
   works as on the live board: each step is computed in the page from the
   embedded event log.
+- **Messages:** cards show the recorded start of each message (1000 characters);
+  the rest, role instructions and attached diffs are not embedded.
 - **What it leaves out:** run files (plans, cards, receipts, reviews, prompts)
   are not embedded; their chips show the path only. Agent logs and `run.json`
   are not embedded; worktree paths in agent activity are made relative. Role
@@ -585,7 +613,7 @@ file is replaced (written to a temporary file beside it, then renamed).
 - **Specs:** read from GitHub once, as the live board does. When they cannot be
   read, the export still runs without them and prints a warning.
 - **Sharing:** the file contains the event log's text (task titles and notes,
-  agent commands and messages). Check it as you would the run directory before
+  agent commands, and the start of prompts and replies). Check it as you would the run directory before
   sharing it.
 - `--out` with `--port` is an error (exit 1), as are a directory, a missing
   directory and an empty path.
@@ -605,7 +633,8 @@ run summaries carry `title`, `issues`, `branches`, `started_at` and
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
 `config` or `null`) and `usage`, and `summary.usage` adds tokens and same-currency
 cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative
-path>`; `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
+path>`; `GET /api/runs/<id>/message?agent=<name>&attempt=<n>&side=sent|reply`
+(`text`, `role`, `attached`, `truncated`); `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
 (Server-Sent Events: `overview` and `run` or `spec`, sent on connect and on
 change).
 

@@ -23,8 +23,9 @@ import {
   ticketLaneName,
 } from "../flow/layout.js";
 import { computeGraphScale, findLiveScrollTarget } from "../flow/viewport.js";
-import { fit as fitTitle } from "../lib/format.js";
+import { fit as fitTitle, tidyPaths } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
+import { liveLanes } from "../lib/talk.js";
 
 /** The node's accessible name: title, status, verdict and a failed last attempt, as the old page said. */
 function nodeName(task: BoardTask, failed: boolean, t: Translate): string {
@@ -334,6 +335,9 @@ export function Graph({
               failed =
                 task.attempts.at(-1)?.status === "failed" &&
                 task.status === "checking";
+            const doing = liveLanes(detail.lanes)
+              .find((lane) => lane.key === task.current_lane)
+              ?.activities.at(-1);
             const verdict = task.status === "done" ? task.verdict : null;
             const iconStatus =
               verdict === "passed"
@@ -386,12 +390,28 @@ ${task.note}`
                     <text class="title" x="12" y="25">
                       {fitTitle(task.title, 22)}
                     </text>
-                    <text class="sub" x="12" y="45">
-                      {task.id}
-                      {task.ticket?.cycle && task.ticket.cycle > 1
-                        ? ` · ${t("node.cycle", { n: task.ticket.cycle })}`
-                        : ""}
-                    </text>
+                    {doing ? (
+                      <g class="doing-now">
+                        <title>{doing.summary}</title>
+                        <g transform="translate(11,34)">
+                          <Icon name={doing.kind} size={14} />
+                        </g>
+                        <text x="29" y="45">
+                          {fitTitle(
+                            tidyPaths(doing.summary),
+                            // Leaves room for the attempts badge.
+                            task.attempts.length > 1 ? 22 : 27,
+                          )}
+                        </text>
+                      </g>
+                    ) : (
+                      <text class="sub" x="12" y="45">
+                        {task.id}
+                        {task.ticket?.cycle && task.ticket.cycle > 1
+                          ? ` · ${t("node.cycle", { n: task.ticket.cycle })}`
+                          : ""}
+                      </text>
+                    )}
                     {task.ticket?.children && (
                       <>
                         <rect

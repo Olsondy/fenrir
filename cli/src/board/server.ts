@@ -8,9 +8,10 @@ import {
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
 import { ConfigEditError, editRoleModel } from "../config/index.js";
-import { currentRun, validateId } from "../run/store.js";
+import { currentRun, isValidId, validateId } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
+import { readMessage } from "./message.js";
 import { buildRunDetail, replayLog, sortRunSummaries } from "./model.js";
 import { boardCsp, renderBoardPage } from "./page.js";
 import {
@@ -277,6 +278,10 @@ export class BoardState {
       : buildRunDetail(state.snapshot, { until });
   }
 
+  snapshot(id: string): RunSnapshot | null {
+    return this.runs.get(id)?.snapshot ?? null;
+  }
+
   /** The run's event log for offline replay in a static export; null for an unknown run. */
   replayLog(id: string): ReplayLog | null {
     const state = this.runs.get(id);
@@ -429,6 +434,9 @@ export async function startBoardServer(
       if (parts.length === 4 && parts[3] === "file") {
         return void runFile(res, id, url.searchParams.get("path"), head);
       }
+      if (parts.length === 4 && parts[3] === "message") {
+        return void runMessage(res, id, url.searchParams, head);
+      }
     }
     return error(res, 404, "Not found.", head);
   };
@@ -526,6 +534,51 @@ export async function startBoardServer(
         `Cannot read ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
       error(res, 500, "The file could not be read.", head);
+    }
+  };
+
+  /** One side of an agent attempt; the run's records name the file (ADR 0008). */
+  const runMessage = async (
+    res: ServerResponse,
+    id: string,
+    query: URLSearchParams,
+    head: boolean,
+  ) => {
+    const agent = query.get("agent") ?? "";
+    const attempt = Number(query.get("attempt"));
+    const side = query.get("side");
+    if (
+      !isValidId(agent) ||
+      !Number.isSafeInteger(attempt) ||
+      attempt < 1 ||
+      (side !== "sent" && side !== "reply")
+    ) {
+      return error(
+        res,
+        400,
+        "agent, attempt and side=sent|reply are required.",
+        head,
+      );
+    }
+    const snapshot = state.snapshot(id);
+    if (!snapshot) return error(res, 404, `Unknown run "${id}".`, head);
+    try {
+      const text = await readMessage(
+        options.root,
+        snapshot,
+        agent,
+        attempt,
+        side,
+      );
+      send(res, 200, JSON.stringify(text), head);
+    } catch (cause) {
+      if (cause instanceof BoardFileError) {
+        return error(res, cause.status, cause.message, head);
+      }
+      warn(
+        `Cannot read a message of ${agent}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      error(res, 500, "The message could not be read.", head);
     }
   };
 

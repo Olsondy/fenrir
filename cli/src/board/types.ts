@@ -168,6 +168,56 @@ export interface FlowStep {
   note?: string;
 }
 
+/** One handover: host to agent, agent to host, host to user, or user to host. */
+export interface TalkMessage {
+  type: "message";
+  /** 1-based position of the event in `events.jsonl`. */
+  index: number;
+  at: string;
+  /** `host`, `user` or a role. */
+  from: string;
+  to: string;
+  task: string | null;
+  /** With `attempt`: whose whole text `/message` serves; null for host and user notes. */
+  agent: string | null;
+  attempt: number | null;
+  /** The start of the text; null when none was recorded. */
+  text: string | null;
+  /** `text` is the whole message. */
+  complete: boolean;
+  /** Replies: time since the dispatch. */
+  took_ms: number | null;
+  /** `waiting-user` until the user answers; `done` for an answer without a note. */
+  status: "failed" | "waiting-user" | "done" | null;
+}
+
+export type TalkItem =
+  | TalkMessage
+  | { type: "phase"; index: number; at: string; phase: Phase }
+  | {
+      /** The host's judgment of a task. */
+      type: "judgment";
+      index: number;
+      at: string;
+      task: string;
+      /** The task's owner. */
+      who: string;
+      status: TaskStatus;
+      verdict: TaskVerdict | null;
+      text: string | null;
+    };
+
+/** One whole message, read from the run's `messages/`. */
+export interface MessageText {
+  /** The role instructions sent before the prompt; empty for a reply. */
+  role: string;
+  text: string;
+  /** What `--attach-diff` appended; empty without it and for a reply. */
+  attached: string;
+  /** The file is longer than the board reads. */
+  truncated: boolean;
+}
+
 export interface Decision {
   at: string;
   /** Task id or phase name the note belongs to. */
@@ -235,6 +285,8 @@ export interface RunDetail {
   reworks: ReworkRecord[];
   /** Workflow-level events of the whole log, in order; not limited by `until`. */
   flow_steps: FlowStep[];
+  /** What was handed over, in event order; limited by `until`. */
+  talk: TalkItem[];
 }
 
 export interface BoardOverview {

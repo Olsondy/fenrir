@@ -18,6 +18,13 @@ export function clock(iso: string): string {
     hour12: false,
   });
 }
+export function hourMinute(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 /** A date and time to the minute, for when a static export was taken. */
 export function stamp(iso: string): string {
   return new Date(iso).toLocaleString([], {

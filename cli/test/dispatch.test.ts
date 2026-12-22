@@ -486,6 +486,21 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(receipt.stdin).toContain("## Review inputs");
     expect(receipt.stdin).toContain("### Worktree status");
     expect(receipt.stdin).toContain("git diff main...HEAD");
+    // The run keeps exactly what was sent, and the log marks the prompt in it.
+    const events = await readEvents(root, "review");
+    const sent = events.find(
+      (event) => event.type === "agent.dispatched",
+    )?.sent;
+    const messages = join(root, ".fenrir/runs/review/messages");
+    const kept = await readFile(join(messages, sent?.file ?? ""), "utf8");
+    expect(kept).toBe(receipt.stdin);
+    const prompt = await readFile(join(root, "task.txt"), "utf8");
+    expect(kept.slice(sent?.start, sent?.end)).toBe(prompt);
+    expect(sent).toMatchObject({ excerpt: prompt, chars: prompt.length });
+    const reply = events.find((event) => event.type === "agent.exited")?.reply;
+    expect(await readFile(join(messages, reply?.file ?? ""), "utf8")).toBe(
+      reply?.excerpt,
+    );
     // Nothing but the fake agent's own receipt was written to the worktree.
     expect(
       (await git("-C", agent.worktree, "status", "--short")).stdout.trim(),
