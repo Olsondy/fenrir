@@ -7,8 +7,8 @@ import type {
   TalkMessage,
 } from "../../src/board/types.js";
 import { BrandMark, Icon, StatusToken } from "../components/common.js";
-import { dur, hourMinute, tidyPaths } from "../lib/format.js";
-import { type Translate, useT } from "../lib/i18n.js";
+import { dur, hourMinute, ownerName, tidyPaths } from "../lib/format.js";
+import { useT } from "../lib/i18n.js";
 import {
   blocks,
   type LoadMessage,
@@ -23,10 +23,6 @@ import {
 const hues = ["#9775fa", "#4dabf7", "#ff922b", "#51cf66", "#f783ac"];
 /** How close to the end the reader must be for new messages to keep scrolling. */
 const followPx = 60;
-
-function displayName(who: string, t: Translate): string {
-  return who === "host" || who === "user" ? t(`owner.${who}`) : who;
-}
 
 function Face({ who, roles }: { who: string; roles: readonly string[] }) {
   const t = useT(),
@@ -44,7 +40,7 @@ function Face({ who, roles }: { who: string; roles: readonly string[] }) {
       {kind === "host" ? (
         <BrandMark />
       ) : (
-        [...displayName(who, t)][0]?.toUpperCase()
+        [...ownerName(who, t)][0]?.toUpperCase()
       )}
     </span>
   );
@@ -147,9 +143,9 @@ function MessageCard({
       <Face who={m.from} roles={roles} />
       <div class="bubble">
         <header>
-          <b>{displayName(m.from, t)}</b>
+          <b>{ownerName(m.from, t)}</b>
           {m.kind && m.from !== "host" && <span class="vendor">{m.kind}</span>}
-          <span class="to">→ {displayName(m.to, t)}</span>
+          <span class="to">→ {ownerName(m.to, t)}</span>
           {m.kind && m.from === "host" && <span class="vendor">{m.kind}</span>}
           {m.status && (
             <StatusToken status={m.status} label={t(`task.${m.status}`)} />
@@ -325,7 +321,7 @@ export function Messages({
             }}
           >
             {name && busy.has(name) && <i class="on" />}
-            {name === null ? t("talk.all") : displayName(name, t)}
+            {name === null ? t("talk.all") : ownerName(name, t)}
           </button>
         ))}
       </div>

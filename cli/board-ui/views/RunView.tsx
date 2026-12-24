@@ -17,7 +17,7 @@ import {
   readDockPref,
   writeDockPref,
 } from "../lib/dock.js";
-import { ago, money, tokens } from "../lib/format.js";
+import { ago, money, ownerName, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
@@ -85,11 +85,7 @@ export function TaskRows({
             </span>
           </span>
           <span class="c">
-            {ownerLabel
-              ? ownerLabel(task.owner)
-              : task.owner === "user" || task.owner === "host"
-                ? t(`owner.${task.owner}`)
-                : task.owner}
+            {ownerLabel ? ownerLabel(task.owner) : ownerName(task.owner, t)}
           </span>
           <span class="c">{task.current_lane || "—"}</span>
           <span class="c">{ago(task.last_activity_at, now, t)}</span>
