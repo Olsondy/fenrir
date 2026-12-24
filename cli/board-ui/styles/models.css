@@ -212,8 +212,10 @@
 .rm-note.err {
   color: var(--fail);
 }
-.rm-note.warn {
+.rm-note.conflict {
   font-weight: 600;
+  /* The plain warning colour is too light to read on the light theme. */
+  color: color-mix(in oklab, var(--wait) 65%, var(--ink));
 }
 .rm-retry {
   flex: none;

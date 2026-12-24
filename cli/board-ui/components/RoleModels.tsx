@@ -283,7 +283,7 @@ function Row({
         </div>
       )}
       {state?.phase === "conflict" && (
-        <div class="rm-note warn" role="status">
+        <div class="rm-note conflict" role="status">
           {t("roleModels.conflict")}
         </div>
       )}
@@ -413,7 +413,10 @@ export function RoleModels({
         if (event.target === event.currentTarget) onClose();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
+        if (event.key !== "Escape") return;
+        // An open menu closes first, also when the focus has moved out of it.
+        if (menu !== null) setMenu(null);
+        else onClose();
       }}
     >
       <div class="sheet rm-sheet">
