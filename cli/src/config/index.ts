@@ -16,8 +16,13 @@ export {
   BUILTIN_ROLE_PACKETS,
   type BuiltinRolePacket,
   configSchema,
+  EFFORT_LEVELS,
+  effortInArgs,
+  effortInModel,
+  effortSchema,
   type FenrirConfig,
   type HostConfig,
+  modelInArgs,
   modelNameSchema,
   setsModel,
 } from "./schema.js";

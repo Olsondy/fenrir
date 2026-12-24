@@ -4,9 +4,16 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import {
+  type AgentKind,
   ConfigError,
+  EFFORT_LEVELS,
+  effortInArgs,
+  effortInModel,
+  effortSchema,
   loadConfig,
   loadConfigWithMeta,
+  modelInArgs,
+  setsModel,
 } from "../src/config/index.js";
 import { configSchema } from "../src/config/schema.js";
 
@@ -21,6 +28,377 @@ function validConfig() {
     review: { role: "reviewer", max_cycles: 2 },
   };
 }
+
+const kinds: AgentKind[] = ["claude", "codex", "agy"];
+const codexOverrides = [
+  (value: string) => ["-c", value],
+  (value: string) => ["--config", value],
+  (value: string) => [`-c${value}`],
+  (value: string) => [`-c=${value}`],
+  (value: string) => [`--config=${value}`],
+];
+const effortArgs = [["--effort", "high"], ["--effort=high"]];
+const codexEffortArgs = codexOverrides.flatMap((args) =>
+  ["high", '"high"', "'high'"].map((value) =>
+    args(`model_reasoning_effort = ${value}`),
+  ),
+);
+
+describe("effort configuration", () => {
+  function withRole(role: Record<string, unknown>) {
+    const input = validConfig();
+    return {
+      ...input,
+      roles: { ...input.roles, worker: { ...input.roles.worker, ...role } },
+    };
+  }
+
+  it("preserves the exact parsed config when effort is absent", () => {
+    const input = validConfig();
+    const result = configSchema.parse({
+      ...input,
+      host: { kind: "claude", launch_args: [] },
+    });
+    expect(result).toStrictEqual({
+      ...input,
+      roles: Object.fromEntries(
+        Object.entries(input.roles).map(([name, role]) => [
+          name,
+          { ...role, launch_args: [] },
+        ]),
+      ),
+      host: { kind: "claude", launch_args: [], max_turns: 30, max_open: 1 },
+      verification: {},
+      skills: { optional: [] },
+      agents: {
+        claude: { command: "claude", models: [] },
+        codex: { command: "codex", models: [] },
+        agy: { command: "agy", models: [] },
+      },
+    });
+    for (const role of Object.values(result.roles))
+      expect(Object.hasOwn(role, "effort")).toBe(false);
+    expect(Object.hasOwn(result.host ?? {}, "effort")).toBe(false);
+  });
+
+  it.each([
+    "",
+    "-high",
+    "High",
+    "HIGH",
+    "high level",
+    " high",
+    "high ",
+    "high\n",
+    "high\r",
+    "high\t",
+    "hi\u0000gh",
+    "hi\u0007gh",
+    "high\u007f",
+    "high\u2028",
+    "high\u2029",
+    "1high",
+    "high.level",
+  ])(
+    "rejects invalid role and host effort %j with level guidance",
+    (effort) => {
+      for (const [input, path] of [
+        [withRole({ effort }), ["roles", "worker", "effort"]],
+        [
+          {
+            ...validConfig(),
+            host: { kind: "claude", launch_args: [], effort },
+          },
+          ["host", "effort"],
+        ],
+      ] as const) {
+        const result = configSchema.safeParse(input);
+        expect(result.success).toBe(false);
+        expect(result.error?.issues).toContainEqual(
+          expect.objectContaining({
+            path,
+            message: expect.stringContaining("lowercase level"),
+          }),
+        );
+      }
+    },
+  );
+
+  it("offers vendor levels and accepts other well-formed effort levels", () => {
+    expect(EFFORT_LEVELS).toEqual({
+      claude: ["low", "medium", "high", "xhigh", "max"],
+      codex: ["low", "medium", "high", "xhigh", "max"],
+      agy: ["none", "low", "medium", "high", "xhigh", "max"],
+    });
+    for (const effort of [
+      "ultra",
+      "level2",
+      "custom-level_2",
+      ...EFFORT_LEVELS.agy,
+    ]) {
+      expect(effortSchema.parse(effort)).toBe(effort);
+      for (const kind of kinds)
+        expect(
+          configSchema.parse(withRole({ kind, effort })).roles.worker?.effort,
+        ).toBe(effort);
+      expect(
+        configSchema.parse({
+          ...validConfig(),
+          host: { kind: "claude", launch_args: [], effort },
+        }).host?.effort,
+      ).toBe(effort);
+    }
+  });
+
+  it.each(kinds)(
+    "rejects duplicate %s effort at role launch_args in every spelling",
+    (kind) => {
+      const forms =
+        kind === "codex" ? [...effortArgs, ...codexEffortArgs] : effortArgs;
+      for (const launch_args of forms) {
+        const result = configSchema.safeParse(
+          withRole({ kind, effort: "low", launch_args }),
+        );
+        expect(result.error?.issues).toContainEqual(
+          expect.objectContaining({
+            path: ["roles", "worker", "launch_args"],
+            message:
+              "The effort is set both in effort and in launch_args. Keep it in effort and remove the effort option from launch_args.",
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(effortArgs)(
+    "rejects duplicate host effort at launch_args (%s)",
+    (...launch_args) => {
+      const result = configSchema.safeParse({
+        ...validConfig(),
+        host: { kind: "claude", effort: "low", launch_args },
+      });
+      expect(result.error?.issues).toContainEqual(
+        expect.objectContaining({
+          path: ["host", "launch_args"],
+          message:
+            "The effort is set both in effort and in launch_args. Keep it in effort and remove the effort option from launch_args.",
+        }),
+      );
+    },
+  );
+
+  it.each(EFFORT_LEVELS.agy)(
+    "rejects agy model suffix %s at effort in every model source",
+    (level) => {
+      const model = `gemini-x-${level}`;
+      for (const source of [
+        { model },
+        { launch_args: ["--model", model] },
+        { launch_args: [`--model=${model}`] },
+      ]) {
+        const result = configSchema.safeParse(
+          withRole({ kind: "agy", effort: "low", ...source }),
+        );
+        expect(result.error?.issues).toContainEqual(
+          expect.objectContaining({
+            path: ["roles", "worker", "effort"],
+            message: expect.stringContaining(
+              "model's name already sets the effort level",
+            ),
+          }),
+        );
+      }
+    },
+  );
+
+  it("keeps legacy argument and model efforts valid without an effort key", () => {
+    for (const kind of kinds) {
+      const forms =
+        kind === "codex" ? [...effortArgs, ...codexEffortArgs] : effortArgs;
+      for (const launch_args of forms)
+        expect(
+          configSchema.parse(
+            withRole({ kind, model: "gemini-x-medium", launch_args }),
+          ).roles.worker,
+        ).toStrictEqual({
+          instructions: "roles/worker.md",
+          kind,
+          model: "gemini-x-medium",
+          launch_args,
+        });
+    }
+    for (const launch_args of effortArgs)
+      expect(
+        configSchema.parse({
+          ...validConfig(),
+          host: { kind: "claude", launch_args },
+        }).host,
+      ).toStrictEqual({
+        kind: "claude",
+        launch_args,
+        max_turns: 30,
+        max_open: 1,
+      });
+    expect(
+      configSchema.safeParse(
+        withRole({ kind: "agy", launch_args: ["--model=gemini-x-high"] }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("allows explicit effort with models that do not encode an agy effort", () => {
+    for (const kind of kinds)
+      for (const model of [
+        "gemini-x",
+        "gemini-x-ultra",
+        "high",
+        "gemini-x-high-preview",
+        ...(kind === "agy" ? [] : ["gemini-x-high"]),
+      ])
+        expect(
+          configSchema.safeParse(withRole({ kind, model, effort: "high" }))
+            .success,
+        ).toBe(true);
+    expect(
+      configSchema.parse(
+        withRole({
+          kind: "agy",
+          effort: "high",
+          launch_args: ["--model=gemini-x-low", "--model=gemini-x"],
+        }),
+      ).roles.worker?.effort,
+    ).toBe("high");
+  });
+});
+
+describe("effort and model argument helpers", () => {
+  it.each(kinds)(
+    "reads long model and effort options for %s; the last one wins",
+    (kind) => {
+      for (const args of effortArgs)
+        expect(effortInArgs(kind, args)).toBe("high");
+      for (const args of [["--model", "example"], ["--model=example"]]) {
+        expect(modelInArgs(kind, args)).toBe("example");
+        expect(setsModel(kind, args)).toBe(true);
+      }
+      expect(effortInArgs(kind, ["--effort=low", "--effort", "high"])).toBe(
+        "high",
+      );
+      expect(effortInArgs(kind, ["--effort", "low", "--effort=high"])).toBe(
+        "high",
+      );
+      expect(modelInArgs(kind, ["--model=first", "--model", "last"])).toBe(
+        "last",
+      );
+      expect(modelInArgs(kind, ["--model", "first", "--model=last"])).toBe(
+        "last",
+      );
+      expect(modelInArgs(kind, [])).toBeUndefined();
+      expect(effortInArgs(kind, [])).toBeUndefined();
+      expect(setsModel(kind, ["--model"])).toBe(true);
+      expect(modelInArgs(kind, ["--model"])).toBeUndefined();
+      expect(effortInArgs(kind, ["--effortless=high"])).toBeUndefined();
+      expect(modelInArgs(kind, ["--models=example"])).toBeUndefined();
+      expect(setsModel(kind, ["--models=example"])).toBe(false);
+    },
+  );
+
+  it("reads every Codex override spelling with unquoted, single-quoted and double-quoted values", () => {
+    for (const args of codexEffortArgs) {
+      expect(effortInArgs("codex", args), args.join(" ")).toBe("high");
+      expect(modelInArgs("codex", args)).toBeUndefined();
+      expect(setsModel("codex", args)).toBe(false);
+    }
+    for (const form of codexOverrides)
+      for (const value of ["example", '"example"', "'example'"]) {
+        const args = form(`model = ${value}`);
+        expect(modelInArgs("codex", args), args.join(" ")).toBe("example");
+        expect(setsModel("codex", args)).toBe(true);
+        expect(effortInArgs("codex", args)).toBeUndefined();
+      }
+    for (const args of [["-m", "example"], ["-m=example"], ["-mexample"]]) {
+      expect(modelInArgs("codex", args)).toBe("example");
+      expect(setsModel("codex", args)).toBe(true);
+    }
+  });
+
+  it("takes the last Codex setting across flags and config overrides", () => {
+    expect(
+      modelInArgs("codex", ["--model=first", "-msecond", "-c", 'model="last"']),
+    ).toBe("last");
+    expect(modelInArgs("codex", ["-cmodel=first", "--model=last"])).toBe(
+      "last",
+    );
+    expect(modelInArgs("codex", ["--model=first", "-mlast"])).toBe("last");
+    expect(
+      effortInArgs("codex", [
+        "--effort=low",
+        "-c",
+        'model_reasoning_effort="high"',
+      ]),
+    ).toBe("high");
+    expect(
+      effortInArgs("codex", ["-cmodel_reasoning_effort=low", "--effort=high"]),
+    ).toBe("high");
+    expect(
+      effortInArgs("codex", [
+        "-cmodel_reasoning_effort=low",
+        "--config=model_reasoning_effort=high",
+      ]),
+    ).toBe("high");
+  });
+
+  it("keeps model detection aligned with setsModel for incomplete and unrelated options", () => {
+    for (const args of [["--model"], ["-m"], ["--model="], ["-m="]])
+      expect(setsModel("codex", args)).toBe(true);
+    for (const args of [
+      ["-c", " model=example"],
+      ["-cmodel_provider=example"],
+      ["--model-version=example"],
+    ]) {
+      expect(setsModel("codex", args)).toBe(false);
+      expect(modelInArgs("codex", args)).toBeUndefined();
+    }
+  });
+
+  it.each(["claude", "agy"] as const)(
+    "ignores Codex-only options for %s",
+    (kind) => {
+      for (const args of codexEffortArgs)
+        expect(effortInArgs(kind, args)).toBeUndefined();
+      for (const form of codexOverrides) {
+        const args = form("model=example");
+        expect(modelInArgs(kind, args)).toBeUndefined();
+        expect(setsModel(kind, args)).toBe(false);
+      }
+      for (const args of [["-m", "example"], ["-m=example"], ["-mexample"]]) {
+        expect(modelInArgs(kind, args)).toBeUndefined();
+        expect(setsModel(kind, args)).toBe(false);
+      }
+    },
+  );
+
+  it("extracts only a recognized final agy suffix with a non-empty family", () => {
+    for (const effort of EFFORT_LEVELS.agy)
+      expect(effortInModel("agy", `gemini-x-${effort}`)).toEqual({
+        family: "gemini-x",
+        effort,
+      });
+    for (const kind of kinds)
+      for (const model of [
+        undefined,
+        "",
+        "-high",
+        "high",
+        "gemini-x",
+        "gemini-x-ultra",
+        "gemini-x-high-preview",
+      ])
+        expect(effortInModel(kind, model)).toBeNull();
+    for (const kind of ["claude", "codex"] as const)
+      expect(effortInModel(kind, "gemini-x-high")).toBeNull();
+  });
+});
 
 describe("loadConfig", () => {
   let projectRoot: string;

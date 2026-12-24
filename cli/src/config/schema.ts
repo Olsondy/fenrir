@@ -21,6 +21,18 @@ export const modelNameSchema = z
   });
 export const agentKindSchema = z.enum(["claude", "codex", "agy"]);
 export type AgentKind = z.infer<typeof agentKindSchema>;
+/** The levels the board offers per vendor. The configuration accepts other words too. */
+export const EFFORT_LEVELS: Readonly<Record<AgentKind, readonly string[]>> = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["low", "medium", "high", "xhigh", "max"],
+  agy: ["none", "low", "medium", "high", "xhigh", "max"],
+};
+export const effortSchema = z
+  .string()
+  .refine((effort) => /^[a-z][a-z0-9_-]*$/.exec(effort)?.[0] === effort, {
+    message:
+      "Set effort to a lowercase level starting with a letter, using only letters, digits, '_' or '-' (for example, high).",
+  });
 export const BUILTIN_ROLE_PACKETS = [
   "plan-partner",
   "worker",
@@ -42,15 +54,84 @@ export function codexConfigValue(
 ): string | undefined {
   let value: string | undefined;
   for (const index of args.keys()) {
-    const override = codexOverride(args, index);
-    const equals = override.indexOf("=");
-    if (equals > 0 && override.slice(0, equals).trim() === key)
-      value = override
-        .slice(equals + 1)
-        .trim()
-        .replace(/^(["'])(.*)\1$/, "$2");
+    const next = codexConfigValueAt(args, index, key);
+    if (next !== undefined) value = next;
   }
   return value;
+}
+
+function codexConfigValueAt(
+  args: readonly string[],
+  index: number,
+  key: string,
+): string | undefined {
+  const override = codexOverride(args, index);
+  const equals = override.indexOf("=");
+  if (equals > 0 && override.slice(0, equals).trim() === key)
+    return override
+      .slice(equals + 1)
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2");
+  return undefined;
+}
+
+function optionInArgs(
+  kind: AgentKind,
+  args: readonly string[],
+  option: string,
+  codexKey: string,
+  short?: string,
+): string | undefined {
+  let value: string | undefined;
+  for (const [index, arg] of args.entries()) {
+    if (arg === option) value = args[index + 1];
+    else if (arg.startsWith(`${option}=`)) value = arg.slice(option.length + 1);
+    else if (kind === "codex") {
+      if (short && arg.startsWith(short))
+        value =
+          arg === short
+            ? args[index + 1]
+            : arg.slice(short.length).replace(/^=/, "");
+      else if (
+        codexKey !== "model" ||
+        /^model\s*=/.test(codexOverride(args, index))
+      ) {
+        const next = codexConfigValueAt(args, index, codexKey);
+        if (next !== undefined) value = next;
+      }
+    }
+  }
+  return value;
+}
+
+/** The model `launch_args` choose, if any; the last one wins. */
+export function modelInArgs(
+  kind: AgentKind,
+  args: readonly string[],
+): string | undefined {
+  return optionInArgs(kind, args, "--model", "model", "-m");
+}
+
+/** The effort `launch_args` set by an effort option, if any; the last one wins. */
+export function effortInArgs(
+  kind: AgentKind,
+  args: readonly string[],
+): string | undefined {
+  return optionInArgs(kind, args, "--effort", "model_reasoning_effort");
+}
+
+/** An agy model whose final suffix sets an effort level. */
+export function effortInModel(
+  kind: AgentKind,
+  model: string | undefined,
+): { family: string; effort: string } | null {
+  if (kind !== "agy" || model === undefined) return null;
+  const suffix = model.lastIndexOf("-");
+  const family = model.slice(0, suffix);
+  const effort = model.slice(suffix + 1);
+  return suffix > 0 && EFFORT_LEVELS.agy.includes(effort)
+    ? { family, effort }
+    : null;
 }
 
 /** Launch args that already choose a model; `model` must not be set twice. */
@@ -72,6 +153,7 @@ const roleSchema = z
     kind: agentKindSchema,
     /** Passed as the vendor's model flag; without it the vendor default applies. */
     model: modelNameSchema.optional(),
+    effort: effortSchema.optional(),
     launch_args: z.array(z.string()).default([]),
   })
   .superRefine((role, context) => {
@@ -89,6 +171,27 @@ const roleSchema = z
         message:
           "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
       });
+    }
+    if (role.effort !== undefined) {
+      if (effortInArgs(role.kind, role.launch_args) !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["launch_args"],
+          message:
+            "The effort is set both in effort and in launch_args. Keep it in effort and remove the effort option from launch_args.",
+        });
+      }
+      if (
+        effortInModel(role.kind, role.model) ||
+        effortInModel(role.kind, modelInArgs(role.kind, role.launch_args))
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["effort"],
+          message:
+            "The model's name already sets the effort level. Remove effort or choose a model without an effort suffix.",
+        });
+      }
     }
   });
 
@@ -109,6 +212,7 @@ const hostSchema = z
       error: "Only claude can be a managed host.",
     }),
     model: modelNameSchema.optional(),
+    effort: effortSchema.optional(),
     /** The host's permissions; fenrir adds none. */
     launch_args: z.array(z.string()),
     /** Turns before fenrir stops and asks; `fenrir host resume` allows as many again. */
@@ -131,6 +235,17 @@ const hostSchema = z
         path: ["launch_args"],
         message:
           "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
+      });
+    }
+    if (
+      host.effort !== undefined &&
+      effortInArgs(host.kind, host.launch_args) !== undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["launch_args"],
+        message:
+          "The effort is set both in effort and in launch_args. Keep it in effort and remove the effort option from launch_args.",
       });
     }
   });
@@ -219,6 +334,7 @@ export type RoleConfig =
       instructions?: never;
       kind: AgentKind;
       model?: string;
+      effort?: string;
       launch_args: string[];
     }
   | {
@@ -226,6 +342,7 @@ export type RoleConfig =
       packet?: never;
       kind: AgentKind;
       model?: string;
+      effort?: string;
       launch_args: string[];
     };
 export type FenrirConfig = Omit<z.infer<typeof configSchema>, "roles"> & {
