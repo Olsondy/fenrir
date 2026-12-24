@@ -181,7 +181,31 @@ export async function saveConfig(
 }
 
 /**
- * What the roles section shows: the server's overview, unless this page just
+ * Follows this page's own saves from one file revision to the next, so that a
+ * second choice made while the first is being saved is not refused as a
+ * conflict. A change made by anyone else is not followed: that save is refused.
+ */
+export function revisionChain() {
+  const next = new Map<string, string>();
+  return {
+    /** The revision the file has now, as far as own saves changed it. */
+    current(seen: string): string {
+      let revision = seen;
+      for (let to = next.get(revision); to; to = next.get(revision))
+        revision = to;
+      return revision;
+    },
+    /** The file is at `revision`; `from` is the one an own save replaced. */
+    now(revision: string, from?: string): void {
+      if (from !== undefined) next.set(from, revision);
+      // Equal content has an equal revision: a chain must end at the present one.
+      next.delete(revision);
+    },
+  };
+}
+
+/**
+ * What the models panel shows: the server's overview, unless this page just
  * saved and the overview has not caught up yet. Once both carry the same file
  * revision, the overview wins: it also carries newer run data, such as models
  * runs used, that the save response does not.

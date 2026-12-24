@@ -7,6 +7,7 @@ import type {
 import { AgentDock } from "../components/AgentDock.js";
 import { Tools } from "../components/chrome.js";
 import { Icon, StatusToken } from "../components/common.js";
+import { ModelsButton } from "../components/RoleModels.js";
 import { caption, replayCaption } from "../flow/caption.js";
 import {
   dockCloseTask,
@@ -20,6 +21,7 @@ import { ago, money, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
+import { modelAndEffort } from "../lib/role-models.js";
 import { useNow } from "../lib/store.js";
 import type { LoadMessage } from "../lib/talk.js";
 import { runHeading, runStatusKey } from "../lib/tracking.js";
@@ -99,6 +101,7 @@ export function TaskRows({
 export function RunView({
   detail,
   overview,
+  openModels,
   openFile,
   loadFrame,
   loadMessage,
@@ -106,6 +109,7 @@ export function RunView({
 }: {
   detail: RunDetail;
   overview: BoardOverview;
+  openModels: () => void;
   /** Opens a run file; null in a static export, where files show their path only. */
   openFile: ((path: string) => void) | null;
   loadFrame: LoadFrame;
@@ -136,6 +140,7 @@ export function RunView({
     steps = detail.flow_steps,
     sum = d.summary,
     c = sum.counts,
+    hostRan = sum.host && modelAndEffort(sum.host.model, sum.host.effort),
     idx = phases.indexOf(sum.phase || ""),
     heading = runHeading(overview, sum.id, sum.title),
     title = heading.title;
@@ -228,7 +233,12 @@ export function RunView({
             {sum.host && (
               <span
                 class="progress"
-                title={t("hostFacts", { turns: sum.host.turns })}
+                title={[
+                  t("hostFacts", { turns: sum.host.turns }),
+                  hostRan && t("hostRan", { what: hostRan }),
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
               >
                 {[
                   t(`host.${sum.host.state}`),
@@ -241,7 +251,7 @@ export function RunView({
                   .join(" · ")}
               </span>
             )}
-            <Tools />
+            <Tools lead={<ModelsButton onOpen={openModels} />} />
           </div>
           {d.phases.length > 0 && (
             <ol class="phases" aria-label={t("phaseAria")}>
@@ -441,7 +451,6 @@ export function RunView({
       </div>
       <AgentDock
         detail={d}
-        rolesConfig={overview.roles_config}
         dock={dock}
         now={now}
         onSetOpen={setDockOpen}

@@ -1,0 +1,295 @@
+/* The panel with the models and efforts of the managed host and the roles (ADR 0007). */
+.rm-sheet {
+  width: min(600px, 96vw);
+  display: block;
+  padding: 18px 22px;
+  overflow: auto;
+  border-left: 2px solid var(--ink);
+  font-family: var(--btn-font);
+}
+.rm-sheet h2,
+.rm-sheet h3,
+.rm-who b {
+  font-family: var(--sans);
+}
+.rm-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rm-head h2 {
+  margin: 0;
+  font-size: 24px;
+}
+.rm-head .x {
+  margin-left: auto;
+  padding: 4px 8px;
+  font-size: 22px;
+}
+.rm-section {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 20px;
+  border-bottom: 2px solid var(--ink);
+}
+.rm-section h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.rm-when {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cobalt);
+}
+.rm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rm-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1.5px dashed var(--lane-line);
+}
+.rm-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rm-st {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.rm-st.saved {
+  color: var(--pass);
+}
+.rm-ctl {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.rm-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.rm-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rm-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  font: 12.5px var(--mono);
+  color: var(--text);
+  background: var(--card-paper);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.rm-pick:hover:not(:disabled) {
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.rm-pick.default {
+  color: var(--text-2);
+  border-style: dashed;
+}
+.rm-pick:disabled {
+  background: none;
+  border-color: var(--lane-line);
+  cursor: not-allowed;
+}
+.rm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-caret {
+  font-size: 10px;
+}
+.rm-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  background: var(--card-paper);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+}
+.rm-seg button {
+  padding: 4px 10px;
+  font: 12.5px var(--mono);
+  background: none;
+  border: 0;
+  border-right: 1px solid var(--lane-line);
+  cursor: pointer;
+}
+.rm-seg button:last-child {
+  border-right: 0;
+}
+.rm-seg button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--accent-soft);
+}
+.rm-seg button[aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--cream);
+  background: var(--ink);
+}
+/* Greyed out as a whole, with the current level still readable. */
+.rm-seg:has(button:disabled) {
+  background: none;
+  border-color: var(--lane-line);
+}
+.rm-seg button:disabled {
+  color: var(--lane-line);
+  cursor: not-allowed;
+}
+.rm-seg button:disabled[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--lane-line);
+}
+.rm-pick:focus-visible,
+.rm-info:focus-visible,
+.rm-retry:focus-visible,
+.rm-other:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.rm-seg button:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: -3px;
+}
+.rm-info {
+  padding: 0 2px;
+  font: 14px var(--btn-font);
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  cursor: help;
+}
+/* Placed from the line it is on, not from the icon, so that it never leaves the panel. */
+.rm-tip {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: 0;
+  display: none;
+  width: max-content;
+  max-width: min(340px, 100%);
+  padding: 8px 10px;
+  text-align: left;
+  font: 12.5px / 1.5 var(--btn-font);
+  color: var(--text);
+  background: var(--card-paper);
+  border: 1.6px solid var(--ink);
+  border-radius: 7px;
+  box-shadow: var(--shadow-cut);
+}
+.rm-info:hover .rm-tip,
+.rm-info:focus .rm-tip {
+  display: block;
+}
+.rm-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.rm-note.err {
+  color: var(--fail);
+}
+.rm-note.warn {
+  font-weight: 600;
+}
+.rm-retry {
+  flex: none;
+  padding: 2px 10px;
+  font: 700 12px var(--btn-font);
+  color: var(--ink);
+  background: var(--card-paper);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.rm-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(340px, 100%);
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  background: var(--card-paper);
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  box-shadow: var(--shadow-cut);
+}
+.rm-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rm-group {
+  padding: 5px 8px 1px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.rm-menu li button {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  font: 12.5px var(--mono);
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.rm-menu li button:hover,
+.rm-menu li button:focus-visible {
+  background: var(--accent-soft);
+  outline: 1.5px solid var(--cobalt);
+}
+.rm-menu button[aria-current="true"]::after {
+  content: " ✓";
+  color: var(--pass);
+}
+.rm-menu li .rm-default {
+  margin-top: 4px;
+  font-family: var(--btn-font);
+  border-top: 1px dashed var(--lane-line);
+}
+.rm-other {
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 8px;
+  font: 12.5px var(--mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1.5px solid var(--ink);
+  border-radius: 5px;
+}
+.rm-hint {
+  padding: 2px 6px 0;
+  font-size: 12px;
+  color: var(--fail);
+}
+.rm-empty {
+  margin-top: 28px;
+}

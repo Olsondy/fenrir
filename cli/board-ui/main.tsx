@@ -5,6 +5,7 @@ import "./styles/print.css";
 import "./styles/tracking.css";
 import "./styles/run.css";
 import "./styles/messages.css";
+import "./styles/models.css";
 
 const html = document.documentElement;
 let theme: string | null = null;

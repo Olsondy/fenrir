@@ -1,10 +1,5 @@
 import { useState } from "preact/hooks";
-import type {
-  AgentLane,
-  BoardRoleConfig,
-  BoardTask,
-  RunDetail,
-} from "../../src/board/types.js";
+import type { AgentLane, BoardTask, RunDetail } from "../../src/board/types.js";
 import {
   contextMeter,
   type DockState,
@@ -21,13 +16,8 @@ import {
   usagePair,
 } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
-import { readWriteToken } from "../lib/role-models.js";
+import { modelAndEffort } from "../lib/role-models.js";
 import { Icon, StatusToken } from "./common.js";
-import { RoleModels } from "./RoleModels.js";
-
-/** Read once: the live server embeds it; a static snapshot has none and stays read-only. */
-const writeToken =
-  typeof document === "undefined" ? null : readWriteToken(document);
 
 /** Status color for a lane's dot on the collapsed strip. */
 function laneToken(lane: AgentLane): string {
@@ -75,15 +65,20 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
       <div class="lane-meta">
         <span
           class={`model${lane.model ? "" : " default"}`}
-          title={t(
-            lane.model_source === "agent"
-              ? "model.agent"
-              : lane.model_source === "config"
-                ? "model.config"
-                : "model.default",
-          )}
+          title={[
+            t(
+              lane.model_source === "agent"
+                ? "model.agent"
+                : lane.model_source === "config"
+                  ? "model.config"
+                  : "model.default",
+            ),
+            lane.effort && t("model.effort", { level: lane.effort }),
+          ]
+            .filter(Boolean)
+            .join("\n")}
         >
-          {lane.model || t("vendorDefault")}
+          {modelAndEffort(lane.model || t("vendorDefault"), lane.effort)}
         </span>
         {u &&
           (u.input_tokens !== undefined || u.output_tokens !== undefined) && (
@@ -336,7 +331,6 @@ function DockStrip({
 /** The right agent dock: a strip when collapsed; the selected task and lanes when open. */
 export function AgentDock({
   detail,
-  rolesConfig,
   dock,
   now,
   onSetOpen,
@@ -344,8 +338,6 @@ export function AgentDock({
   openFile,
 }: {
   detail: RunDetail;
-  /** The configured roles and models; absent on pages from before the field existed. */
-  rolesConfig?: BoardRoleConfig | undefined;
   dock: DockState;
   now: number;
   onSetOpen: (open: boolean) => void;
@@ -404,12 +396,7 @@ export function AgentDock({
             openFile={openFile}
           />
         ) : (
-          <>
-            {rolesConfig && (
-              <RoleModels config={rolesConfig} token={writeToken} />
-            )}
-            <RunFiles detail={detail} openFile={openFile} />
-          </>
+          <RunFiles detail={detail} openFile={openFile} />
         )}
         {lanes.length ? (
           sortLanes(lanes).map((lane) => (

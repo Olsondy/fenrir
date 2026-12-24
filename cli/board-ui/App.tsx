@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { FileSheet, TopBar } from "./components/chrome.js";
 import { SvgDefs } from "./components/common.js";
+import { RoleModels } from "./components/RoleModels.js";
 import {
   I18n,
   initialLang,
@@ -22,10 +23,13 @@ export function App() {
       initialRoute(location.href, readSnapshot()?.start),
     ),
     [lang, setLangState] = useState<Lang>(initialLang),
-    [file, setFile] = useState<{ run: string; path: string } | null>(null);
+    [file, setFile] = useState<{ run: string; path: string } | null>(null),
+    [models, setModels] = useState(false),
+    openModels = () => setModels(true);
   useEffect(() => {
     const onHash = () => {
       setFile(null);
+      setModels(false);
       setRoute(parseHash(location.hash));
     };
     addEventListener("hashchange", onHash);
@@ -72,7 +76,7 @@ export function App() {
         <main class="main">
           {route.kind === "home" ? (
             overview ? (
-              <TrackingHome overview={overview} />
+              <TrackingHome overview={overview} openModels={openModels} />
             ) : (
               <WaitingView title={t("loading")} />
             )
@@ -82,6 +86,7 @@ export function App() {
                 key={run.summary.id}
                 detail={run}
                 overview={overview}
+                openModels={openModels}
                 openFile={
                   data.isSnapshot
                     ? null
@@ -106,6 +111,13 @@ export function App() {
           )}
         </main>
       </div>
+      {overview && (
+        <RoleModels
+          config={overview.roles_config}
+          open={models}
+          onClose={() => setModels(false)}
+        />
+      )}
       {!data.isSnapshot && (
         <FileSheet
           run={route.kind === "run" ? route.id : ""}

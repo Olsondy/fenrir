@@ -9,6 +9,7 @@ import {
   parseModelInput,
   pickShown,
   readWriteToken,
+  revisionChain,
   rowsForNewFile,
   saveConfig,
 } from "../board-ui/lib/role-models.js";
@@ -324,6 +325,23 @@ describe("role models", () => {
       "host-old",
     ]);
     expect({ lanes, events }).toEqual(original);
+  });
+
+  it("follows own saves from revision to revision, but not a change made elsewhere", () => {
+    const chain = revisionChain();
+    expect(chain.current("a")).toBe("a");
+    chain.now("b", "a");
+    chain.now("c", "b");
+    expect(chain.current("a")).toBe("c");
+    expect(chain.current("by-hand")).toBe("by-hand");
+    // Back to the first content, by an own save or by hand.
+    chain.now("a", "c");
+    expect([chain.current("a"), chain.current("b")]).toEqual(["a", "a"]);
+    chain.now("b", "a");
+    chain.now("a");
+    expect(chain.current("a")).toBe("a");
+    chain.now("a", "a");
+    expect(chain.current("a")).toBe("a");
   });
 
   it("shows a saved copy only until the overview carries the same file", () => {
