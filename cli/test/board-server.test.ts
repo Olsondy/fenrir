@@ -21,6 +21,7 @@ import {
   it,
 } from "vitest";
 import { stringify } from "yaml";
+import { readRoleConfig } from "../src/board/config.js";
 import type { TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
 import {
@@ -64,6 +65,17 @@ beforeEach(async () => {
   await writeFile(join(root, ".fenrir/runs/r1/plan.md"), "# Plan\n");
   await mkdir(join(root, ".fenrir/runs/r1/logs"));
   await writeFile(join(root, ".fenrir/runs/r1/logs/agent.log"), "secret");
+});
+
+describe("board config", () => {
+  it("reports a directory config as invalid", async () => {
+    await rm(join(root, ".fenrir/config.yaml"));
+    await mkdir(join(root, ".fenrir/config.yaml"));
+    const config = await readRoleConfig(root, new Map());
+    expect(config.status).toBe("invalid");
+    expect(config.path).toBe(".fenrir/config.yaml");
+    expect(config.error).toBeTruthy();
+  });
 });
 
 describe("message route", () => {
