@@ -98,7 +98,7 @@ What to record:
 - Every dispatch passes `--task <task>`. A resume stays on its task.
 - Update status with `set <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
-  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--by <the task that found the problem>` and `--note`. A `done` card goes to `rework` the same way when a problem is found later;
+  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note` and, when a registered task found the problem, `--by <that task>`. A `done` card goes to `rework` the same way when a problem is found later;
   - a review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
   - while you wait for the user: `waiting-user` with `--note` stating the decision needed, the options and your recommendation, so it can be answered from the board alone; when the user answers, `done` with `--note` giving the answer;
   - `failed` or `dropped` with `--note` giving the reason.
@@ -208,7 +208,7 @@ On the worker's `watch` event:
 A finding in work that a card owns goes back to the worker that wrote it, whoever finds it: the receipt check, your own verification, an update from the base branch, a review, CI or the user. Do not fix it yourself, and do not give it to a subagent.
 
 1. Collect every open finding for that card first, so that one resume carries them all.
-2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Register a new receipt check (`--after <card-task>`).
+2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Leave `--by` out when no registered task found it. An open receipt check of that card stays open until the card passes. When the receipt check is already `done`, register a new one (`--after <card-task>`).
 3. Write the correction to a file: each finding with its evidence (location, failing command, error text), the expected behavior, the guard it needs (§5), the verification to run, and what changed in the worktree since the worker's last receipt. Do not prescribe the code.
 4. Resume the worker, then check its receipt (§4.3):
 
@@ -270,7 +270,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - `fenrir watch --run <id> [--timeout <s>]` blocks until any running agent of the run exits and prints one JSON event: `run`, `agent`, `role`, `kind`, `exit_code`, `status`, `session_id`, `final_message_file`, `log`.
 - Exit codes: `0` agent succeeded, `2` agent failed, `3` timeout, `1` usage or state error. Exit `0` with plain-text output (not JSON) means nothing is running or unreported.
 - Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
-- A failed agent: read its final message and the end of its log, then fix the prompt and dispatch again, or resume it. Do the work yourself only when it fails again for a reason that a better prompt cannot remove, and record that reason in `plan.md`. Never dispatch the same prompt twice without reading why it failed.
+- A failed agent: read its final message and the end of its log, then fix the prompt and dispatch again, or resume it. Do a worker's card yourself only when the worker fails again for a reason that a better prompt cannot remove, and record that reason in `plan.md`. Never do a reviewer's or the plan partner's work yourself: when it fails again, ask the user. Never dispatch the same prompt twice without reading why it failed.
 - `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
 - The user follows runs live with `fenrir board`: it shows tasks, phases and agent activity from the event log, so keep tasks and phases recorded (2.1).
 - To watch an agent live, tail its `log`.

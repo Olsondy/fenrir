@@ -24,13 +24,13 @@ Hosts of other runs may work in the same project at the same time.
   4. If you resolved a conflict or code was changed to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
 - After an update, use `--attach-diff origin/<base>`, or `<base>` without a GitHub remote, so that the review shows only your change.
 - `fenrir mark merge` may refuse a branch that is behind. Update it, then mark again.
-- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or changed code, and what. A note equal to an earlier one blocks the run.
+- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or code was changed, and what. A note equal to an earlier one blocks the run.
 
 ## The user
 
 - The user is not in this conversation. Your only way to ask is a task set to `waiting-user` (`set <task> waiting-user --note <text>` in a batch, or `fenrir task set --run <id> <task> waiting-user --note <text>`). The note gives the decision, the options with their consequences, and your recommendation. The user may see nothing else, so the note must stand on its own and name the files to look at.
 - The user signs off every plan, also when you see no open decision and when the requirement already names how to work. Ask in one batch: `mark signoff`, then the user task as `waiting-user`. `mark build` and every dispatch except the plan partner's are refused until the answer has arrived.
-- When an answer arrives, act on the user's words, then set that task `done` without a note. If they ask for changes, make them and ask again with a note that says what changed.
+- When an answer arrives, act on the user's words, then set that task `done` without a note. If they ask for changes, have them made by whoever wrote the work (§4.4 of the skill), then ask again with a note that says what changed.
 - Use `waiting-user` for decisions only. An answer cannot grant a permission.
 
 ## Permissions

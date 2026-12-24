@@ -44,7 +44,7 @@ Flow rules for a host session, to copy into your own global agent rules and adap
 
 ## Delegating
 
-- Whoever writes the code tests it and fixes it. Give a worker every implementation whose interface and acceptance criteria can be written down, whatever its size, in one task or several. The host keeps the visible user interface, text for the user, and what the worker's sandbox cannot do.
+- Whoever writes the code tests it and fixes it. Give a worker every implementation whose interface and acceptance criteria can be written down, whatever its size, in one task or several. That includes the logic behind a user interface. The host keeps the visible user interface, text for the user, rule texts, and what the worker's sandbox cannot do.
 - The worker sees only its task and its worktree: put the interface, acceptance criteria, every sibling place that must change together and the checks to run into the task. The worker runs them before it hands over and reports each command with its exit code.
 - Findings in the worker's code, from review, your own checks or CI, go back to the same worker session. The host edits that code itself only where behavior does not change, or when the same finding is still open after two corrections.
 - The host installs dependencies, runs networked tests, commits and pushes. After the worker returns, read its diff and verify it yourself, with the test runs in a subagent when your tool has one.

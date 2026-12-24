@@ -21,6 +21,17 @@ The skill asked for this. It gave the host the frontend, small changes and every
 - **The visible interface stays with the host.** It is adjusted against screenshots of the prototype, which a headless worker may not be able to see. The logic behind it goes to the worker.
 - **Cards run one after another.** Two agents cannot work in one worktree, so cards side by side need a branch, a worktree and a dependency install each, and the host has to join them. The checks before the merge and at the end of a run know only the run's own branch: a card branch that nobody joined would go unnoticed. That needs a change to the CLI first.
 
+## Measured once
+
+The run that added the rules followed them, on Windows on 2026-12-24 with a Codex worker. Numbers are from its log and the diff before the second review.
+
+- One card: the test named below. The worker ran 8 min 18 s in one attempt.
+- It wrote 169 of about 290 changed lines, and all of the code. The rest is rule text and this note, which stay with the host.
+- It ran the five verification commands of its card itself; all ended with exit code 0. The host's own round over the whole worktree found nothing in its work.
+- The first review had five findings, all in the host's texts. So the worker was not resumed, and this run does not show how a resume works out in practice.
+
+This was mostly a change of text. It says little about the worker's share in a run that is mostly code.
+
 ## Why the CLI did not change
 
 A finished task can be set to `rework`, and `fenrir dispatch --resume` continues its agent. A resume must stay on its task, so a fix by the worker reopens the card's task instead of getting one of its own. A test in `cli/test/dispatch.test.ts` covers the whole sequence up to `fenrir mark merge`.
