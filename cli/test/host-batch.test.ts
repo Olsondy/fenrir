@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mark, taskBatch } from "../src/commands/task.js";
-import { eventsFile } from "../src/events/log.js";
+import { appendEvent, eventsFile, readEvents } from "../src/events/log.js";
 import { type HostRecord, writeHost } from "../src/host/state.js";
 import { setupHostProject } from "./helpers/host-project.js";
+import { within } from "./helpers/timing.js";
 
 describe("batch sign-off rules", () => {
   const project = setupHostProject();
@@ -26,9 +27,15 @@ describe("batch sign-off rules", () => {
       turns: 0,
       turn_limit: 5,
       turn: null,
+      turn_news: null,
       probed: true,
       briefed: true,
       resumed: false,
+      queue: [],
+      chain_results: [],
+      chain: null,
+      queue_break: null,
+      fresh: false,
       delivered: [],
       answers: [],
       answered: [],
@@ -51,6 +58,64 @@ describe("batch sign-off rules", () => {
       project.root,
       Readable.from([Buffer.from(text)]),
     );
+
+  it("guards the first level and standalone changes, then permits a change after an answer", async () => {
+    const options = { run: "garden", level: "light" };
+    await expect(mark("plan", options, project.root)).rejects.toThrow(
+      "waiting-user",
+    );
+    await expect(batch("mark plan --level light")).rejects.toThrow("Line 1:");
+    expect(await readEvents(project.root, "garden")).toEqual([]);
+    await appendEvent(project.root, "garden", {
+      source: "cli",
+      type: "host.started",
+      branch: host.branch,
+      resumed: false,
+      level: "light",
+    });
+    expect(await mark("plan", options, project.root)).toContain("phase plan");
+    const before = await readFile(eventsFile(project.root, "garden"));
+    await expect(
+      mark("plan", { run: "garden", level: "full" }, project.root),
+    ).rejects.toThrow("user's agreement");
+    expect(await readFile(eventsFile(project.root, "garden"))).toEqual(before);
+    host.user_answers.push({
+      task: "approve",
+      at: new Date(Date.now() + within(0.001)).toISOString(),
+    });
+    await writeHost(project.root, host);
+    await mark("plan", { run: "garden", level: "full" }, project.root);
+    expect((await readEvents(project.root, "garden")).at(-1)).toMatchObject({
+      level: "full",
+    });
+  });
+
+  it("checks earlier batch levels and never records a partially approved batch", async () => {
+    host.user_answers.push({ task: "approve", at: "2000-01-01T00:00:00.000Z" });
+    await writeHost(project.root, host);
+    await mark("plan", { run: "garden" }, project.root);
+    const before = await readFile(eventsFile(project.root, "garden"));
+    await expect(
+      batch("mark plan --level light\nmark review --level full"),
+    ).rejects.toThrow(
+      "Line 2: The level changes only with the user's agreement.",
+    );
+    expect(await readFile(eventsFile(project.root, "garden"))).toEqual(before);
+    expect(
+      await batch(
+        "mark signoff\nmark plan --level light\nmark review --level light",
+      ),
+    ).toContain("3 updates");
+    host.user_answers.push({
+      task: "approve",
+      at: new Date(Date.now() + within(0.001)).toISOString(),
+    });
+    await writeHost(project.root, host);
+    expect(await batch("mark plan --level full")).toContain("1 update");
+    expect((await readEvents(project.root, "garden")).at(-1)).toMatchObject({
+      level: "full",
+    });
+  });
 
   it.each(["mark build", "mark signoff\nmark build"])(
     "refuses build before the user's answer: %s",

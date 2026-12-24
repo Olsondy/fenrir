@@ -10,8 +10,9 @@ import { excerptOf } from "../events/excerpt.js";
 import { appendEvent } from "../events/log.js";
 import type { TokenUsage } from "../events/schema.js";
 import { resolveCommand } from "./command.js";
+import type { StartReport } from "./detached.js";
 import type { AgentRecord } from "./store.js";
-import { updateAgent } from "./store.js";
+import { readRun, updateAgent, withRunLock, writeRun } from "./store.js";
 
 export interface WorkerTask {
   root: string;
@@ -22,6 +23,14 @@ export interface WorkerTask {
   stdin?: string;
   /** On a resumed attempt: what the vendor session already counted (earlier attempts' usage). */
   usageBaseline?: TokenUsage;
+}
+
+/** Startup acknowledgement must not end an agent after its supervisor exits. */
+function report(report: StartReport): void {
+  if (!process.connected) return;
+  process.send?.(report, () => {
+    if (process.connected) process.disconnect();
+  });
 }
 
 /** The attempt's event recorder, writing to the run's event log. */
@@ -170,8 +179,7 @@ async function execute(
     if (sessionId) events.session(sessionId);
     if (!spawnError) {
       events.started(child.pid ?? null);
-      process.send?.({ ready: true });
-      if (process.connected) process.disconnect();
+      report({ ready: true });
     }
     const exitCode = await completion;
     await pending;
@@ -206,20 +214,42 @@ async function execute(
 
 process.once("message", (task: WorkerTask) => {
   const events = recorder(task);
-  void execute(task, events).catch(async (error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    await appendFile(task.agent.log, `${message}\n`).catch(() => {});
-    // Same order as a normal exit: events first, then the published state.
-    events.exited("failed", null);
-    await drain(task, events);
-    await updateAgent(task.root, task.run, task.agent.name, {
-      status: "failed",
-      ended_at: new Date().toISOString(),
-    }).catch(() => {});
-    if (process.connected) {
-      process.send?.({ error: message });
-      process.disconnect?.();
-    }
-    process.exitCode = 1;
-  });
+  const claimed = task.agent.queue_id
+    ? withRunLock(task.root, async () => {
+        const run = await readRun(task.root, task.run);
+        const agent = run.agents.find(
+          (entry) => entry.name === task.agent.name,
+        );
+        if (
+          agent?.status !== "running" ||
+          agent.monitor_pid ||
+          agent.attempt !== task.agent.attempt
+        )
+          return false;
+        agent.monitor_pid = process.pid;
+        // The same write drops pending_dispatch; recovery now follows this monitor.
+        await writeRun(task.root, run);
+        return true;
+      })
+    : Promise.resolve(true);
+  void claimed
+    .then(async (owns) => {
+      if (owns) await execute(task, events);
+      else {
+        report({ ready: true });
+      }
+    })
+    .catch(async (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      await appendFile(task.agent.log, `${message}\n`).catch(() => {});
+      // Same order as a normal exit: events first, then the published state.
+      events.exited("failed", null);
+      await drain(task, events);
+      await updateAgent(task.root, task.run, task.agent.name, {
+        status: "failed",
+        ended_at: new Date().toISOString(),
+      }).catch(() => {});
+      report({ error: message });
+      process.exitCode = 1;
+    });
 });

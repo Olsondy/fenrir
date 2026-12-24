@@ -34,6 +34,7 @@ function counts(): TaskCounts {
 function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
   return {
     id,
+    level: null,
     title: null,
     issues: [],
     branches: [],

@@ -2,26 +2,36 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { detectRepo, GhError, runGh } from "../board/github.js";
+import { dispatch, recoverQueuedAgent } from "../commands/dispatch.js";
 import { watchRun } from "../commands/watch.js";
 import {
   configuredEffort,
   configuredModel,
   loadConfig,
 } from "../config/index.js";
+import { runLevel } from "../events/level.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import type { BlockReason, NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
-import { hostUsage } from "../events/usage.js";
+import { hostSessionUsage } from "../events/usage.js";
 import { isRelativeCommandPath } from "../run/paths.js";
-import { readRunOrEmpty, runDirectory, withRunLock } from "../run/store.js";
+import {
+  agentSummary,
+  readRunOrEmpty,
+  runDirectory,
+  withRunLock,
+} from "../run/store.js";
 import { type MergeFacts, mergeFacts } from "./merge.js";
 import { requirementFile, wakePrompt } from "./prompts.js";
 import {
   attemptKeyOf,
   closingGaps,
+  latestLink,
+  needsFreshSession,
   probeCommands,
   probeFailure,
   type Step,
+  stepFromChain,
   stepFromMerge,
   stepFromRun,
   type Wake,
@@ -107,11 +117,13 @@ export class Supervisor {
 
   private async block(reason: BlockReason, note: string): Promise<void> {
     await this.update(async (host) => {
+      host.resumed ||= host.turn !== null || reason === "turn-failed";
       host.state = "blocked";
       host.reason = reason;
       host.note = note;
       host.supervisor = null;
       host.turn = null;
+      host.turn_news = null;
       await this.event({ source: "cli", type: "host.blocked", reason, note });
     });
   }
@@ -124,6 +136,7 @@ export class Supervisor {
       host.state = state;
       host.supervisor = null;
       host.turn = null;
+      host.turn_news = null;
       host.note = note;
       await this.event({
         source: "cli",
@@ -144,7 +157,12 @@ export class Supervisor {
         readRunOrEmpty(root, run),
       ]);
       if (host?.supervisor !== id) throw new HostTakenOverError(run);
-      return { host, tasks: reduceTasks(events), agents: record.agents };
+      return {
+        host,
+        events,
+        tasks: reduceTasks(events),
+        agents: record.agents,
+      };
     });
   }
 
@@ -154,6 +172,104 @@ export class Supervisor {
     if (host.stop !== null) {
       await this.finish("stopped", host.stop);
       return false;
+    }
+    // A run.json launch is committed before host.json removes its queue entry.
+    // Repair that boundary before consulting the predecessor or dispatching again.
+    const head = host.queue[0];
+    const committed =
+      head && agents.find((agent) => agent.queue_id === head.id);
+    if (head && committed) {
+      await this.update((next) => {
+        if (next.queue[0]?.id !== head.id) return;
+        next.queue.shift();
+        next.chain = committed.task ?? null;
+      });
+      return true;
+    }
+    for (const agent of agents) {
+      if (
+        agent.status === "running" &&
+        agent.pending_dispatch &&
+        !agent.monitor_pid
+      ) {
+        try {
+          await recoverQueuedAgent(
+            this.task.root,
+            this.task.run,
+            agent,
+            this.task.id,
+          );
+        } catch (error) {
+          await this.breakChain(
+            `Could not start task ${agent.task}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        return true;
+      }
+    }
+    if (host.chain !== null && !host.resumed) {
+      const agent = latestLink(agents, host.chain);
+      const message =
+        agent && agent.status === "succeeded" && host.queue.length > 0
+          ? await readFile(agent.final_message_file, "utf8").catch(
+              (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return "";
+                throw error;
+              },
+            )
+          : "";
+      const chain = stepFromChain(host, agent, message);
+      if (
+        agent &&
+        agent.status !== "running" &&
+        !host.chain_results.some(
+          (entry) => attemptKeyOf(entry) === attemptKeyOf(agent),
+        )
+      ) {
+        await this.update((next) => {
+          next.chain_results.push(agentSummary(agent));
+        });
+        return true;
+      }
+      if (chain.do === "break") {
+        await this.breakChain(chain.reason);
+        return true;
+      }
+      if (chain.do === "end") {
+        await this.update((next) => {
+          next.chain = null;
+        });
+        return true;
+      }
+      if (chain.do === "start") {
+        if (!agent?.reported_at) {
+          await watchRun(this.task.root, this.task.run, { timeout: "0" });
+          return true;
+        }
+        if (!head) throw new Error("The chain has no successor.");
+        try {
+          await dispatch(
+            {
+              run: this.task.run,
+              task: head.task,
+              role: head.role,
+              branch: head.branch,
+              promptFile: head.promptFile,
+              ...(head.resume === undefined ? {} : { resume: head.resume }),
+              ...(head.attachDiff === undefined
+                ? {}
+                : { attachDiff: head.attachDiff }),
+            },
+            this.task.root,
+            { id: head.id, supervisor: this.task.id },
+          );
+        } catch (error) {
+          await this.breakChain(
+            `Could not start task ${head.task}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        return true;
+      }
     }
     let step = stepFromRun(host, tasks, agents);
     if (!step) {
@@ -166,6 +282,17 @@ export class Supervisor {
       step = stepFromMerge(host, facts, gaps, this.checksSettled(facts));
     }
     return this.perform(step, host);
+  }
+
+  private async breakChain(reason: string): Promise<void> {
+    await this.update((host) => {
+      host.queue_break = {
+        reason,
+        tasks: host.queue.map((entry) => entry.task),
+      };
+      host.queue = [];
+      host.chain = null;
+    });
   }
 
   private async perform(step: Step, host: HostRecord): Promise<boolean> {
@@ -291,12 +418,38 @@ export class Supervisor {
       join(root, requirementFile(run)),
       "utf8",
     );
-    const prompt = await wakePrompt(host, wake, requirement);
+    const events = await readEvents(root, run);
+    if (!host.fresh && (wake.why === "news" || wake.why === "resumed")) {
+      const plan = await readFile(
+        join(runDirectory(root, run), "plan.md"),
+        "utf8",
+      ).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      });
+      if (needsFreshSession(host, events, plan.trim().length)) {
+        await this.update((next) => {
+          next.fresh = true;
+          next.session_id = null;
+        });
+        host.fresh = true;
+        host.session_id = null;
+      }
+    }
+    if (host.fresh)
+      wake = { why: "fresh", agents: "agents" in wake ? wake.agents : [] };
+    const prompt = await wakePrompt(host, wake, requirement, runLevel(events));
     const agents = "agents" in wake ? wake.agents.map(attemptKeyOf) : [];
     const delivers =
-      wake.why === "news" || wake.why === "resumed" ? host.answers.length : 0;
+      wake.why === "news" || wake.why === "resumed" || wake.why === "fresh"
+        ? host.answers.length
+        : 0;
+    const deliveredBreak =
+      wake.why === "news" || wake.why === "resumed" || wake.why === "fresh"
+        ? host.queue_break
+        : null;
     const before = await this.progress(host);
-    const baseline = hostUsage(await readEvents(root, run));
+    const baseline = host.fresh ? undefined : hostSessionUsage(events);
     const number = host.turns + 1;
     const settings = {
       launch_args: config.host.launch_args,
@@ -312,11 +465,23 @@ export class Supervisor {
     await this.update((next) => {
       next.state = "running";
       next.turns = number;
+      next.turn_news = { turn: number, agents, queue_break: deliveredBreak };
+      if ("agents" in wake) {
+        for (const agent of wake.agents) {
+          if (
+            !next.chain_results.some(
+              (entry) => attemptKeyOf(entry) === attemptKeyOf(agent),
+            )
+          )
+            next.chain_results.push(agentSummary(agent));
+        }
+      }
     });
     await this.event({
       source: "cli",
       type: "host.turn_started",
       turn: number,
+      ...(host.fresh ? { fresh: true } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     });
@@ -356,6 +521,7 @@ export class Supervisor {
         : null;
     await this.update((next) => {
       next.turn = null;
+      next.turn_news = null;
       next.message = result.message;
       next.denied = result.denied;
       if (!result.ok || failure) return;
@@ -364,7 +530,13 @@ export class Supervisor {
       if (wake.why === "brief") next.briefed = true;
       if (wake.why !== "probe" && wake.why !== "brief") next.resumed = false;
       next.delivered.push(...agents);
+      next.chain_results = next.chain_results.filter(
+        (agent) => !agents.includes(attemptKeyOf(agent)),
+      );
       next.answers.splice(0, delivers);
+      if (JSON.stringify(next.queue_break) === JSON.stringify(deliveredBreak))
+        next.queue_break = null;
+      next.fresh = false;
       if (wake.why === "checks")
         next.checks_reported = wake.facts.pr?.head ?? null;
       next.reminders =

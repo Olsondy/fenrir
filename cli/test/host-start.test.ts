@@ -1,15 +1,81 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { dispatch } from "../src/commands/dispatch.js";
 import { hostAnswer } from "../src/commands/host.js";
-import { eventsFile } from "../src/events/log.js";
+import { eventsFile, readEvents } from "../src/events/log.js";
 import { openHosts, readHost } from "../src/host/state.js";
+import { cli } from "./helpers/cli.js";
 import { setupHostProject } from "./helpers/host-project.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
 
 describe("a managed host, from start to close", () => {
   const project = setupHostProject();
+
+  it.each(["light", "full"])(
+    "records --level %s in events and the brief, never host.json",
+    async (level) => {
+      vi.stubEnv("FENRIR_FAKE_HOST", "repeat");
+      const result = await cli(
+        [
+          "host",
+          "start",
+          "--run",
+          "garden",
+          "--branch",
+          "feat/task",
+          "--prompt-file",
+          "requirement.txt",
+          "--level",
+          level,
+        ],
+        project.root,
+      );
+      expect(result).toMatchObject({ code: 0, stderr: "" });
+      expect((await project.wait()).state).toBe("waiting-user");
+      expect((await readEvents(project.root, "garden"))[0]).toMatchObject({
+        type: "host.started",
+        level,
+      });
+      const host = JSON.parse(
+        await readFile(
+          join(project.root, ".fenrir/runs/garden/host.json"),
+          "utf8",
+        ),
+      );
+      expect(host).not.toHaveProperty("level");
+      expect((await project.prompts())[1]?.prompt).toContain(
+        `- Level: ${level}`,
+      );
+    },
+  );
+
+  it("rejects an invalid level before writing state or creating a branch", async () => {
+    const result = await cli(
+      [
+        "host",
+        "start",
+        "--run",
+        "garden",
+        "--branch",
+        "feat/task",
+        "--prompt-file",
+        "requirement.txt",
+        "--level",
+        "lite",
+      ],
+      project.root,
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr.trim()).toBe(
+      'Invalid level "lite". Use light or full.',
+    );
+    await expect(access(join(project.root, ".fenrir/runs"))).rejects.toThrow();
+    await expect(access(join(project.root, ".worktree"))).rejects.toThrow();
+    expect((await project.git("branch", "--list", "feat/task")).stdout).toBe(
+      "",
+    );
+  });
   it("runs two hosts independently and closes both by the usual rules", async () => {
     project.maxOpen = 2;
     await project.configure();

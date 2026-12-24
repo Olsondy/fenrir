@@ -1,5 +1,6 @@
 // The board UI bundles this module too (static export replay), so it must stay free of
 // Node and zod runtime imports: type-only imports from Node-side modules are fine.
+import { runLevel } from "../events/level.js";
 import type { RunEvent, TaskStatus } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { hostUsage, sumUsage } from "../events/usage.js";
@@ -524,6 +525,7 @@ export function buildRunDetail(
   return {
     summary: {
       id: snapshot.id,
+      level: runLevel(events),
       status,
       phase: phases.at(-1)?.phase ?? null,
       counts,

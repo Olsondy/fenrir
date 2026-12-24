@@ -1,13 +1,54 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { status, usageLine } from "../src/commands/status.js";
 import { appendEvent } from "../src/events/log.js";
-import { type AgentRecord, readRun, writeRun } from "../src/run/store.js";
+import {
+  type AgentRecord,
+  readRun,
+  updateAgent,
+  writeRun,
+} from "../src/run/store.js";
 import { setupDispatchProject } from "./helpers/dispatch-project.js";
 
 describe("status agent effort", () => {
   const project = setupDispatchProject();
+  it("omits a missing level and shows the latest recorded one after Run", async () => {
+    await writeRun(project.root, { id: "test", agents: [] });
+    const before = await status({ run: "test" }, project.root);
+    expect(before.split("\n")[1]).not.toContain("Level:");
+    expect(
+      JSON.parse(await status({ run: "test", json: true }, project.root)),
+    ).not.toHaveProperty("level");
+    await appendEvent(project.root, "test", {
+      source: "cli",
+      type: "host.started",
+      branch: "feat/test",
+      resumed: false,
+      level: "light",
+    });
+    expect(
+      (await status({ run: "test" }, project.root)).split("\n").slice(0, 2),
+    ).toEqual(["Run: test", "Level: light"]);
+    await appendEvent(project.root, "test", {
+      source: "host",
+      type: "phase.marked",
+      phase: "review",
+      level: "full",
+    });
+    await appendEvent(project.root, "test", {
+      source: "cli",
+      type: "host.started",
+      branch: "feat/test",
+      resumed: true,
+    });
+    expect((await status({ run: "test" }, project.root)).split("\n")[1]).toBe(
+      "Level: full",
+    );
+    expect(
+      JSON.parse(await status({ run: "test", json: true }, project.root)),
+    ).toHaveProperty("level", "full");
+  });
   const agent: AgentRecord = {
     name: "agent-1",
     role: "worker",
@@ -23,6 +64,66 @@ describe("status agent effort", () => {
     final_message_file: "reply.txt",
     reported_at: null,
   };
+
+  it.each(["claimed", "failed"])(
+    "keeps an unclaimed launch recoverable, hides it from status and removes it when %s",
+    async (outcome) => {
+      const prompt = "private queued prompt";
+      await writeRun(project.root, {
+        id: "test",
+        agents: [
+          {
+            ...agent,
+            status: "running",
+            queue_id: "queue-entry",
+            monitor_pid: null,
+            pending_dispatch: {
+              command: ["private-command"],
+              stdin: prompt,
+              branch: "feat/test",
+              resumed: false,
+              sent: {
+                file: "sent.txt",
+                excerpt: prompt,
+                chars: prompt.length,
+                start: 0,
+                end: prompt.length,
+              },
+            },
+          },
+        ],
+      });
+      expect(
+        (await readRun(project.root, "test")).agents[0]?.pending_dispatch
+          ?.stdin,
+      ).toBe(prompt);
+      const before = await status({ run: "test", json: true }, project.root);
+      for (const text of [
+        "queue_id",
+        "pending_dispatch",
+        "private-command",
+        prompt,
+      ])
+        expect(before).not.toContain(text);
+      await updateAgent(
+        project.root,
+        "test",
+        agent.name,
+        outcome === "claimed"
+          ? { monitor_pid: process.pid }
+          : { status: "failed" },
+      );
+      const content = await readFile(
+        join(project.root, ".fenrir/runs/test/run.json"),
+        "utf8",
+      );
+      expect(content).not.toContain("pending_dispatch");
+      expect(content).not.toContain(prompt);
+      const record = (await readRun(project.root, "test")).agents[0];
+      expect(record?.queue_id).toBe("queue-entry");
+      expect(record).not.toHaveProperty("pending_dispatch");
+    },
+  );
 
   it.each([
     ["chosen-model", "high", "chosen-model (high)"],

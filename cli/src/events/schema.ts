@@ -28,6 +28,9 @@ export const phaseSchema = z.enum([
 ]);
 export type Phase = z.infer<typeof phaseSchema>;
 
+export const runLevelSchema = z.enum(["light", "full"]);
+export type RunLevel = z.infer<typeof runLevelSchema>;
+
 const tokenCount = z.number().int().nonnegative();
 
 /** A cost as the vendor reports it; `currency` is ISO 4217 or a vendor unit such as `credits`. */
@@ -180,6 +183,7 @@ export const eventSchema = z.discriminatedUnion("type", [
     ...host,
     type: z.literal("phase.marked"),
     phase: phaseSchema,
+    level: runLevelSchema.optional(),
     note: z.string().optional(),
     /** The requirement's title, for runs shown on the tracking board. */
     title: z.string().trim().min(1).optional(),
@@ -192,11 +196,13 @@ export const eventSchema = z.discriminatedUnion("type", [
     type: z.literal("host.started"),
     branch: z.string(),
     resumed: z.boolean(),
+    level: runLevelSchema.optional(),
   }),
   z.object({
     ...cli,
     type: z.literal("host.turn_started"),
     turn: z.number().int().positive(),
+    fresh: z.literal(true).optional(),
     model: z.string().min(1).optional(),
     effort: z.string().min(1).optional(),
   }),

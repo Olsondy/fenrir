@@ -5,10 +5,14 @@ import type { MergeFacts, PullRequest } from "../src/host/merge.js";
 import { commitsBehind, pullRequests } from "../src/host/merge.js";
 import {
   closingGaps,
+  missingLevelAgreement,
   missingSignoff,
+  needsFreshSession,
   probeCommands,
   probeFailure,
   questionKey,
+  queueAfterReason,
+  stepFromChain,
   stepFromMerge,
   stepFromRun,
   summaryLimit,
@@ -38,9 +42,15 @@ function host(extra: Partial<HostRecord> = {}): HostRecord {
     turns: 2,
     turn_limit: 30,
     turn: null,
+    turn_news: null,
     probed: true,
     briefed: true,
     resumed: false,
+    queue: [],
+    chain_results: [],
+    chain: null,
+    queue_break: null,
+    fresh: false,
     delivered: [],
     answers: [],
     answered: [],
@@ -218,6 +228,269 @@ describe("next step of a managed run", () => {
   });
 });
 
+describe("queued cards", () => {
+  const card = {
+    id: "q2",
+    after: "one",
+    task: "two",
+    role: "worker",
+    branch: "feat/work",
+    promptFile: "/card.md",
+  };
+  const running = agent({ task: "one", worktree: "/work" });
+
+  it("accepts a running or undelivered anchor, then only the queue's last task", () => {
+    const options = { ...card, after: "one" };
+    expect(
+      queueAfterReason(host(), [running], options, "/work"),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(
+        host(),
+        [{ ...running, status: "succeeded" }],
+        options,
+        "/work",
+      ),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(
+        host({ delivered: ["agent-1#1"] }),
+        [{ ...running, status: "succeeded" }],
+        options,
+        "/work",
+      ),
+    ).toContain("not this run's");
+    const queued = host({ queue: [card], chain: "one" });
+    expect(
+      queueAfterReason(
+        queued,
+        [running],
+        { ...card, task: "three", after: "two" },
+        "/work",
+      ),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(queued, [running], { ...card, task: "three" }, "/work"),
+    ).toContain("not the last queued");
+    expect(queueAfterReason(queued, [running], card, "/work")).toContain(
+      "already",
+    );
+    expect(
+      queueAfterReason(
+        host({ queue: [{ ...card, resume: "old" }] }),
+        [running],
+        { ...card, task: "three", resume: "old" },
+        "/work",
+      ),
+    ).toContain("already queued earlier");
+  });
+
+  it("suppresses results and answers until the last link ends, including with an empty queue", () => {
+    for (const queue of [[card], []]) {
+      expect(
+        stepFromRun(
+          host({
+            chain: "one",
+            queue,
+            answers: [{ task: "reply", text: "yes" }],
+          }),
+          [],
+          [{ ...running, status: "succeeded" }],
+        ),
+      ).toEqual({ do: "wait", state: "waiting-agent" });
+    }
+    expect(
+      stepFromRun(
+        host({ queue_break: { reason: "missing file", tasks: ["two"] } }),
+        [],
+        [],
+      ),
+    ).toMatchObject({ wake: { why: "news" } });
+  });
+
+  it("shows open questions while a chain continues, then holds the answer until its end", () => {
+    for (const queue of [[card], []]) {
+      const current = host({ chain: "one", queue });
+      expect(stepFromRun(current, [waiting()], [running])).toEqual({
+        do: "wait",
+        state: "waiting-user",
+      });
+      expect(
+        stepFromRun(
+          { ...current, answers: [{ task: "merge", text: "yes" }] },
+          [],
+          [running],
+        ),
+      ).toEqual({ do: "wait", state: "waiting-agent" });
+    }
+  });
+
+  it("releases delivered tasks for corrections, but refuses active or undelivered attempts", () => {
+    const done = agent({ name: "agent-2", task: "two", status: "succeeded" });
+    const options = { ...card, resume: done.name };
+    expect(
+      queueAfterReason(
+        host({ delivered: ["agent-2#1"] }),
+        [running, done],
+        options,
+        "/work",
+      ),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(host(), [running, done], options, "/work"),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        host({ delivered: ["agent-2#1"] }),
+        [running, { ...done, status: "running" }],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        host({ chain_results: [done] }),
+        [running],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+  });
+
+  it("allows only results given to the active turn, while late results can anchor its queue", () => {
+    const done = agent({
+      name: "agent-2",
+      task: "two",
+      status: "succeeded",
+      worktree: "/work",
+    });
+    const late = agent({
+      name: "agent-late",
+      task: "late",
+      status: "succeeded",
+      worktree: "/work",
+    });
+    const current = host({
+      turn_news: { turn: 2, agents: ["agent-2#1"], queue_break: null },
+      chain_results: [done],
+    });
+    const options = { ...card, resume: done.name };
+    expect(
+      queueAfterReason(current, [running, done, late], options, "/work"),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(
+        current,
+        [running, done, late],
+        { ...options, task: "late", resume: late.name },
+        "/work",
+      ),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        current,
+        [done, late],
+        { ...options, after: "late" },
+        "/work",
+      ),
+    ).toBeUndefined();
+    expect(
+      queueAfterReason(
+        { ...current, state: "blocked" },
+        [running, done],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        { ...current, turns: 3 },
+        [running, done],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        { ...current, turn_news: null },
+        [running, done],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+    expect(
+      queueAfterReason(
+        current,
+        [running, { ...done, status: "running" }],
+        options,
+        "/work",
+      ),
+    ).toContain("already");
+  });
+
+  it("allows the active turn's break notification without committing or forgetting it", () => {
+    const stopped = { reason: "missing prompt", tasks: ["two"] };
+    const current = host({
+      queue_break: stopped,
+      turn_news: { turn: 2, agents: [], queue_break: stopped },
+    });
+    expect(queueAfterReason(current, [running], card, "/work")).toBeUndefined();
+    expect(current.queue_break).toEqual(stopped);
+    expect(current.delivered).toEqual([]);
+    expect(
+      queueAfterReason(
+        { ...current, turn_news: null },
+        [running],
+        card,
+        "/work",
+      ),
+    ).toContain("previous chain broke");
+    expect(
+      queueAfterReason(
+        { ...current, state: "blocked" },
+        [running],
+        card,
+        "/work",
+      ),
+    ).toContain("previous chain broke");
+    expect(
+      queueAfterReason(
+        { ...current, queue_break: { ...stopped, tasks: ["three"] } },
+        [running],
+        card,
+        "/work",
+      ),
+    ).toContain("previous chain broke");
+  });
+
+  it("requires done only for a successor and fails closed on a missing or blocked first line", () => {
+    const queued = host({ chain: "one", queue: [card] });
+    const done = { ...running, status: "succeeded" as const };
+    expect(stepFromChain(queued, running, "")).toEqual({ do: "wait" });
+    expect(stepFromChain(queued, done, "\n\r\nSTATUS: done\nreceipt")).toEqual({
+      do: "start",
+    });
+    for (const message of ["", "receipt\nSTATUS: done", "STATUS: blocked"])
+      expect(stepFromChain(queued, done, message)).toMatchObject({
+        do: "break",
+      });
+    expect(
+      stepFromChain(queued, { ...done, status: "failed" }, "STATUS: done"),
+    ).toMatchObject({ do: "break" });
+    expect(
+      stepFromChain(host({ chain: "one" }), done, "no status needed"),
+    ).toEqual({ do: "end" });
+  });
+
+  it("includes an earlier attempt saved before a resume replaced its agent record", () => {
+    const earlier = { ...running, status: "succeeded" as const };
+    const next = { ...earlier, attempt: 2 };
+    expect(
+      stepFromRun(host({ chain_results: [earlier] }), [], [next]),
+    ).toMatchObject({ wake: { agents: [earlier, next] } });
+  });
+});
+
 describe("sign-off", () => {
   const phase = (name: "plan" | "signoff", at: string): RunEvent => ({
     at,
@@ -230,6 +503,50 @@ describe("sign-off", () => {
   const late = "2026-01-01T00:00:03.000Z";
   const asked = phase("signoff", "2026-01-01T00:00:02.000Z");
 
+  it("starts fresh only after all answers to the latest sign-off and with a level and plan", () => {
+    const level: RunEvent = {
+      type: "host.started",
+      source: "cli",
+      run: "garden",
+      at: now,
+      branch: "feat/garden",
+      resumed: false,
+      level: "light",
+    };
+    const answered = host({
+      answers: [{ task: "signoff", text: "change it" }],
+      user_answers: [{ task: "signoff", at: late }],
+    });
+    expect(needsFreshSession(answered, [level, asked], 1)).toBe(true);
+    expect(needsFreshSession(answered, [asked], 1)).toBe(false);
+    expect(needsFreshSession(answered, [level, asked], 0)).toBe(false);
+    expect(
+      needsFreshSession(answered, [level, asked, phase("plan", late)], 1),
+    ).toBe(false);
+    expect(needsFreshSession(host(), [level, asked], 1)).toBe(false);
+    const question: RunEvent = {
+      type: "task.status",
+      source: "host",
+      run: "garden",
+      at: late,
+      task: "other",
+      status: "waiting-user",
+    };
+    const added: RunEvent = {
+      type: "task.added",
+      source: "host",
+      run: "garden",
+      at: now,
+      task: "other",
+      owner: "user",
+      title: "Question",
+      after: [],
+    };
+    expect(
+      needsFreshSession(answered, [level, asked, added, question], 1),
+    ).toBe(false);
+  });
+
   it("needs an answer from the user after the plan was shown", () => {
     const answer = (at: string) =>
       host({ user_answers: [{ task: "signoff", at }] });
@@ -237,6 +554,53 @@ describe("sign-off", () => {
     expect(missingSignoff(answer(early), [asked])).toBeDefined();
     expect(missingSignoff(answer(late), [phase("plan", early)])).toBeDefined();
     expect(missingSignoff(answer(late), [asked])).toBeUndefined();
+  });
+});
+
+describe("level agreement", () => {
+  const recorded: RunEvent = {
+    source: "cli",
+    type: "host.started",
+    run: "garden",
+    at: now,
+    branch: "feat/garden",
+    resumed: false,
+    level: "light",
+  };
+
+  it("allows repeating the level without an answer", () => {
+    expect(missingLevelAgreement(host(), [recorded], "light")).toBeUndefined();
+  });
+
+  it.each(["2025-12-31T23:59:59.000Z", now])(
+    "refuses a change with an answer at %s, not later than the level",
+    (at) => {
+      const answered = host({ user_answers: [{ task: "approve", at }] });
+      expect(missingLevelAgreement(answered, [recorded], "full")).toContain(
+        "user's agreement",
+      );
+    },
+  );
+
+  it("requires any answer for the first level and a new answer after each recorded level", () => {
+    const at = "2026-01-01T00:00:01.000Z";
+    const answered = host({ user_answers: [{ task: "approve", at }] });
+    expect(missingLevelAgreement(host(), [], "light")).toContain(
+      "waiting-user",
+    );
+    expect(missingLevelAgreement(answered, [], "light")).toBeUndefined();
+    expect(missingLevelAgreement(answered, [recorded], "full")).toBeUndefined();
+    const changed: RunEvent = {
+      source: "host",
+      type: "phase.marked",
+      run: "garden",
+      at: "2026-01-01T00:00:02.000Z",
+      phase: "plan",
+      level: "full",
+    };
+    expect(
+      missingLevelAgreement(answered, [recorded, changed], "light"),
+    ).toBeDefined();
   });
 });
 

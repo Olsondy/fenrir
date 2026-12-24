@@ -15,13 +15,14 @@ import {
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { behindReason, commitsBehind, pullRequests } from "../host/merge.js";
-import { missingSignoff } from "../host/rules.js";
+import { missingLevelAgreement, missingSignoff } from "../host/rules.js";
 import { type HostRecord, isFinished, readHost } from "../host/state.js";
 import { isInside } from "../run/paths.js";
 import { selectRun } from "../run/select.js";
 import { projectPaths, validateId, withRunLock } from "../run/store.js";
 
 import { parseBatch } from "./batch.js";
+import { parseLevel } from "./level.js";
 
 export interface TaskAddOptions {
   run?: string;
@@ -41,6 +42,7 @@ export interface TaskSetOptions {
 export interface MarkOptions {
   run?: string;
   note?: string;
+  level?: string;
   /** GitHub issue numbers this run works on; repeatable. */
   issue?: string[];
   /** The requirement's title, shown on the tracking board. */
@@ -284,6 +286,8 @@ export async function taskSet(
 }
 
 function prepareMark(phase: string, options: MarkOptions): MarkedEvent {
+  const level =
+    options.level === undefined ? undefined : parseLevel(options.level);
   const parsed = phaseSchema.safeParse(phase);
   if (!parsed.success) {
     throw new Error(
@@ -299,6 +303,7 @@ function prepareMark(phase: string, options: MarkOptions): MarkedEvent {
     source: "host",
     type: "phase.marked",
     phase: next,
+    ...(level === undefined ? {} : { level }),
     ...(options.note?.trim() ? { note: options.note } : {}),
     ...(options.title !== undefined ? { title: options.title.trim() } : {}),
     ...(issues.length > 0 ? { issues } : {}),
@@ -309,10 +314,15 @@ function validateMark(
   event: MarkedEvent,
   host: HostRecord | null,
   events: readonly RunEvent[],
+  signoffPending = false,
 ): void {
+  if (host && event.level !== undefined) {
+    const reason = missingLevelAgreement(host, events, event.level);
+    if (reason) throw new Error(reason);
+  }
   const reason =
     event.phase === "build" && host
-      ? missingSignoff(host, events)
+      ? missingSignoff(signoffPending ? { user_answers: [] } : host, events)
       : event.phase === "merge"
         ? unreviewedFix(events)
         : undefined;
@@ -328,13 +338,18 @@ export async function mark(
   const { root } = await projectPaths(cwd);
   const run = selectRun(root, options.run);
   if (event.phase === "merge") await requireCurrentBase(root, run);
-  const host = event.phase === "build" ? await readHost(root, run) : null;
-  const events =
-    (event.phase === "build" && host) || event.phase === "merge"
-      ? await readEvents(root, run)
-      : [];
-  validateMark(event, host, events);
-  await appendEvent(root, run, event);
+  const record = async () => {
+    const host =
+      event.phase === "build" || event.level !== undefined
+        ? await readHost(root, run)
+        : null;
+    const events =
+      host || event.phase === "merge" ? await readEvents(root, run) : [];
+    validateMark(event, host, events);
+    await appendEvent(root, run, event);
+  };
+  if (event.level !== undefined) await withRunLock(root, record);
+  else await record();
   return `Run ${run} is in phase ${event.phase}.`;
 }
 
@@ -422,11 +437,14 @@ export async function taskBatch(
   }
   await withRunLock(root, async () => {
     const events = await readEvents(root, run);
-    let host = entries.some(
-      (entry) => entry.kind === "mark" && entry.phase === "build",
+    const host = entries.some(
+      (entry) =>
+        entry.kind === "mark" &&
+        (entry.phase === "build" || entry.options.level !== undefined),
     )
       ? await readHost(root, run)
       : null;
+    let signoffPending = false;
     const failedAdds = new Set<string>();
     for (const entry of entries) {
       if (entry.kind === "invalid") {
@@ -453,11 +471,10 @@ export async function taskBatch(
             break;
           case "mark":
             event = prepareMark(entry.phase, entry.options);
-            validateMark(event, host, events);
+            validateMark(event, host, events, signoffPending);
             if (event.phase === "merge" && mergeError) throw mergeError;
             // An existing answer cannot approve a sign-off begun by this batch.
-            if (event.phase === "signoff" && host)
-              host = { ...host, user_answers: [] };
+            if (event.phase === "signoff") signoffPending = true;
             break;
         }
         pending.push(event);

@@ -33,6 +33,7 @@ const rules: { rule: HygieneRule; listed: string[] }[] = [
       "dispatch-process.test.ts",
       "watch-process.test.ts",
       "events.test.ts",
+      "host-start.test.ts",
       "task-batch.test.ts",
       "cli.test.ts",
       "doctor.test.ts",

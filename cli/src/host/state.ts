@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { blockReasonSchema } from "../events/schema.js";
 import {
+  agentSummarySchema,
   atomicWrite,
   isValidId,
   readReplaced,
@@ -23,6 +24,23 @@ const hostStateSchema = z.enum([
   "stopped",
 ]);
 export type HostState = z.infer<typeof hostStateSchema>;
+
+const queuedCardSchema = z.object({
+  id: z.string(),
+  after: z.string(),
+  task: z.string(),
+  role: z.string(),
+  branch: z.string(),
+  promptFile: z.string(),
+  resume: z.string().optional(),
+  attachDiff: z.string().optional(),
+});
+export type QueuedCard = z.infer<typeof queuedCardSchema>;
+
+const queueBreakSchema = z.object({
+  reason: z.string(),
+  tasks: z.array(z.string()),
+});
 
 const hostRecordSchema = z.object({
   run: z.string(),
@@ -49,6 +67,22 @@ const hostRecordSchema = z.object({
   briefed: z.boolean(),
   /** Tell the host at its next turn that it was interrupted. */
   resumed: z.boolean(),
+  queue: z.array(queuedCardSchema).default([]),
+  chain_results: z.array(agentSummarySchema).default([]),
+  /** The current link, including the last one after the queue becomes empty. */
+  chain: z.string().nullable().default(null),
+  queue_break: queueBreakSchema.nullable().default(null),
+  /** News given to the current turn, committed as delivered only on success. */
+  turn_news: z
+    .object({
+      turn: z.number().int().positive(),
+      agents: z.array(z.string()),
+      queue_break: queueBreakSchema.nullable(),
+    })
+    .nullable()
+    .default(null),
+  /** Retried with a new session until its first turn succeeds. */
+  fresh: z.boolean().default(false),
   /** `agent#attempt` results a finished turn has received. */
   delivered: z.array(z.string()),
   /** Answers no finished turn has received yet. */

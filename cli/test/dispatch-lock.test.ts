@@ -10,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withDispatchLock, withRunLock } from "../src/run/store.js";
+import {
+  recoverSupervisorLocks,
+  withDispatchLock,
+  withRunLock,
+} from "../src/run/store.js";
 import { within } from "./helpers/timing.js";
 
 describe("the dispatch lock", () => {
@@ -63,6 +67,23 @@ describe("the dispatch lock", () => {
       `locked at ${lock}, but its owner (process ${pid}) has stopped. Remove that file, then retry.`,
     );
     await access(lock);
+  });
+
+  it("reclaims a dead supervisor's dispatch and state locks, while preserving live locks", async () => {
+    const { pid } = spawnSync(process.execPath, ["-e", ""], {
+      windowsHide: true,
+    });
+    const state = join(root, ".fenrir/runs/.state.lock");
+    await mkdir(state);
+    await writeFile(join(state, "owner"), `${pid}\n`);
+    await writeFile(lock, `${pid}\n`);
+    await recoverSupervisorLocks(root, process.pid);
+    await access(state);
+    await access(lock);
+    await recoverSupervisorLocks(root, pid);
+    await expect(access(state)).rejects.toThrow("ENOENT");
+    await expect(access(lock)).rejects.toThrow("ENOENT");
+    await withDispatchLock(root, () => withRunLock(root, async () => {}));
   });
 
   it.each([

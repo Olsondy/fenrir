@@ -78,6 +78,35 @@ async function cli(text: string | Buffer, args: string[] = []) {
 }
 
 describe("task batch", () => {
+  it("records levels through mark and batch without a managed host", async () => {
+    const first = await runCli(
+      ["mark", "plan", "--run", "example", "--level", "light"],
+      root,
+    );
+    expect(first).toMatchObject({ code: 0, stderr: "" });
+    expect((await cli("mark review --level full\nmark ci")).code).toBe(0);
+    expect(await readEvents(root, "example")).toMatchObject([
+      { type: "phase.marked", level: "light" },
+      { type: "phase.marked", level: "full" },
+      { type: "phase.marked", phase: "ci" },
+    ]);
+  });
+
+  it("rejects invalid levels without creating a run in either form", async () => {
+    const result = await runCli(
+      ["mark", "plan", "--run", "example", "--level", "lite"],
+      root,
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr.trim()).toBe(
+      'Invalid level "lite". Use light or full.',
+    );
+    await expect(
+      batch("mark plan --level light\nmark review --level lite"),
+    ).rejects.toThrow('Line 2: Invalid level "lite". Use light or full.');
+    await expect(access(join(root, ".fenrir/runs/example"))).rejects.toThrow();
+  });
+
   it("records a mixed batch with dependencies through the CLI's stdin", async () => {
     const result = await cli(
       [
@@ -432,7 +461,10 @@ describe("task batch", () => {
     for (const [kind, args] of [
       ["add", "a --title A --owner worker --after b"],
       ["set", "a rework --note Fix --by b --ref proof.txt"],
-      ["mark", "review --note Review --title Title --issue 64 --issue 65"],
+      [
+        "mark",
+        "review --note Review --title Title --issue 64 --issue 65 --level light",
+      ],
     ] as const) {
       const command = entryCommand(kind);
       command.parse(args.split(" "), { from: "user" });

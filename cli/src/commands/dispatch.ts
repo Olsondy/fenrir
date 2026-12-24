@@ -15,7 +15,8 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
-import { isFinished, readHost } from "../host/state.js";
+import { queueAfterReason } from "../host/rules.js";
+import { isFinished, readHost, turnAlive, writeHost } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
@@ -47,6 +48,12 @@ export interface DispatchOptions {
   task?: string;
   /** A base to diff against: status, commits and diff are appended to the prompt. */
   attachDiff?: string;
+  after?: string;
+}
+
+interface QueueStart {
+  id: string;
+  supervisor: string;
 }
 
 type Sent = NonNullable<
@@ -77,25 +84,7 @@ export async function ensureWorktree(
   branch: string,
 ): Promise<string> {
   const target = projectFile(join(root, ".worktree"), branch);
-  const { stdout } = await git(
-    "git",
-    ["worktree", "list", "--porcelain", "-z"],
-    {
-      cwd: root,
-    },
-  );
-  const entries = stdout.split("\0\0").map((entry) => entry.split("\0"));
-  const existing = entries.find(
-    (entry) =>
-      entry[0]?.startsWith("worktree ") &&
-      samePath(entry[0].slice("worktree ".length), target),
-  );
-  if (existing) {
-    if (!existing.includes(`branch refs/heads/${branch}`)) {
-      throw new Error(`Worktree ${target} is not on branch "${branch}".`);
-    }
-    return target;
-  }
+  if (await existingWorktree(root, branch)) return target;
   await mkdir(dirname(target), { recursive: true });
   if (!isInside(await realpath(root), await realpath(dirname(target)))) {
     throw new Error("Worktree path must stay inside the main checkout.");
@@ -120,6 +109,41 @@ export async function ensureWorktree(
     { cwd: root },
   );
   return target;
+}
+
+/** Checks an existing worktree without creating or checking out anything. */
+async function existingWorktree(
+  root: string,
+  branch: string,
+): Promise<boolean> {
+  const target = projectFile(join(root, ".worktree"), branch);
+  const { stdout } = await git(
+    "git",
+    ["worktree", "list", "--porcelain", "-z"],
+    {
+      cwd: root,
+    },
+  );
+  const entries = stdout.split("\0\0").map((entry) => entry.split("\0"));
+  const existing = entries.find(
+    (entry) =>
+      entry[0]?.startsWith("worktree ") &&
+      samePath(entry[0].slice("worktree ".length), target),
+  );
+  if (existing) {
+    if (!existing.includes(`branch refs/heads/${branch}`)) {
+      throw new Error(`Worktree ${target} is not on branch "${branch}".`);
+    }
+    return true;
+  }
+  const occupied = entries.find((entry) =>
+    entry.includes(`branch refs/heads/${branch}`),
+  );
+  if (occupied)
+    throw new Error(
+      `Branch "${branch}" is already checked out at ${occupied[0]?.slice("worktree ".length)}.`,
+    );
+  return false;
 }
 
 async function startWorker(task: WorkerTask): Promise<void> {
@@ -177,6 +201,7 @@ async function readDispatchState(
   options: DispatchOptions,
   kind: AgentRecord["kind"],
   worktree: string,
+  queued?: QueueStart,
 ): Promise<{
   run: RunRecord;
   previous: AgentRecord | undefined;
@@ -210,9 +235,52 @@ async function readDispatchState(
     throw new Error(
       `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
     );
-  if (previous && previous.worktree !== worktree)
+  if (previous && !samePath(previous.worktree, worktree))
     throw new Error("Resume requires the original worktree branch.");
-  await requireFreeBranch(root, id, options.branch);
+  const host = await readHost(root, id);
+  if (host?.turn_news && !turnAlive(host)) host.turn_news = null;
+  if (options.after !== undefined) {
+    if (!host || isFinished(host.state))
+      throw new Error(
+        "--after requires an open managed host. Dispatch after the previous agent has exited.",
+      );
+    if (!taskId)
+      throw new Error(
+        "--task is required with --after (or resume an agent with a task).",
+      );
+    const reason = queueAfterReason(
+      host,
+      run.agents,
+      { ...options, task: taskId, after: options.after },
+      worktree,
+    );
+    if (reason) throw new Error(reason);
+  } else if (queued) {
+    if (
+      !host ||
+      isFinished(host.state) ||
+      host.stop !== null ||
+      host.supervisor !== queued.supervisor ||
+      host.queue[0]?.id !== queued.id
+    )
+      throw new Error(
+        "The queued card is no longer available to this supervisor.",
+      );
+  } else if (
+    host?.queue.some(
+      (entry) =>
+        entry.task === taskId ||
+        (options.resume && entry.resume === options.resume),
+    )
+  ) {
+    throw new Error("This task or agent is already queued. Wait for its turn.");
+  }
+  await requireFreeBranch(
+    root,
+    id,
+    options.branch,
+    options.after !== undefined,
+  );
   return { run, previous, taskId };
 }
 
@@ -224,6 +292,7 @@ export async function requireFreeBranch(
   root: string,
   run: string,
   branch: string,
+  allowOwnAgent = false,
 ): Promise<void> {
   const worktree = projectFile(join(root, ".worktree"), branch);
   const runs = await readdir(join(root, ".fenrir", "runs"), {
@@ -245,6 +314,7 @@ export async function requireFreeBranch(
         `Run "${name}" has an open host on branch "${branch}". Choose another branch.`,
       );
     if (
+      !(allowOwnAgent && name === run) &&
       (await readRunOrEmpty(root, name)).agents.some(
         (agent) =>
           agent.status === "running" && samePath(agent.worktree, worktree),
@@ -259,11 +329,20 @@ export async function requireFreeBranch(
 export async function dispatch(
   options: DispatchOptions,
   cwd = process.cwd(),
+  queued?: QueueStart,
 ): Promise<string> {
   if (options.resume) validateId(options.resume);
   if (options.task) validateId(options.task, "task");
+  if (options.after !== undefined) validateId(options.after, "task");
   const { root } = await projectPaths(cwd);
   const id = selectRun(root, options.run);
+  if (options.after !== undefined) {
+    const host = await readHost(root, id);
+    if (!host || isFinished(host.state))
+      throw new Error(
+        "--after requires an open managed host. Dispatch after the previous agent has exited.",
+      );
+  }
   const config = await loadConfig(root);
   const role = Object.hasOwn(config.roles, options.role)
     ? config.roles[options.role]
@@ -290,8 +369,35 @@ export async function dispatch(
   const readState = async () => {
     // Again under the lock: `fenrir host start` may have taken the run meanwhile.
     await requireSignOff(root, id, options.role, config.plan_partner);
-    return readDispatchState(root, id, options, role.kind, worktree);
+    return readDispatchState(root, id, options, role.kind, worktree, queued);
   };
+  if (options.after !== undefined) {
+    const after = options.after;
+    return withDispatchLock(root, async () => {
+      await existingWorktree(root, options.branch);
+      return withRunLock(root, async () => {
+        const { taskId } = await readState();
+        if (!taskId) throw new Error("--task is required with --after.");
+        const host = await readHost(root, id);
+        if (!host) throw new Error("The managed host disappeared.");
+        host.queue.push({
+          id: randomUUID(),
+          after,
+          task: taskId,
+          role: options.role,
+          branch: options.branch,
+          promptFile: resolve(cwd, options.promptFile),
+          ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.attachDiff === undefined
+            ? {}
+            : { attachDiff: options.attachDiff }),
+        });
+        host.chain ??= after;
+        await writeHost(root, host);
+        return `Queued ${taskId} after ${options.after}.`;
+      });
+    });
+  }
   const record = async (attached: string): Promise<Prepared> => {
     const directory = runDirectory(root, id);
     const { run, previous, taskId } = await readState();
@@ -348,10 +454,11 @@ export async function dispatch(
           adapterOptions,
         )
       : adapter.buildInvocation(taskPrompt, adapterOptions);
-    if (previous) Object.assign(previous, agent);
-    else run.agents.push(agent);
-    await writeRun(root, run);
-    await writeCurrentRun(root, id);
+    if (previous) {
+      delete previous.queue_id;
+      delete previous.pending_dispatch;
+      Object.assign(previous, agent);
+    } else run.agents.push(agent);
     // The resumed vendor session reports some totals including earlier attempts.
     // Usage is observation: an unreadable event log only loses the baseline.
     const baseline = previous
@@ -361,7 +468,7 @@ export async function dispatch(
           agent.attempt ?? 1,
         )
       : undefined;
-    return {
+    const prepared: Prepared = {
       root,
       run: id,
       agent,
@@ -370,6 +477,29 @@ export async function dispatch(
       sent,
       ...(baseline ? { usageBaseline: baseline } : {}),
     };
+    if (queued) {
+      agent.queue_id = queued.id;
+      agent.pending_dispatch = {
+        command: invocation.argv,
+        ...(invocation.stdin === undefined ? {} : { stdin: invocation.stdin }),
+        ...(baseline ? { usageBaseline: baseline } : {}),
+        sent,
+        branch: options.branch,
+        resumed: Boolean(options.resume),
+      };
+      // A resume copied the record before its durable launch data was added.
+      if (previous) Object.assign(previous, agent);
+    }
+    await writeRun(root, run);
+    if (queued) {
+      const host = await readHost(root, id);
+      if (!host) throw new Error("The managed host disappeared.");
+      host.queue.shift();
+      host.chain = taskId;
+      await writeHost(root, host);
+    }
+    await writeCurrentRun(root, id);
+    return prepared;
   };
   const prepared = await withDispatchLock(root, async () => {
     await withRunLock(root, readState);
@@ -380,8 +510,13 @@ export async function dispatch(
         ? ""
         : `\n\n${await reviewInputs(worktree, options.attachDiff)}`;
     // The state may have changed meanwhile: `record` reads and checks it again.
-    return withRunLock(root, () => record(attached));
+    const prepared = await withRunLock(root, () => record(attached));
+    if (queued) await startQueuedAgent(root, id, prepared.agent);
+    return prepared;
   });
+  if (queued) {
+    return prepared.agent.name;
+  }
   const { sent, ...task } = prepared;
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
   let dispatched = false;
@@ -425,4 +560,78 @@ export async function dispatch(
     throw error;
   }
   return task.agent.name;
+}
+
+export async function recoverQueuedAgent(
+  root: string,
+  run: string,
+  agent: AgentRecord,
+  supervisor: string,
+): Promise<void> {
+  await withDispatchLock(root, async () => {
+    const host = await readHost(root, run);
+    if (
+      !host ||
+      host.stop !== null ||
+      isFinished(host.state) ||
+      host.supervisor !== supervisor
+    )
+      return;
+    const current = (await readRunOrEmpty(root, run)).agents.find(
+      (entry) => entry.name === agent.name,
+    );
+    if (current) await startQueuedAgent(root, run, current);
+  });
+}
+
+/** Replaying a committed launch is safe: the monitor claims the attempt before spawning. */
+export async function startQueuedAgent(
+  root: string,
+  run: string,
+  agent: AgentRecord,
+): Promise<void> {
+  const pending = agent.pending_dispatch;
+  if (!pending || agent.status !== "running" || agent.monitor_pid) return;
+  const attempt = { agent: agent.name, attempt: agent.attempt ?? 1 };
+  if (
+    !(await readEvents(root, run)).some(
+      (event) =>
+        event.type === "agent.dispatched" &&
+        event.agent === agent.name &&
+        event.attempt === attempt.attempt,
+    )
+  ) {
+    await appendEvent(root, run, {
+      source: "cli",
+      type: "agent.dispatched",
+      ...attempt,
+      role: agent.role,
+      kind: agent.kind,
+      branch: pending.branch,
+      task: agent.task ?? null,
+      resumed: pending.resumed,
+      sent: pending.sent,
+      ...(agent.model ? { model: agent.model } : {}),
+      ...(agent.effort ? { effort: agent.effort } : {}),
+    });
+  }
+  try {
+    await startWorker({
+      root,
+      run,
+      agent,
+      command: pending.command,
+      ...(pending.stdin === undefined ? {} : { stdin: pending.stdin }),
+      ...(pending.usageBaseline
+        ? { usageBaseline: pending.usageBaseline }
+        : {}),
+    });
+  } catch (error) {
+    await recordFailedStart(root, run, attempt);
+    await updateAgent(root, run, agent.name, {
+      status: "failed",
+      ended_at: new Date().toISOString(),
+    });
+    throw error;
+  }
 }

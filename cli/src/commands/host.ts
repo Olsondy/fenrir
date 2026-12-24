@@ -30,6 +30,7 @@ import { PROJECT_ENV, RUN_ENV, selectRun } from "../run/select.js";
 import {
   git,
   projectPaths,
+  recoverSupervisorLocks,
   runDirectory,
   validateId,
   withDispatchLock,
@@ -40,12 +41,14 @@ import {
   requireFreeBranch,
   validateBranch,
 } from "./dispatch.js";
+import { parseLevel } from "./level.js";
 
 export interface HostStartOptions {
   run: string;
   branch: string;
   promptFile: string;
   afterRun?: string;
+  level?: string;
 }
 
 /** What `fenrir host wait` prints: why the front has something to do. */
@@ -135,6 +138,8 @@ export async function hostStart(
   options: HostStartOptions,
   cwd = process.cwd(),
 ): Promise<string> {
+  const level =
+    options.level === undefined ? undefined : parseLevel(options.level);
   const root = await project(cwd);
   const run = selectRun(root, options.run);
   const config = await hostConfig(root);
@@ -187,6 +192,7 @@ export async function hostStart(
       type: "host.started",
       branch: options.branch,
       resumed: false,
+      ...(level === undefined ? {} : { level }),
     });
     await beat(root, run);
     await writeHost(root, {
@@ -202,10 +208,16 @@ export async function hostStart(
       turns: 0,
       turn_limit: config.max_turns,
       turn: null,
+      turn_news: null,
       probed: false,
       briefed: false,
       resumed: false,
       delivered: [],
+      queue: [],
+      chain_results: [],
+      chain: null,
+      queue_break: null,
+      fresh: false,
       answers: [],
       answered: [],
       user_answers: [],
@@ -240,6 +252,19 @@ async function managed(root: string, run: string): Promise<HostRecord> {
       `Run "${run}" has no managed host. Start one with fenrir host start.`,
     );
   return host;
+}
+
+async function recoverSupervisor(root: string, run: string): Promise<void> {
+  const content = await readFile(
+    join(runDirectory(root, run), "host.beat"),
+    "utf8",
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  const pid = Number(content);
+  if (Number.isSafeInteger(pid) && pid > 0)
+    await recoverSupervisorLocks(root, pid);
 }
 
 export async function hostCheck(
@@ -337,6 +362,7 @@ export async function hostResume(
   await managed(root, run);
   const id = newSupervisor();
   const alive = await supervisorAlive(root, run);
+  if (!alive) await recoverSupervisor(root, run);
   await updateHost(root, run, async (host) => {
     if (isFinished(host.state))
       throw new Error(`The host of run "${run}" is ${host.state}.`);
@@ -350,11 +376,14 @@ export async function hostResume(
       throw new Error(
         `The interrupted turn of run "${run}" still runs as process ${host.turn?.pid}. Wait until it ends, then retry.`,
       );
+    const interrupted =
+      host.turn !== null || host.resumed || host.reason === "turn-failed";
     host.state = "running";
     host.supervisor = id;
     host.turn = null;
+    host.turn_news = null;
     host.turn_limit = host.turns + config.max_turns;
-    host.resumed = host.briefed;
+    host.resumed = host.briefed && (host.chain === null || interrupted);
     host.answered = [];
     host.reminders = 0;
     host.denied = [];
@@ -381,11 +410,17 @@ export async function hostStop(
   const reason = options.reason.trim();
   if (!reason) throw new Error("Provide a non-empty --reason.");
   await managed(root, run);
-  await updateHost(root, run, (host) => {
-    if (isFinished(host.state))
-      throw new Error(`The host of run "${run}" is already ${host.state}.`);
-    host.stop = reason;
-  });
+  if (!(await supervisorAlive(root, run))) await recoverSupervisor(root, run);
+  await withDispatchLock(root, () =>
+    updateHost(root, run, (host) => {
+      if (isFinished(host.state))
+        throw new Error(`The host of run "${run}" is already ${host.state}.`);
+      host.stop = reason;
+      host.turn_news = null;
+      host.queue = [];
+      host.chain = null;
+    }),
+  );
   // A live supervisor ends its own turn; it alone knows the process is its own.
   while (
     (await managed(root, run)).supervisor !== null &&

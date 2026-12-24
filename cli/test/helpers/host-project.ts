@@ -83,10 +83,15 @@ export function setupHostProject() {
     git(...args: string[]) {
       return exec("git", args, { cwd: project.root, windowsHide: true });
     },
-    start(script: string) {
+    start(script: string, level?: "light" | "full") {
       vi.stubEnv("FENRIR_FAKE_HOST", script);
       return hostStart(
-        { run: "garden", branch: "feat/task", promptFile: "requirement.txt" },
+        {
+          run: "garden",
+          branch: "feat/task",
+          promptFile: "requirement.txt",
+          ...(level === undefined ? {} : { level }),
+        },
         project.root,
       );
     },
@@ -181,6 +186,11 @@ export function setupHostProject() {
   afterEach(async () => {
     const root = project.root;
     if (!root) return;
+    const gates = project.launchArgs
+      .find((arg) => arg.startsWith("--fake-card-gates="))
+      ?.slice("--fake-card-gates=".length);
+    if (gates)
+      for (const card of [1, 2, 3]) await writeFile(`${gates}-${card}`, "");
     project.root = "";
     vi.stubEnv(RUN_ENV, undefined);
     vi.stubEnv(PROJECT_ENV, undefined);

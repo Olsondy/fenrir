@@ -16,6 +16,7 @@ import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { agentKindSchema } from "../config/schema.js";
+import { tokenUsageSchema } from "../events/schema.js";
 import { isInside, nativePath } from "./paths.js";
 import { processExists } from "./process.js";
 
@@ -37,7 +38,7 @@ export function git(
   });
 }
 
-const agentSchema = z.object({
+export const agentSchema = z.object({
   name: z.string(),
   role: z.string(),
   kind: agentKindSchema,
@@ -60,6 +61,24 @@ const agentSchema = z.object({
   model: z.string().nullable().optional(),
   /** The configured effort; null when unknown, absent in older records. */
   effort: z.string().nullable().optional(),
+  /** Durable queue identity and launch data for a supervisor interrupted before monitor startup. */
+  queue_id: z.string().optional(),
+  pending_dispatch: z
+    .object({
+      command: z.array(z.string()),
+      stdin: z.string().optional(),
+      usageBaseline: tokenUsageSchema.optional(),
+      branch: z.string(),
+      resumed: z.boolean(),
+      sent: z.object({
+        file: z.string(),
+        excerpt: z.string(),
+        chars: z.number(),
+        start: z.number(),
+        end: z.number(),
+      }),
+    })
+    .optional(),
 });
 
 export const runSchema = z.object({
@@ -69,6 +88,19 @@ export const runSchema = z.object({
 
 export type AgentRecord = z.infer<typeof agentSchema>;
 export type RunRecord = z.infer<typeof runSchema>;
+
+/** Observable attempt details, excluding the private launch journal. */
+export const agentSummarySchema = agentSchema.omit({
+  queue_id: true,
+  pending_dispatch: true,
+});
+
+export function agentSummary(
+  agent: AgentRecord,
+): z.infer<typeof agentSummarySchema> {
+  const { queue_id: _queue, pending_dispatch: _pending, ...summary } = agent;
+  return summary;
+}
 
 export function validateId(id: string, label = "run or agent"): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) {
@@ -245,6 +277,7 @@ export async function withRunLock<T>(
     }
   }
   try {
+    await writeFile(join(lock, "owner"), `${process.pid}\n`, { mode: 0o600 });
     return await operation();
   } finally {
     await rm(lock, { recursive: true, force: true });
@@ -294,6 +327,28 @@ async function deadOwner(lock: string): Promise<number | null> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
+  }
+}
+
+/** A resumed supervisor may reclaim locks left by that same, dead supervisor. */
+export async function recoverSupervisorLocks(
+  root: string,
+  pid: number,
+): Promise<void> {
+  if (processExists(pid)) return;
+  const directory = join(root, ".fenrir", "runs");
+  const state = join(directory, ".state.lock");
+  for (const [owner, target, recursive] of [
+    [join(state, "owner"), state, true],
+    [
+      join(directory, ".dispatch.lock"),
+      join(directory, ".dispatch.lock"),
+      false,
+    ],
+  ] as const) {
+    if ((await deadOwner(owner)) !== pid || (await deadOwner(owner)) !== pid)
+      continue;
+    await retryTransient(() => rm(target, { recursive, force: true }));
   }
 }
 
@@ -393,9 +448,16 @@ export async function readRunOrEmpty(
 export async function writeRun(root: string, run: RunRecord): Promise<void> {
   const directory = runDirectory(root, run.id);
   await mkdir(directory, { recursive: true });
+  // The launch journal exists only until a monitor claims it or the attempt ends.
+  // Enforce this in every writer, including failed starts and watch recovery.
+  const agents = run.agents.map((agent) => {
+    if (agent.status === "running" && !agent.monitor_pid) return agent;
+    const { pending_dispatch: _pending, ...record } = agent;
+    return record;
+  });
   await atomicWrite(
     join(directory, "run.json"),
-    `${JSON.stringify(runSchema.parse(run), null, 2)}\n`,
+    `${JSON.stringify(runSchema.parse({ ...run, agents }), null, 2)}\n`,
   );
 }
 
