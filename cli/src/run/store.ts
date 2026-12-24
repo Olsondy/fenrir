@@ -302,7 +302,7 @@ async function publishOwner(
   }
 }
 
-async function createLock(
+export async function createLock(
   lock: string,
   options: { immutable?: boolean } = {},
 ): Promise<boolean> {
@@ -377,7 +377,10 @@ async function lockOwner(lock: string): Promise<LockOwner | null> {
  * its final owner check. A killed reclaimer is succeeded through its own token,
  * so it cannot strand recovery. Only recovery leaves these small records.
  */
-async function recoverDeadLock(lock: string, pid?: number): Promise<void> {
+export async function recoverDeadLock(
+  lock: string,
+  pid?: number,
+): Promise<void> {
   const owner = await lockOwner(lock);
   if (
     !owner ||

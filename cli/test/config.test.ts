@@ -33,6 +33,28 @@ function validConfig() {
 }
 
 const kinds: AgentKind[] = ["claude", "codex", "agy"];
+describe("board configuration", () => {
+  it("defaults auto_start with a missing or empty board section", () => {
+    expect(configSchema.parse(validConfig()).board).toEqual({
+      auto_start: true,
+    });
+    expect(configSchema.parse({ ...validConfig(), board: {} }).board).toEqual({
+      auto_start: true,
+    });
+    expect(
+      configSchema.parse({ ...validConfig(), board: { auto_start: false } })
+        .board.auto_start,
+    ).toBe(false);
+  });
+  it.each([{ auto_start: "false" }, { unknown: true }])(
+    "rejects invalid board settings %j",
+    (board) => {
+      expect(configSchema.safeParse({ ...validConfig(), board }).success).toBe(
+        false,
+      );
+    },
+  );
+});
 const codexOverrides = [
   (value: string) => ["-c", value],
   (value: string) => ["--config", value],
@@ -113,6 +135,7 @@ describe("effort configuration", () => {
         ]),
       ),
       host: { kind: "claude", launch_args: [], max_turns: 30, max_open: 1 },
+      board: { auto_start: true },
       verification: {},
       skills: { optional: [] },
       agents: {

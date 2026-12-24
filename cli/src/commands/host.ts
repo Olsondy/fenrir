@@ -2,6 +2,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
+import { type BrowserOpener, ensureBoard } from "../board/auto.js";
 import { detectRepo, runGh } from "../board/github.js";
 import { type HostConfig, loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
@@ -137,6 +138,7 @@ async function commit(root: string, ref: string): Promise<string> {
 export async function hostStart(
   options: HostStartOptions,
   cwd = process.cwd(),
+  opener?: BrowserOpener,
 ): Promise<string> {
   const level =
     options.level === undefined ? undefined : parseLevel(options.level);
@@ -242,7 +244,8 @@ export async function hostStart(
     await withRunLock(root, () => record(baseCommit, head));
   });
   await startSupervisor(root, run, id);
-  return `Started the host of run ${run}. Follow it with fenrir host wait --run ${run}.`;
+  const board = await ensureBoard(root, run, opener);
+  return `Started the host of run ${run}. Follow it with fenrir host wait --run ${run}.${board ? `\n${board}` : ""}`;
 }
 
 async function managed(root: string, run: string): Promise<HostRecord> {
@@ -355,6 +358,7 @@ export async function hostAnswer(
 export async function hostResume(
   options: { run: string },
   cwd = process.cwd(),
+  opener?: BrowserOpener,
 ): Promise<string> {
   const root = await project(cwd);
   const run = selectRun(root, options.run);
@@ -398,7 +402,8 @@ export async function hostResume(
     });
   });
   await startSupervisor(root, run, id);
-  return `Resumed the host of run ${run}.`;
+  const board = await ensureBoard(root, run, opener);
+  return `Resumed the host of run ${run}.${board ? `\n${board}` : ""}`;
 }
 
 export async function hostStop(

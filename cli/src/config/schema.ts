@@ -295,6 +295,9 @@ export const configSchema = z
       }),
     plan_partner: nonEmptyString,
     host: hostSchema.optional(),
+    board: z
+      .strictObject({ auto_start: z.boolean().default(true) })
+      .prefault({}),
     review: z.strictObject({
       role: nonEmptyString,
       max_cycles: z

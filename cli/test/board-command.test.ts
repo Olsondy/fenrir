@@ -58,11 +58,35 @@ async function open(
   cwd = root,
 ) {
   const result = await board(options, cwd, () => {});
+  if ("message" in result) throw new Error(result.message);
+  if (!result.server) throw new Error("Expected a new foreground board.");
   servers.push(result.server);
-  return result;
+  return { ...result, server: result.server };
 }
 
 describe("fenrir board command", () => {
+  it("reuses a board and rejects another explicit port", async () => {
+    const first = await open({ port: "0" });
+    const again = await board({ run: "r2" }, root);
+    expect(again).toEqual({ url: `${first.url}#run=r2` });
+    const port = first.server.port === 1 ? "2" : "1";
+    await expect(board({ port }, root)).rejects.toThrow("fenrir board --stop");
+  });
+
+  it.each(["run", "spec", "port", "out"])(
+    "rejects --stop with --%s",
+    async (key) => {
+      await expect(board({ stop: true, [key]: "1" }, root)).rejects.toThrow(
+        "--stop cannot be combined",
+      );
+    },
+  );
+
+  it("reports that there is no board to stop", async () => {
+    expect(await board({ stop: true }, root)).toEqual({
+      message: "No board is running for this project.",
+    });
+  });
   it("prints a loopback URL that opens the given run", async () => {
     const { server, url } = await open({ port: "0", run: "r1" });
     expect(url).toBe(`http://127.0.0.1:${server.port}/#run=r1`);

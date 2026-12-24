@@ -20,6 +20,8 @@ fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> --le
 
 `--after-run` gives the host the summary of a finished run it builds on.
 
+`host start` and `host resume` also start the project's board when none runs. Pass the `Board:` line of their output on to the user, or the line that says why it did not start; a board that did not start is no reason to stop. `fenrir board --stop` ends the board; run it only when the user asks.
+
 ## 2. During a run
 
 Run `fenrir host wait --run <id>` as a background job, one for each open run. With several open runs, start every question and report with the event's `title`, and give each answer only to the run that asked. The job ends with one JSON event:
