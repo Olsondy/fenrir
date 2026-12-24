@@ -58,6 +58,8 @@ const agentSchema = z.object({
   task: z.string().nullable().optional(),
   /** The role's configured model; null for the vendor default, absent in older records. */
   model: z.string().nullable().optional(),
+  /** The configured effort; null when unknown, absent in older records. */
+  effort: z.string().nullable().optional(),
 });
 
 export const runSchema = z.object({

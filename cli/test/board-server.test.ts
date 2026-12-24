@@ -19,20 +19,25 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
+import * as agy from "../src/adapters/agy.js";
+import * as boardConfig from "../src/board/config.js";
 import { readRoleConfig } from "../src/board/config.js";
-import type { TrackerSnapshot } from "../src/board/github.js";
+import { collectBoardSnapshot } from "../src/board/export.js";
+import { GitHubTracker, type TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
 import {
   type BoardServer,
+  type BoardServerOptions,
   BoardState,
   startBoardServer,
-  type TrackerSource,
 } from "../src/board/server.js";
 import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { BoardOverview, RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import { EFFORT_LEVELS } from "../src/config/schema.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
@@ -68,6 +73,293 @@ beforeEach(async () => {
 });
 
 describe("board config", () => {
+  it("returns no host without a host section and reads role effort settings", async () => {
+    expect(new BoardState(root, () => {}).rolesConfig.host).toBeNull();
+    const config = await readRoleConfig(root, new Map());
+    expect(config.status).toBe("ok");
+    expect(config.host).toBeNull();
+    expect(config.roles[0]).toMatchObject({
+      model: null,
+      effort: null,
+      efforts: EFFORT_LEVELS.codex,
+      effort_locked_by_launch_args: false,
+      locked_by_launch_args: false,
+    });
+  });
+
+  it("reads configured host and role values and distinguishes launch argument locks", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          model: "host-model",
+          effort: "high",
+          launch_args: [],
+        },
+        roles: {
+          codex: {
+            kind: "codex",
+            packet: "worker",
+            launch_args: ["-c", 'model_reasoning_effort="high"'],
+          },
+          agyArgs: {
+            kind: "agy",
+            packet: "worker",
+            launch_args: ["--model", "gemini-x-high"],
+          },
+          agyModel: { kind: "agy", packet: "worker", model: "gemini-x-high" },
+        },
+        plan_partner: "codex",
+        review: { role: "agyModel", max_cycles: 1 },
+      }),
+    );
+    const config = await readRoleConfig(
+      root,
+      new Map([["claude", ["host-used"]]]),
+    );
+    expect(config.status).toBe("ok");
+    expect(config.host).toEqual({
+      name: "host",
+      kind: "claude",
+      model: "host-model",
+      effort: "high",
+      efforts: EFFORT_LEVELS.claude,
+      candidates: [],
+      listed: [],
+      used: ["host-used"],
+      locked_by_launch_args: false,
+      effort_locked_by_launch_args: false,
+    });
+    expect(
+      config.roles.map(
+        ({
+          name,
+          model,
+          effort,
+          efforts,
+          locked_by_launch_args,
+          effort_locked_by_launch_args,
+        }) => ({
+          name,
+          model,
+          effort,
+          efforts,
+          locked_by_launch_args,
+          effort_locked_by_launch_args,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "codex",
+        model: null,
+        effort: "high",
+        efforts: EFFORT_LEVELS.codex,
+        locked_by_launch_args: false,
+        effort_locked_by_launch_args: true,
+      },
+      {
+        name: "agyArgs",
+        model: "gemini-x-high",
+        effort: "high",
+        efforts: EFFORT_LEVELS.agy,
+        locked_by_launch_args: true,
+        effort_locked_by_launch_args: true,
+      },
+      {
+        name: "agyModel",
+        model: "gemini-x-high",
+        effort: null,
+        efforts: EFFORT_LEVELS.agy,
+        locked_by_launch_args: false,
+        effort_locked_by_launch_args: false,
+      },
+    ]);
+  });
+
+  it("reads a managed host's model and effort from launch arguments", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          launch_args: ["--model", "host-args", "--effort", "low"],
+        },
+        roles: { worker: { kind: "codex", packet: "worker" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    expect((await readRoleConfig(root, new Map())).host).toMatchObject({
+      name: "host",
+      model: "host-args",
+      effort: "low",
+      locked_by_launch_args: true,
+      effort_locked_by_launch_args: true,
+    });
+  });
+
+  it.each([
+    { field: "model", lock: "locked_by_launch_args" },
+    { field: "effort", lock: "effort_locked_by_launch_args" },
+  ] as const)(
+    "shows missing and empty $field argument values as null and locked for roles and host",
+    async ({ field, lock }) => {
+      for (const launch_args of [
+        [`--${field}`],
+        [`--${field}`, ""],
+        [`--${field}=`],
+      ]) {
+        await writeFile(
+          join(root, ".fenrir/config.yaml"),
+          stringify({
+            roles: Object.fromEntries(
+              ["claude", "codex", "agy"].map((kind) => [
+                kind,
+                { kind, packet: "worker", launch_args },
+              ]),
+            ),
+            host: { kind: "claude", launch_args },
+            plan_partner: "codex",
+            review: { role: "claude", max_cycles: 1 },
+          }),
+        );
+        const config = await readRoleConfig(root, new Map());
+        expect(config.status).toBe("ok");
+        expect(config.roles).toHaveLength(3);
+        for (const entry of [...config.roles, config.host])
+          expect(entry).toMatchObject({
+            model: null,
+            effort: null,
+            locked_by_launch_args: false,
+            effort_locked_by_launch_args: false,
+            [lock]: true,
+          });
+      }
+    },
+  );
+
+  it("shows an empty quoted Codex effort override as null and locked", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        roles: {
+          worker: {
+            kind: "codex",
+            packet: "worker",
+            launch_args: ["-c", 'model_reasoning_effort=""'],
+          },
+        },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const config = await readRoleConfig(root, new Map());
+    expect(config.status).toBe("ok");
+    expect(config.roles[0]).toMatchObject({
+      effort: null,
+      effort_locked_by_launch_args: true,
+    });
+  });
+
+  it.each(["missing", "duplicate", "yaml", "schema", "aliases"])(
+    "returns a null host for a %s config",
+    async (state) => {
+      const path = join(root, ".fenrir/config.yaml");
+      if (state === "missing") await rm(path);
+      else if (state === "duplicate") {
+        await mkdir(join(root, ".agents"), { recursive: true });
+        await writeFile(
+          join(root, ".agents/fenrir.yaml"),
+          await readFile(path),
+        );
+      } else {
+        const text =
+          state === "yaml"
+            ? "host: ["
+            : state === "aliases"
+              ? "host: &a [*a]"
+              : "host: {}";
+        await writeFile(path, text);
+      }
+      const config = await readRoleConfig(root, new Map());
+      expect(config.status).toBe(state === "missing" ? "missing" : "invalid");
+      expect(config.host).toBeNull();
+    },
+  );
+
+  it("keeps current config effort out of old lanes and includes all host models in live and exported data", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          model: "host-current",
+          effort: "high",
+          launch_args: [],
+        },
+        roles: { worker: { kind: "claude", packet: "worker", effort: "max" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const events = [
+      {
+        source: "cli",
+        type: "host.turn_started",
+        turn: 1,
+        model: "host-old",
+        effort: "low",
+      },
+      {
+        source: "cli",
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        model: "host-reported",
+      },
+      {
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "builder",
+        attempt: 1,
+        role: "worker",
+        kind: "claude",
+        branch: "feat/example",
+        task: null,
+        resumed: false,
+        model: "worker-used",
+      },
+      { source: "cli", type: "host.turn_started", turn: 2, model: "host-new" },
+    ];
+    await appendFile(
+      eventsFile(root, "r1"),
+      `${events
+        .map((event, index) =>
+          JSON.stringify({
+            ...event,
+            run: "r1",
+            at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+          }),
+        )
+        .join("\n")}\n`,
+    );
+    const state = new BoardState(root, () => {});
+    await state.poll();
+    expect(state.rolesConfig.roles[0]?.effort).toBe("max");
+    expect(state.detail("r1")?.lanes[0]?.effort).toBeNull();
+    const expected = ["host-new", "worker-used", "host-reported", "host-old"];
+    expect(state.rolesConfig.host?.used).toEqual(expected);
+    expect(state.rolesConfig.roles[0]?.used).toEqual(expected);
+    expect(state.detail("r1")?.summary.host).toMatchObject({
+      model: "host-new",
+      effort: null,
+    });
+    const exported = await collectBoardSnapshot({ root, tracker: null });
+    expect(exported.overview.roles_config.host?.used).toEqual(expected);
+    expect(exported.runs.r1?.lanes[0]?.effort).toBeNull();
+  });
+
   it("reports a directory config as invalid", async () => {
     await rm(join(root, ".fenrir/config.yaml"));
     await mkdir(join(root, ".fenrir/config.yaml"));
@@ -75,6 +367,7 @@ describe("board config", () => {
     expect(config.status).toBe("invalid");
     expect(config.path).toBe(".fenrir/config.yaml");
     expect(config.error).toBeTruthy();
+    expect(config.host).toBeNull();
   });
 });
 
@@ -113,30 +406,338 @@ describe("message route", () => {
 afterEach(async () => {
   await board?.close();
   board = undefined;
+  vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
 
 afterAll(async () => template.dispose());
 
-async function start(
-  extra: {
-    port?: number;
-    strictPort?: boolean;
-    keepaliveMs?: number;
-    tracker?: TrackerSource | null;
-    trackerPollMs?: number;
-    pollMs?: number;
-  } = {},
-) {
+async function start(extra: Partial<BoardServerOptions> = {}) {
   board = await startBoardServer({
     root,
     port: 0,
     strictPort: true,
     pollMs: within(0.005),
+    listModels: null,
+    tracker: null,
     ...extra,
   });
   return board;
 }
+
+describe("board vendor model lists", () => {
+  async function configure(command = "agy") {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        agents: {
+          agy: { command, models: ["configured", "configured"] },
+          codex: { command: "unused-codex" },
+          claude: { command: "unused-claude" },
+        },
+        roles: {
+          planner: { kind: "agy", packet: "plan-partner" },
+          designer: { kind: "agy", packet: "worker" },
+          worker: { kind: "codex", packet: "worker" },
+          reviewer: { kind: "claude", packet: "reviewer" },
+        },
+        plan_partner: "planner",
+        review: { role: "reviewer", max_cycles: 1 },
+      }),
+    );
+  }
+
+  const overview = async (): Promise<BoardOverview> =>
+    JSON.parse((await get("/api/overview")).body);
+
+  it("keeps candidate, listed and used groups disjoint in their original order", async () => {
+    await configure();
+    const config = await readRoleConfig(
+      root,
+      new Map([
+        ["agy", ["listed-b", "used-b", "configured", "used-a", "used-b"]],
+      ]),
+      (kind) =>
+        kind === "agy"
+          ? ["listed-b", "configured", "listed-a", "listed-b"]
+          : [],
+    );
+    expect(config.roles[0]).toMatchObject({
+      candidates: ["configured"],
+      listed: ["listed-b", "listed-a"],
+      used: ["used-b", "used-a"],
+    });
+    expect(config.roles.find((role) => role.kind === "codex")?.listed).toEqual(
+      [],
+    );
+  });
+
+  it("answers overview and starts while a vendor never finishes", async () => {
+    await configure();
+    const listModels = vi.fn(() => new Promise<string[]>(() => {}));
+    await start({ listModels });
+    expect((await get("/api/overview")).status).toBe(200);
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    expect(listModels).toHaveBeenCalledExactlyOnceWith("agy", "agy");
+  });
+
+  it.each(["none", "before", "after"] as const)(
+    "pushes the completed list to an open page without waiting for a poll (tracker push: %s)",
+    async (trackerPush) => {
+      await configure();
+      let finish: (models: string[]) => void = () => {};
+      let finishTracker: () => void = () => {};
+      const trackerResult = new Promise<TrackerSnapshot>((resolve) => {
+        finishTracker = () =>
+          resolve({
+            status: {
+              state: "not-github",
+              repo: null,
+              synced_at: null,
+              error: null,
+            },
+            specs: [],
+            loose: [],
+            issues: [],
+            details: new Map(),
+          });
+      });
+      const pollMs = within(0.9);
+      await start({
+        pollMs,
+        tracker: trackerPush === "none" ? null : { poll: () => trackerResult },
+        listModels: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      });
+      const started = performance.now();
+      const seen = await events("/api/events", (name, data) => {
+        if (name !== "overview") return false;
+        const snapshot = JSON.parse(data) as BoardOverview;
+        const trackerPending = snapshot.tracker.state === "loading";
+        if (trackerPush === "before" && trackerPending) {
+          finishTracker();
+          return false;
+        }
+        if (snapshot.roles_config.roles[0]?.listed.length === 0) {
+          finish(["listed-b", "configured", "listed-a", "listed-b"]);
+          return false;
+        }
+        if (trackerPush === "after" && trackerPending) {
+          finishTracker();
+          return false;
+        }
+        return true;
+      });
+      // The stream's deadline is shorter than the poll interval: a poll cannot deliver the list.
+      expect(performance.now() - started).toBeLessThan(pollMs);
+      const overviews = seen
+        .filter((entry) => entry.name === "overview")
+        .map((entry) => JSON.parse(entry.data) as BoardOverview);
+      const listIndex = overviews.findIndex(
+        (snapshot) => (snapshot.roles_config.roles[0]?.listed.length ?? 0) > 0,
+      );
+      expect(listIndex).toBeGreaterThan(0);
+      expect(overviews[0]?.roles_config.roles[0]?.listed).toEqual([]);
+      expect(
+        overviews[listIndex]?.roles_config.roles
+          .filter((role) => role.kind === "agy")
+          .map((role) => role.listed),
+      ).toEqual([
+        ["listed-b", "listed-a"],
+        ["listed-b", "listed-a"],
+      ]);
+      const trackerIndex = overviews.findIndex(
+        (snapshot) => snapshot.tracker.state === "not-github",
+      );
+      if (trackerPush === "before") {
+        expect(trackerIndex).toBeGreaterThan(0);
+        expect(trackerIndex).toBeLessThan(listIndex);
+      } else if (trackerPush === "after") {
+        expect(trackerIndex).toBeGreaterThan(listIndex);
+      }
+    },
+  );
+
+  it("lists once per kind and command, resolves relative paths and ignores stale completions", async () => {
+    const firstCommand = join(".", "bin", "first");
+    const secondCommand = join(".", "bin", "second");
+    await configure(firstCommand);
+    let finishFirst: (models: string[]) => void = () => {};
+    const listModels = vi.fn((_kind, command: string) =>
+      command === join(root, "bin", "first")
+        ? new Promise<string[]>((resolve) => {
+            finishFirst = resolve;
+          })
+        : Promise.resolve(["second-model"]),
+    );
+    await start({ listModels, pollMs: within(0.001) });
+    expect(listModels).toHaveBeenCalledExactlyOnceWith(
+      "agy",
+      join(root, "bin", "first"),
+    );
+    await sleep(within(0.004));
+    expect(listModels).toHaveBeenCalledTimes(1);
+    await configure(secondCommand);
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "second-model",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    finishFirst(["stale-model"]);
+    await sleep(within(0.004));
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+      "second-model",
+    ]);
+    expect(listModels.mock.calls).toEqual([
+      ["agy", join(root, "bin", "first")],
+      ["agy", join(root, "bin", "second")],
+    ]);
+  });
+
+  it("uses the adapter by default with the project cwd", async () => {
+    await configure("./bin/vendor");
+    const listModels = vi.fn(async () => ["adapter-model"]);
+    const actual = agy.createAgyAdapter;
+    const factory = vi
+      .spyOn(agy, "createAgyAdapter")
+      .mockImplementation((command) => ({
+        ...actual(command),
+        listModels,
+      }));
+    const { listModels: _disabled, ...options } = {
+      root,
+      port: 0,
+      tracker: null,
+      listModels: null,
+    };
+    board = await startBoardServer(options);
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "adapter-model",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    expect(factory).toHaveBeenCalledWith(join(root, "bin", "vendor"));
+    expect(listModels).toHaveBeenCalledExactlyOnceWith(root);
+  });
+
+  it.each(["unused", "missing", "invalid", "disabled"])(
+    "does not list for %s configuration",
+    async (mode) => {
+      await configure();
+      if (mode === "missing") await rm(join(root, ".fenrir/config.yaml"));
+      if (mode === "invalid")
+        await writeFile(join(root, ".fenrir/config.yaml"), "roles: [");
+      if (mode === "unused") {
+        const path = join(root, ".fenrir/config.yaml");
+        const config = parse(await readFile(path, "utf8"));
+        delete config.roles.planner;
+        delete config.roles.designer;
+        config.plan_partner = "worker";
+        await writeFile(path, stringify(config));
+      }
+      const listModels = vi.fn(async () => ["unexpected"]);
+      await start({ listModels: mode === "disabled" ? null : listModels });
+      expect((await get("/api/overview")).status).toBe(200);
+      expect(listModels).not.toHaveBeenCalled();
+    },
+  );
+
+  it("warns once on failure and retries no earlier than ten minutes later", async () => {
+    await configure();
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const onWarning = vi.fn();
+    const listModels = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("listing unavailable"))
+      .mockResolvedValue(["recovered"]);
+    await start({ listModels, onWarning, pollMs: within(0.001) });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(1), {
+      timeout: within(0.3),
+    });
+    expect(onWarning.mock.calls[0]?.[0]).toContain("listing unavailable");
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    now += 10 * 60_000 - 1;
+    await sleep(within(0.004));
+    expect(listModels).toHaveBeenCalledTimes(1);
+    now += 1;
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "recovered",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    expect(listModels).toHaveBeenCalledTimes(2);
+    expect(onWarning).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches synchronous listing errors and rejects invalid vendor output", async () => {
+    await configure();
+    const onWarning = vi.fn();
+    await start({
+      listModels: () => {
+        throw new Error("sync failure");
+      },
+      onWarning,
+    });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(1), {
+      timeout: within(0.3),
+    });
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    await board?.close();
+    await start({ listModels: async () => ["-invalid"], onWarning });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(2), {
+      timeout: within(0.3),
+    });
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+  });
+
+  it("starts no vendor CLI for a static export", async () => {
+    await configure();
+    const factory = vi.spyOn(agy, "createAgyAdapter").mockImplementation(() => {
+      throw new Error("Static exports must not start a vendor CLI.");
+    });
+    const snapshot = await collectBoardSnapshot({ root, tracker: null });
+    expect(snapshot.overview.roles_config.roles[0]?.listed).toEqual([]);
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it.each(["resolve", "reject"])(
+    "ignores a listing that %ss after close",
+    async (outcome) => {
+      await configure();
+      let finish: () => void = () => {};
+      const onWarning = vi.fn();
+      await start({
+        onWarning,
+        listModels: () =>
+          new Promise<string[]>((resolve, reject) => {
+            finish = () =>
+              outcome === "resolve"
+                ? resolve(["late"])
+                : reject(new Error("late"));
+          }),
+      });
+      await board?.close();
+      board = undefined;
+      const reads = vi.spyOn(boardConfig, "readRoleConfig");
+      finish();
+      await sleep(within(0.001));
+      expect(reads).not.toHaveBeenCalled();
+      expect(onWarning).not.toHaveBeenCalled();
+    },
+  );
+});
 
 function get(path: string, options: { method?: string; host?: string } = {}) {
   const server = board as BoardServer;
@@ -231,7 +832,7 @@ function events(
   });
 }
 
-/** A model write as the page sends it; `headers` overrides or removes (null) the page's headers. */
+/** A config write as the page sends it; headers override or remove (null) the page's headers. */
 function patch(
   path: string,
   body: string,
@@ -276,8 +877,8 @@ function patch(
 
 let token = "";
 /** Starts the board and reads the token and revision the page would use. */
-async function startWritable() {
-  await start();
+async function startWritable(extra: Parameters<typeof start>[0] = {}) {
+  await start(extra);
   token =
     /<meta name="fenrir-write-token" content="([0-9a-f]+)">/.exec(
       (await get("/")).body,
@@ -433,18 +1034,44 @@ describe("board specs", () => {
     }
   });
 
-  it("keeps runs working without a tracker", async () => {
-    await start({ tracker: null });
+  it("keeps runs working without a tracker by default", async () => {
+    const poll = vi
+      .spyOn(GitHubTracker.prototype, "poll")
+      .mockImplementation(fakeTracker().poll);
+    await start();
     const seen = await events("/api/events?run=r1", (name) => name === "run");
     const overview = JSON.parse(seen[0]?.data ?? "{}");
     expect(overview.runs.map((r: { id: string }) => r.id)).toEqual(["r1"]);
     expect(overview.specs).toEqual([]);
+    await sleep(within(0.001));
+    expect(poll).not.toHaveBeenCalled();
   });
 });
 
-describe("board model write", () => {
+describe.each([
+  ["role", "/api/config/roles/worker"],
+  ["host", "/api/config/host"],
+] as const)("board config write: %s", (target, path) => {
   const config = () => readFile(join(root, ".fenrir/config.yaml"), "utf8");
-  const path = "/api/config/roles/worker/model";
+  const configBytes = () => readFile(join(root, ".fenrir/config.yaml"));
+  const entry = (overview: BoardOverview) =>
+    target === "host"
+      ? overview.roles_config.host
+      : overview.roles_config.roles[0];
+  const handEdited = async () =>
+    (await config()).replace(
+      target === "host" ? "kind: claude" : "kind: codex",
+      target === "host"
+        ? "kind: claude\n  model: by-hand"
+        : "kind: codex\n    model: by-hand",
+    );
+
+  beforeEach(async () => {
+    await appendFile(
+      join(root, ".fenrir/config.yaml"),
+      "host:\n  kind: claude\n  launch_args: []\n",
+    );
+  });
 
   it("embeds a token in the live page and none in a snapshot", async () => {
     await startWritable();
@@ -459,7 +1086,7 @@ describe("board model write", () => {
     ).not.toContain('<meta name="fenrir-write-token"');
   });
 
-  it("sets and clears a role's model, and tells open pages", async () => {
+  it("sets and clears a model, and tells open pages", async () => {
     const rev = await startWritable();
     const seen = events(
       "/api/events",
@@ -470,8 +1097,8 @@ describe("board model write", () => {
       JSON.stringify({ model: "model-x", revision: rev }),
     );
     expect(set.status).toBe(200);
-    expect(JSON.parse(set.body).roles_config.roles[0]).toMatchObject({
-      name: "worker",
+    expect(entry(JSON.parse(set.body))).toMatchObject({
+      name: target === "host" ? "host" : "worker",
       model: "model-x",
     });
     expect(await config()).toContain("model: model-x");
@@ -485,40 +1112,197 @@ describe("board model write", () => {
     expect(await config()).not.toContain("model:");
   });
 
-  it("refuses every request that is not the page's own, and changes nothing", async () => {
+  it("sets, changes and clears both fields together, and tells open pages", async () => {
+    await startWritable({ pollMs: within(0.9) });
+    for (const change of [
+      { model: "model-x", effort: "high" },
+      { model: "model-y", effort: "low" },
+      { model: null, effort: null },
+    ]) {
+      const rev = await revision();
+      const pages = Array.from({ length: 2 }, () => {
+        let connected = () => {};
+        const ready = new Promise<void>((resolve) => {
+          connected = resolve;
+        });
+        const seen = events("/api/events", (name, data) => {
+          if (name !== "overview") return false;
+          const overview = JSON.parse(data) as BoardOverview;
+          if (overview.roles_config.revision === rev) {
+            connected();
+            return false;
+          }
+          expect(entry(overview)).toMatchObject(change);
+          return true;
+        });
+        return { ready, seen };
+      });
+      await Promise.all(pages.map((page) => page.ready));
+      const result = await patch(
+        path,
+        JSON.stringify({ ...change, revision: rev }),
+      );
+      expect(result.status).toBe(200);
+      expect(Object.keys(JSON.parse(result.body))).toEqual(["roles_config"]);
+      expect(entry(JSON.parse(result.body))).toMatchObject(change);
+      await Promise.all(pages.map((page) => page.seen));
+      for (const key of ["model", "effort"] as const) {
+        if (change[key] === null)
+          expect(await config()).not.toContain(`${key}:`);
+        else expect(await config()).toContain(`${key}: ${change[key]}`);
+      }
+    }
+  });
+
+  it("changes each field independently and treats blank strings as null", async () => {
+    await startWritable();
+    for (const [change, expected] of [
+      [{ model: "model-x" }, { model: "model-x", effort: null }],
+      [{ effort: "high" }, { model: "model-x", effort: "high" }],
+      [{ model: "  " }, { model: null, effort: "high" }],
+      [{ effort: "\t\n" }, { model: null, effort: null }],
+    ] as const) {
+      const result = await patch(
+        path,
+        JSON.stringify({ ...change, revision: await revision() }),
+      );
+      expect(result.status).toBe(200);
+      expect(entry(JSON.parse(result.body))).toMatchObject(expected);
+    }
+  });
+
+  it("allows one concurrent write per revision and refuses the other with fresh config", async () => {
     const rev = await startWritable();
-    const before = await config();
+    const responses = await Promise.all([
+      patch(
+        path,
+        JSON.stringify({ model: "model-a", effort: "high", revision: rev }),
+      ),
+      patch(
+        path,
+        JSON.stringify({ model: "model-b", effort: "low", revision: rev }),
+      ),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 409,
+    ]);
+    const saved = JSON.parse(
+      responses.find((response) => response.status === 200)?.body ?? "{}",
+    );
+    const conflict = JSON.parse(
+      responses.find((response) => response.status === 409)?.body ?? "{}",
+    );
+    expect(conflict).toMatchObject({
+      code: "configConflict",
+      roles_config: saved.roles_config,
+    });
+    expect(entry(JSON.parse((await get("/api/overview")).body))).toEqual(
+      entry(saved),
+    );
+    expect(await config()).toContain(`model: ${entry(saved)?.model}`);
+    expect(await config()).toContain(`effort: ${entry(saved)?.effort}`);
+  });
+
+  it("rejects every other PATCH path and never writes through other methods", async () => {
+    const rev = await startWritable();
+    const before = await configBytes();
+    const body = JSON.stringify({
+      model: "model-x",
+      effort: "high",
+      revision: rev,
+    });
+    for (const other of [
+      "/",
+      "/api/overview",
+      "/api/events",
+      "/api/runs/r1",
+      "/api/config",
+      "/api/config/roles",
+      "/api/config/roles/worker/model",
+      "/api/config/roles/worker/effort",
+      "/api/config/roles/worker/",
+      "/api/config/host/",
+      "/api/config/host/model",
+    ]) {
+      expect((await patch(other, body)).status).toBe(405);
+      expect(await configBytes()).toEqual(before);
+    }
+    for (const method of ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"]) {
+      expect((await get(path, { method })).status).toBe(
+        method === "GET" || method === "HEAD" ? 404 : 405,
+      );
+      expect(await configBytes()).toEqual(before);
+    }
+  });
+
+  it("refuses every invalid request on each route without changing any bytes", async () => {
+    const rev = await startWritable();
+    const before = await configBytes();
     const body = JSON.stringify({ model: "model-x", revision: rev });
-    const cases: [number, Promise<{ status: number }>][] = [
-      [403, patch(path, body, { Origin: null })],
-      [403, patch(path, body, { Origin: "http://evil.example" })],
-      [403, patch(path, body, { "X-Fenrir-Token": null })],
-      [403, patch(path, body, { "X-Fenrir-Token": "0".repeat(64) })],
-      [403, patch(path, body, { Host: "evil.example:80" })],
-      [415, patch(path, body, { "Content-Type": "text/plain" })],
+    const cases: [number, string, Record<string, string | null>?][] = [
+      [403, body, { Origin: null }],
+      [403, body, { Origin: "http://evil.example" }],
+      [403, body, { "X-Fenrir-Token": null }],
+      [403, body, { "X-Fenrir-Token": "0".repeat(64) }],
+      [403, body, { Host: "evil.example:80" }],
+      [415, body, { "Content-Type": "text/plain" }],
+      [413, JSON.stringify({ model: "m".repeat(5000), revision: rev })],
       [
         413,
-        patch(path, JSON.stringify({ model: "m".repeat(5000), revision: rev })),
+        JSON.stringify({ effort: "m".repeat(5000), revision: rev }),
+        { "Transfer-Encoding": "chunked" },
       ],
-      [400, patch(path, "{not json")],
-      [400, patch(path, JSON.stringify({ model: 1, revision: rev }))],
-      [400, patch("/api/config/roles/%E0%A4%A/model", body)],
-      [404, patch("/api/config/roles/nobody/model", body)],
-      [404, patch("/api/config/roles/toString/model", body)],
-      [422, patch(path, JSON.stringify({ model: "-m", revision: rev }))],
+      [400, "{not json"],
+      ...[null, [], "text", 1, true].map((value): [number, string] => [
+        400,
+        JSON.stringify(value),
+      ]),
+      ...[1, true, [], {}].flatMap((value): [number, string][] => [
+        [400, JSON.stringify({ model: value, revision: rev })],
+        [400, JSON.stringify({ effort: value, revision: rev })],
+      ]),
+      [400, JSON.stringify({ model: "model-x" })],
+      [400, JSON.stringify({ effort: "high", revision: null })],
+      [400, JSON.stringify({ model: null, revision: 1 })],
+      [400, JSON.stringify({ revision: rev })],
+      [400, JSON.stringify({ model: null, extra: null, revision: rev })],
+      [400, JSON.stringify({ model: null, constructor: {}, revision: rev })],
+      [400, `{ "model": null, "__proto__": {}, "revision": "${rev}" }`],
+      [422, JSON.stringify({ model: "-m", revision: rev })],
+      [422, JSON.stringify({ model: "a\u0007b", revision: rev })],
+      [422, JSON.stringify({ effort: "HIGH", revision: rev })],
+      [
+        422,
+        JSON.stringify({ model: "model-x", effort: "high\n", revision: rev }),
+      ],
       [
         409,
-        patch(
-          path,
-          JSON.stringify({ model: "model-x", revision: "0".repeat(64) }),
-        ),
+        JSON.stringify({
+          model: "model-x",
+          effort: "high",
+          revision: "0".repeat(64),
+        }),
       ],
-      [405, patch("/api/overview", body)],
     ];
-    for (const [status, response] of cases)
-      expect((await response).status).toBe(status);
-    expect(await config()).toBe(before);
-    // The board still answers after every refusal.
+    for (const [status, text, headers] of cases) {
+      const response = await patch(path, text, headers);
+      expect(response.status, text).toBe(status);
+      expect(await configBytes()).toEqual(before);
+      if (status === 409)
+        expect(JSON.parse(response.body)).toMatchObject({
+          code: "configConflict",
+          roles_config: { status: "ok", revision: rev },
+        });
+    }
+    for (const [status, other] of [
+      [400, "/api/config/roles/%E0%A4%A"],
+      [404, "/api/config/roles/nobody"],
+      [404, "/api/config/roles/toString"],
+      [405, "/api/overview"],
+    ] as const) {
+      expect((await patch(other, body)).status).toBe(status);
+      expect(await configBytes()).toEqual(before);
+    }
     expect((await get("/api/overview")).status).toBe(200);
   });
 
@@ -528,22 +1312,19 @@ describe("board model write", () => {
       "/api/events",
       (name, data) => name === "overview" && data.includes('"model":"by-hand"'),
     );
-    await writeFile(
-      join(root, ".fenrir/config.yaml"),
-      (await config()).replace(
-        "kind: codex",
-        "kind: codex\n    model: by-hand",
-      ),
-    );
+    await writeFile(join(root, ".fenrir/config.yaml"), await handEdited());
     await seen;
+    const before = await configBytes();
     const conflict = await patch(
       path,
       JSON.stringify({ model: "model-x", revision: rev }),
     );
     expect(conflict.status).toBe(409);
-    expect(JSON.parse(conflict.body).roles_config.roles[0].model).toBe(
-      "by-hand",
+    expect(entry(JSON.parse(conflict.body))?.model).toBe("by-hand");
+    expect(JSON.parse(conflict.body).roles_config.revision).toBe(
+      await revision(),
     );
+    expect(await configBytes()).toEqual(before);
   });
 
   it("tells every open page about a conflict, even before the next poll", async () => {
@@ -554,29 +1335,27 @@ describe("board model write", () => {
         (await get("/")).body,
       )?.[1] ?? "";
     const rev = await revision();
-    await writeFile(
-      join(root, ".fenrir/config.yaml"),
-      (await config()).replace(
-        "kind: codex",
-        "kind: codex\n    model: by-hand",
-      ),
-    );
+    await writeFile(join(root, ".fenrir/config.yaml"), await handEdited());
     const seen = events(
       "/api/events",
       (name, data) => name === "overview" && data.includes('"model":"by-hand"'),
     );
+    const before = await configBytes();
     const conflict = await patch(
       path,
       JSON.stringify({ model: "model-x", revision: rev }),
     );
     expect(conflict.status).toBe(409);
+    expect(await configBytes()).toEqual(before);
     await seen;
   });
 
   it("writes a trimmed name, and shows an alias bomb as an invalid file", async () => {
     const rev = await startWritable();
     await patch(path, JSON.stringify({ model: "  model-x  ", revision: rev }));
-    expect(await config()).toContain("    model: model-x\n");
+    expect(await config()).toContain(
+      target === "host" ? "  model: model-x\n" : "    model: model-x\n",
+    );
     await board?.close();
     board = undefined;
     await writeFile(
@@ -599,6 +1378,104 @@ d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
     await board?.close();
     board = undefined;
     expect(await listing(join(root, ".fenrir/runs"))).toEqual(runs);
+  });
+});
+
+describe("board config targets", () => {
+  it("refuses a missing managed host without creating it or changing any bytes", async () => {
+    const rev = await startWritable();
+    const file = join(root, ".fenrir/config.yaml");
+    const before = await readFile(file);
+    for (const change of [
+      { model: "model-x" },
+      { effort: "high" },
+      { model: null, effort: null },
+    ]) {
+      const response = await patch(
+        "/api/config/host",
+        JSON.stringify({ ...change, revision: rev }),
+      );
+      expect(response.status).toBe(404);
+      expect(JSON.parse(response.body)).toMatchObject({
+        code: "hostMissing",
+        roles_config: { host: null },
+      });
+      expect(await readFile(file)).toEqual(before);
+    }
+  });
+
+  it("writes roles named host and escaped slash names without writing the managed host", async () => {
+    const roleConfig = { kind: "codex", packet: "worker" };
+    const input = {
+      host: { kind: "claude", model: "host-original", launch_args: [] },
+      roles: {
+        worker: { ...roleConfig },
+        host: { ...roleConfig },
+        "plan/partner": { ...roleConfig },
+      },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    };
+    const file = join(root, ".fenrir/config.yaml");
+    await writeFile(file, stringify(input));
+    await startWritable();
+    for (const role of ["host", "plan/partner"] as const) {
+      const before = parse(await readFile(file, "utf8"));
+      const response = await patch(
+        `/api/config/roles/${encodeURIComponent(role)}`,
+        JSON.stringify({
+          model: "role-model",
+          effort: "high",
+          revision: await revision(),
+        }),
+      );
+      expect(response.status, response.body).toBe(200);
+      expect(
+        JSON.parse(response.body).roles_config.roles.find(
+          (entry: { name: string }) => entry.name === role,
+        ),
+      ).toMatchObject({
+        model: "role-model",
+        effort: "high",
+      });
+      before.roles[role] = {
+        ...before.roles[role],
+        model: "role-model",
+        effort: "high",
+      };
+      expect(parse(await readFile(file, "utf8"))).toEqual(before);
+    }
+  });
+
+  it("serializes concurrent host and role writes against the same file revision", async () => {
+    const file = join(root, ".fenrir/config.yaml");
+    await appendFile(file, "host:\n  kind: claude\n  launch_args: []\n");
+    const rev = await startWritable();
+    const responses = await Promise.all([
+      patch(
+        "/api/config/host",
+        JSON.stringify({ model: "host-x", revision: rev }),
+      ),
+      patch(
+        "/api/config/roles/worker",
+        JSON.stringify({ effort: "high", revision: rev }),
+      ),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 409,
+    ]);
+    const config = parse(await readFile(file, "utf8"));
+    expect(
+      Number(config.host.model === "host-x") +
+        Number(config.roles.worker.effort === "high"),
+    ).toBe(1);
+    const conflict = JSON.parse(
+      responses.find((response) => response.status === 409)?.body ?? "{}",
+    );
+    expect(conflict).toMatchObject({
+      code: "configConflict",
+      roles_config: { revision: await revision() },
+    });
   });
 });
 

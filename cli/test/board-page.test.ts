@@ -118,6 +118,32 @@ describe("board page", () => {
       "run.css styles a class the markup never uses",
     ).toEqual([]);
   });
+  it("keeps the state classes of the models panel free of global styles", () => {
+    const read = (file: string) =>
+      readFileSync(join(root, "styles", file), "utf8").replace(
+        /\/\*[\s\S]*?\*\//g,
+        "",
+      );
+    // `.rm-note.err`: a bare `.err` rule elsewhere would reach the panel too.
+    const states = new Set(
+      [...read("models.css").matchAll(/\.rm-[\w-]+\.([\w-]+)/g)].map(
+        (match) => match[1] ?? "",
+      ),
+    );
+    expect(states.size).toBeGreaterThan(0);
+    const global = new Set(
+      readdirSync(join(root, "styles"))
+        .filter((file) => file.endsWith(".css") && file !== "models.css")
+        .flatMap((file) => [
+          ...read(file).matchAll(/(?:^|[},])\s*\.([\w-]+)\s*(?=[,{])/g),
+        ])
+        .map((match) => match[1] ?? ""),
+    );
+    expect(
+      [...states].filter((name) => global.has(name)),
+      "rename the class in models.css and RoleModels.tsx",
+    ).toEqual([]);
+  });
   it("keeps stylesheet graph classes represented in TSX", () => {
     const css = readFileSync(
       join(import.meta.dirname, "..", "board-ui", "styles", "base.css"),

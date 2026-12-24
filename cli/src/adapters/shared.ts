@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { effortSchema } from "../config/schema.js";
 import type { TokenUsage, UsageCost } from "../events/schema.js";
 import { resolveCommand } from "../run/command.js";
 
@@ -101,6 +102,26 @@ export async function readVersion(command: string): Promise<string> {
   return version;
 }
 
+/** A bounded, non-interactive vendor model listing. */
+export async function readModelList(
+  command: string,
+  cwd: string,
+): Promise<string> {
+  const [file = command, ...args] = await resolveCommand([command, "models"]);
+  const execution = execute(file, args, {
+    cwd,
+    timeout: 15_000,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
+    encoding: "utf8",
+    shell: false,
+  });
+  execution.child.stdin?.end();
+  const { stdout } = await execution;
+  return stdout;
+}
+
 export function requireSessionId(sessionId: string): void {
   if (!sessionId.trim() || sessionId.startsWith("-")) {
     throw new Error(
@@ -122,6 +143,12 @@ export function modelArgs(flag: string, model: string | undefined): string[] {
   if (model === undefined) return [];
   requireModel(model);
   return [flag, model];
+}
+
+/** The vendor flag for reasoning effort, or nothing without one. */
+export function effortArgs(effort: string | undefined): string[] {
+  if (effort === undefined) return [];
+  return ["--effort", effortSchema.parse(effort)];
 }
 
 export function nonNegativeInteger(value: unknown): number | undefined {

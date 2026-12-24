@@ -37,6 +37,7 @@ const overview = (
     legacy: false,
     revision: null,
     roles: [],
+    host: null,
     error: null,
   },
 });
@@ -98,6 +99,8 @@ describe("tracking cards", () => {
       state: "working" as const,
       note: null,
       turns: 2,
+      model: null,
+      effort: null,
       context_used: null,
       usage: null,
     };

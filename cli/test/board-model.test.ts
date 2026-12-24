@@ -219,6 +219,171 @@ function fixture(): RunEvent[] {
 }
 
 describe("board model", () => {
+  it("keeps effort on its own attempt and replays model and effort together", () => {
+    const events = [
+      { ...dispatched("builder", 1, 0), model: "model-a", effort: "low" },
+      exited("builder", 1, 1),
+      { ...dispatched("builder", 2, 2), model: "model-b", effort: "high" },
+      event(3, {
+        source: "agent",
+        type: "agent.model",
+        agent: "builder",
+        attempt: 2,
+        model: "model-reported",
+      }),
+      exited("builder", 2, 4),
+      dispatched("builder", 3, 5),
+    ];
+    const source = snapshot(events, {
+      id: "example",
+      agents: [agentRecord({ attempt: 3, effort: "max" })],
+    });
+    const detail = buildRunDetail(source);
+    expect(detail.lanes.map((lane) => lane.effort)).toEqual([
+      "low",
+      "high",
+      null,
+    ]);
+    expect(detail.summary.latest_lane?.effort).toBeNull();
+    const expected = [
+      null,
+      { model: "model-a", effort: "low" },
+      { model: "model-a", effort: "low" },
+      { model: "model-b", effort: "high" },
+      { model: "model-reported", effort: "high" },
+      { model: "model-reported", effort: "high" },
+      { model: null, effort: null },
+    ];
+    for (const [until, latest] of expected.entries()) {
+      const replay = buildRunDetail(source, { until });
+      if (latest === null) expect(replay.summary.latest_lane).toBeNull();
+      else {
+        expect(replay.lanes.at(-1)).toMatchObject(latest);
+        expect(replay.summary.latest_lane).toMatchObject(latest);
+      }
+      expect(buildRunDetail(replayLog(source), { until })).toEqual(replay);
+    }
+  });
+
+  it("reads recorded effort from run.json alone without inventing old values", () => {
+    const detail = buildRunDetail(
+      snapshot([], {
+        id: "example",
+        agents: [
+          agentRecord(),
+          agentRecord({ name: "reviewer", effort: "high" }),
+        ],
+      }),
+    );
+    expect(detail.lanes.map((lane) => lane.effort)).toEqual([null, "high"]);
+    expect(detail.summary.latest_lane?.effort).toBe("high");
+  });
+
+  it("replays the managed host's model and effort at every turn boundary", () => {
+    const cli = { source: "cli" } as const;
+    const events = [
+      event(0, {
+        ...cli,
+        type: "host.started",
+        branch: "feat/example",
+        resumed: false,
+      }),
+      event(1, {
+        ...cli,
+        type: "host.turn_started",
+        turn: 1,
+        model: "model-configured",
+        effort: "high",
+      }),
+      event(2, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        model: "model-reported",
+      }),
+      event(3, {
+        ...cli,
+        type: "host.turn_started",
+        turn: 2,
+        model: "model-next",
+      }),
+      event(4, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 2,
+        status: "succeeded",
+      }),
+      event(5, { ...cli, type: "host.turn_started", turn: 3 }),
+      event(6, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 3,
+        status: "succeeded",
+      }),
+    ];
+    const source = snapshot(events);
+    const expected = [
+      null,
+      { state: "waiting", model: null, effort: null },
+      { state: "working", model: "model-configured", effort: "high" },
+      { state: "waiting", model: "model-reported", effort: "high" },
+      { state: "working", model: "model-next", effort: null },
+      { state: "waiting", model: "model-next", effort: null },
+      { state: "working", model: "model-next", effort: null },
+      { state: "waiting", model: "model-next", effort: null },
+    ];
+    for (const [until, host] of expected.entries()) {
+      const replay = buildRunDetail(source, { until });
+      if (host === null) expect(replay.summary.host).toBeNull();
+      else expect(replay.summary.host).toMatchObject(host);
+      expect(buildRunDetail(replayLog(source), { until })).toEqual(replay);
+    }
+  });
+
+  it("preserves the reported host model across turns without a configured model in replay", () => {
+    const cli = { source: "cli" } as const;
+    const events = [
+      event(0, {
+        ...cli,
+        type: "host.started",
+        branch: "feat/example",
+        resumed: false,
+      }),
+      event(1, { ...cli, type: "host.turn_started", turn: 1, effort: "high" }),
+      event(2, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        model: "model-reported",
+      }),
+      event(3, { ...cli, type: "host.turn_started", turn: 2 }),
+      event(4, {
+        ...cli,
+        type: "host.turn_ended",
+        turn: 2,
+        status: "succeeded",
+        model: "model-reported-next",
+      }),
+    ];
+    const source = snapshot(events);
+    const expected = [
+      null,
+      { state: "waiting", model: null, effort: null },
+      { state: "working", model: null, effort: "high" },
+      { state: "waiting", model: "model-reported", effort: "high" },
+      { state: "working", model: "model-reported", effort: null },
+      { state: "waiting", model: "model-reported-next", effort: null },
+    ];
+    for (const [until, host] of expected.entries()) {
+      const replay = buildRunDetail(source, { until });
+      if (host === null) expect(replay.summary.host).toBeNull();
+      else expect(replay.summary.host).toMatchObject(host);
+      expect(buildRunDetail(replayLog(source), { until })).toEqual(replay);
+    }
+  });
+
   it("shows a managed host, counts its usage, and asks for a blocked one", () => {
     const usage = (amount: number, context: number) => ({
       input_tokens: context,
@@ -268,6 +433,8 @@ describe("board model", () => {
       state: "blocked",
       note: "Not permitted: pnpm test",
       turns: 2,
+      model: null,
+      effort: null,
       context_used: 1500,
     });
     expect(host?.usage?.cost?.amount).toBeCloseTo(0.3);
@@ -1254,6 +1421,7 @@ describe("board model", () => {
       activity_total: 0,
       from_run_json: true,
       model: null,
+      effort: null,
       model_source: null,
       usage: null,
     });

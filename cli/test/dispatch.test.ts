@@ -28,6 +28,142 @@ describe("dispatch, status and watch with a fake adapter", () => {
     root = project.root;
   });
 
+  it.each(["codex", "claude", "agy"])(
+    "uses the current %s model and effort on dispatch and resume, preserving earlier events",
+    async (kind) => {
+      await project.configure(kind, "claude", "model-one", "low");
+      const first = await project.completed("test", await project.dispatch());
+      const firstArgs = JSON.parse(
+        await readFile(join(first.worktree, "receipt.json"), "utf8"),
+      ).args;
+      expect(firstArgs).toContain("model-one");
+      expect(
+        firstArgs.slice(
+          firstArgs.indexOf("--effort"),
+          firstArgs.indexOf("--effort") + 2,
+        ),
+      ).toEqual(["--effort", "low"]);
+      expect(first).toMatchObject({ model: "model-one", effort: "low" });
+      const earlier = (await readEvents(root, "test")).filter(
+        (event) => event.type === "agent.dispatched",
+      );
+      expect(earlier).toMatchObject([
+        { model: "model-one", effort: "low", attempt: 1 },
+      ]);
+
+      await project.configure(kind, "claude", "model-two", "high");
+      const second = await project.completed(
+        "test",
+        await project.dispatch({ resume: first.name }),
+      );
+      const secondArgs = JSON.parse(
+        await readFile(join(second.worktree, "receipt.json"), "utf8"),
+      ).args;
+      expect(secondArgs).toContain("model-two");
+      expect(secondArgs).not.toContain("model-one");
+      expect(
+        secondArgs.slice(
+          secondArgs.indexOf("--effort"),
+          secondArgs.indexOf("--effort") + 2,
+        ),
+      ).toEqual(["--effort", "high"]);
+      expect(second).toMatchObject({
+        model: "model-two",
+        effort: "high",
+        attempt: 2,
+      });
+      expect((await readRun(root, "test")).agents).toMatchObject([
+        { model: "model-two", effort: "high" },
+      ]);
+      const events = (await readEvents(root, "test")).filter(
+        (event) => event.type === "agent.dispatched",
+      );
+      expect(events[0]).toEqual(earlier[0]);
+      expect(events[1]).toMatchObject({
+        model: "model-two",
+        effort: "high",
+        resumed: true,
+        attempt: 2,
+      });
+
+      await project.configure(kind);
+      const third = await project.completed(
+        "test",
+        await project.dispatch({ resume: first.name }),
+      );
+      expect(third).toMatchObject({ model: null, effort: null, attempt: 3 });
+      const { args } = JSON.parse(
+        await readFile(join(third.worktree, "receipt.json"), "utf8"),
+      ) as { args: string[] };
+      expect(args).not.toContain("model-two");
+      expect(args.some((arg) => arg.includes("effort"))).toBe(false);
+      const final = (await readEvents(root, "test")).filter(
+        (event) => event.type === "agent.dispatched",
+      );
+      expect(final.slice(0, 2)).toEqual(events);
+      expect(final[2]).not.toHaveProperty("model");
+      expect(final[2]).not.toHaveProperty("effort");
+    },
+  );
+
+  it.each([
+    ["codex", ["-c", 'model_reasoning_effort="high"', "-m", "from-args"]],
+    ["claude", ["--effort=high", "--model=from-args"]],
+    ["agy", ["--effort", "high", "--model", "from-args"]],
+  ] as const)(
+    "records %s launch-arg effort once and keeps dispatched model limited to the model key",
+    async (kind, launchArgs) => {
+      project.launchArgs = [...launchArgs];
+      await project.configure(kind);
+      let previous: string | undefined;
+      for (const attempt of [1, 2]) {
+        const agent = await project.completed(
+          "test",
+          await project.dispatch(previous ? { resume: previous } : {}),
+        );
+        previous = agent.name;
+        const { args } = JSON.parse(
+          await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+        ) as { args: string[] };
+        expect(args.slice(0, launchArgs.length)).toEqual(launchArgs);
+        expect(args.filter((arg) => arg.includes("effort"))).toHaveLength(1);
+        expect(agent).toMatchObject({ model: null, effort: "high", attempt });
+        const event = (await readEvents(root, "test")).find(
+          (event) =>
+            event.type === "agent.dispatched" && event.attempt === attempt,
+        );
+        expect(event).toMatchObject({ effort: "high", attempt });
+        expect(event).not.toHaveProperty("model");
+      }
+    },
+  );
+
+  it.each(["codex", "claude", "agy"])(
+    "omits effort in %s argv and dispatch events when none is configured",
+    async (kind) => {
+      await project.configure(kind);
+      let previous: string | undefined;
+      for (const attempt of [1, 2]) {
+        const agent = await project.completed(
+          "test",
+          await project.dispatch(previous ? { resume: previous } : {}),
+        );
+        previous = agent.name;
+        const { args } = JSON.parse(
+          await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+        ) as { args: string[] };
+        expect(args.some((arg) => arg.includes("effort"))).toBe(false);
+        expect(agent.effort).toBeNull();
+        expect(
+          (await readEvents(root, "test")).find(
+            (event) =>
+              event.type === "agent.dispatched" && event.attempt === attempt,
+          ),
+        ).not.toHaveProperty("effort");
+      }
+    },
+  );
+
   it("reuses the worktree and agent identity when resuming a session", async () => {
     const first = await project.completed("test", await project.dispatch());
     const second = await project.completed(

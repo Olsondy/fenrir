@@ -6,8 +6,17 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { basename } from "node:path";
-import { ConfigEditError, editRoleModel } from "../config/index.js";
+import { basename, resolve } from "node:path";
+import { z } from "zod";
+import { createAgyAdapter, getAdapter } from "../adapters/index.js";
+import {
+  type AgentKind,
+  ConfigEditError,
+  type ConfigTarget,
+  editConfig,
+} from "../config/index.js";
+import { modelNameSchema } from "../config/schema.js";
+import { isRelativeCommandPath } from "../run/paths.js";
 import { currentRun, isValidId, validateId } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
@@ -32,9 +41,9 @@ import type {
 } from "./types.js";
 import {
   checkWriteRequest,
-  parseModelBody,
+  configTarget,
+  parseChangeBody,
   readBody,
-  roleModelPath,
   WriteRequestError,
 } from "./write.js";
 
@@ -68,6 +77,8 @@ export interface BoardServerOptions {
   tracker?: TrackerSource | null;
   /** Interval between tracker polls while a page is connected; default 30 s. */
   trackerPollMs?: number;
+  /** Vendor model source; default: the adapter. `null` disables listing. */
+  listModels?: ((kind: AgentKind, command: string) => Promise<string[]>) | null;
 }
 
 export interface BoardServer {
@@ -140,6 +151,7 @@ export class BoardState {
     legacy: false,
     revision: null,
     roles: [],
+    host: null,
     error: null,
   };
   private readonly specJson = new Map<number, string>();
@@ -147,6 +159,10 @@ export class BoardState {
   constructor(
     private readonly root: string,
     private readonly warn: (message: string) => void,
+    private readonly listedModels?: (
+      kind: AgentKind,
+      command: string,
+    ) => readonly string[],
   ) {}
 
   /** Refresh every run; returns the ids whose detail changed and whether the overview did. */
@@ -194,7 +210,11 @@ export class BoardState {
     this.current = await currentRun(this.root).catch(() => null);
     this.rolesConfig = await readRoleConfig(
       this.root,
-      usedModels([...this.runs.values()].flatMap((run) => run.detail.lanes)),
+      usedModels(
+        [...this.runs.values()].flatMap((run) => run.detail.lanes),
+        [...this.runs.values()].flatMap((run) => run.snapshot.events),
+      ),
+      this.listedModels,
     );
     return { runs: changed, overview: this.refreshOverview() };
   }
@@ -336,11 +356,70 @@ export async function startBoardServer(
     warned.add(message);
     options.onWarning?.(message);
   };
-  const state = new BoardState(options.root, warn);
-  await state.poll();
+  let stopped = false;
+  const listings = new Map<
+    string,
+    { models: string[]; pending: boolean; retryAt: number }
+  >();
+  const listModels =
+    options.listModels === undefined
+      ? (_kind: AgentKind, command: string) =>
+          createAgyAdapter(command).listModels?.(options.root) ??
+          Promise.resolve([])
+      : options.listModels;
+  const listedModels = (
+    kind: AgentKind,
+    configuredCommand: string,
+  ): string[] => {
+    if (stopped || !listModels || !getAdapter(kind).listModels) return [];
+    const command = isRelativeCommandPath(configuredCommand)
+      ? resolve(options.root, configuredCommand)
+      : configuredCommand;
+    const key = JSON.stringify([kind, command]);
+    let listing = listings.get(key);
+    if (!listing) {
+      listing = { models: [], pending: false, retryAt: 0 };
+      listings.set(key, listing);
+    }
+    if (!listing.pending && Date.now() >= listing.retryAt) {
+      listing.pending = true;
+      const current = listing;
+      // Do not await the vendor: neither startup nor a board poll depends on it.
+      void Promise.resolve()
+        .then(() => (stopped ? [] : listModels(kind, command)))
+        .then((models) => z.array(modelNameSchema).parse(models))
+        .then(
+          (models) => {
+            if (stopped) return;
+            current.models = [...new Set(models)];
+            current.pending = false;
+            current.retryAt = Infinity;
+          },
+          (cause: unknown) => {
+            if (stopped) return;
+            current.models = [];
+            current.pending = false;
+            current.retryAt = Date.now() + 10 * 60_000;
+            warn(
+              `Cannot list models for ${kind} (${command}): ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+          },
+        )
+        .then(() => {
+          if (!stopped) return refresh();
+        })
+        .catch((cause: unknown) => {
+          if (!stopped)
+            warn(
+              `Model list refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+        });
+    }
+    return listing.models;
+  };
+  const state = new BoardState(options.root, warn, listedModels);
   const clients = new Set<Client>();
   let writeChain: Promise<void> = Promise.resolve();
-  let stopped = false;
   const writeToken = randomBytes(32).toString("hex");
   const page = renderBoardPage({ writeToken });
   let port = 0;
@@ -380,23 +459,23 @@ export async function startBoardServer(
       return error(res, 400, "Malformed request target.", head);
     }
     const parts = url.pathname.split("/").filter(Boolean);
-    let role: string | null;
+    let target: ConfigTarget | null;
     try {
-      role = roleModelPath(url.pathname);
+      target = configTarget(url.pathname);
     } catch (cause) {
       return error(res, 400, (cause as Error).message, head);
     }
     if (patch) {
-      if (role === null) {
+      if (target === null) {
         res.setHeader("Allow", "GET, HEAD");
         return error(res, 405, "Method not allowed.", head);
       }
       res.setHeader("Allow", "PATCH");
       // Writes run one at a time, so two pages cannot interleave read and replace.
-      const target = role;
+      const section = target;
       // A failed write never blocks the ones after it.
       writeChain = writeChain
-        .then(() => patchRole(req, res, target))
+        .then(() => patchConfig(req, res, section))
         .catch(() => undefined);
       return;
     }
@@ -443,7 +522,9 @@ export async function startBoardServer(
 
   /** Re-read the project and push what changed to every open page. */
   const refresh = async (): Promise<void> => {
+    if (stopped) return;
     const changed = await state.poll();
+    if (stopped) return;
     for (const client of clients) {
       if (changed.overview)
         event(client, "overview", JSON.stringify(state.overview));
@@ -454,23 +535,23 @@ export async function startBoardServer(
     }
   };
 
-  /** The one write the board makes (ADR 0007): a role's model in the config file. */
-  const patchRole = async (
+  /** Update the model and effort of an existing role or managed host (ADR 0007). */
+  const patchConfig = async (
     req: IncomingMessage,
     res: ServerResponse,
-    role: string,
+    target: ConfigTarget,
   ): Promise<void> => {
     const reply = (status: number, body: unknown) => {
       if (!res.headersSent) send(res, status, JSON.stringify(body), false);
     };
     try {
       checkWriteRequest(req, writeToken);
-      const { model, revision } = parseModelBody(await readBody(req));
-      await editRoleModel(options.root, role, model, {
+      const { change, revision } = parseChangeBody(await readBody(req));
+      await editConfig(options.root, target, change, {
         expectedRevision: revision,
       });
       await refresh();
-      reply(200, { roles_config: state.overview?.roles_config, role });
+      reply(200, { roles_config: state.overview?.roles_config });
     } catch (cause) {
       if (cause instanceof WriteRequestError)
         return reply(cause.status, { error: cause.message });
@@ -485,7 +566,7 @@ export async function startBoardServer(
       }
       try {
         warn(
-          `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Cannot update config for ${target.kind === "host" ? "host" : `role "${target.role}"`}: ${cause instanceof Error ? cause.message : String(cause)}`,
         );
       } finally {
         reply(500, { error: "The config could not be updated." });
@@ -673,6 +754,7 @@ export async function startBoardServer(
     trackerTimer = setTimeout(trackerTick, 0);
   };
 
+  await state.poll();
   const server = createServer(handle);
   try {
     port = await listen(server, options.port ?? defaultBoardPort);

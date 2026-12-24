@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import {
   mkdir,
   mkdtemp,
@@ -9,13 +10,20 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
 import {
+  type ConfigChange,
   ConfigEditError,
+  type ConfigTarget,
   configRevision,
-  editRoleModel,
-  setRoleModel,
+  editConfig,
+  effortSchema,
+  modelNameSchema,
+  setConfigFields,
 } from "../src/config/index.js";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const CONFIG = `# Team profile for acme-shop.
 roles:
@@ -49,20 +57,41 @@ function changedLines(before: string, after: string): string[] {
   ];
 }
 
-describe("setRoleModel", () => {
+describe("setConfigFields model preservation", () => {
   it("changes only the model line and keeps every comment", () => {
     expect(
-      changedLines(CONFIG, setRoleModel(CONFIG, "planner", "model-b")),
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "planner" },
+          { model: "model-b" },
+        ),
+      ),
     ).toEqual(["+     model: model-b"]);
     expect(
-      changedLines(CONFIG, setRoleModel(CONFIG, "worker", "model-c")),
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "worker" },
+          { model: "model-c" },
+        ),
+      ),
     ).toEqual([
       "-     model: model-a   # the worker's model",
       "+     model: model-c   # the worker's model",
     ]);
-    expect(changedLines(CONFIG, setRoleModel(CONFIG, "worker", null))).toEqual([
-      "-     model: model-a   # the worker's model",
-    ]);
+    expect(
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "worker" },
+          { model: null },
+        ),
+      ),
+    ).toEqual(["-     model: model-a   # the worker's model"]);
   });
 
   it("leaves flow sequences and spacing elsewhere exactly as written", () => {
@@ -71,13 +100,19 @@ describe("setRoleModel", () => {
       ["worker", null],
       ["worker", "123"],
     ] as const) {
-      const after = setRoleModel(CONFIG, role, model);
+      const after = setConfigFields(CONFIG, { kind: "role", role }, { model });
       expect(after).toContain("launch_args: [--sandbox, workspace-write]");
       expect(after).toContain("launch_args: [--model, model-z]");
       expect(after.startsWith("# Team profile for acme-shop.")).toBe(true);
     }
     // A value YAML would read as another type is quoted.
-    expect(setRoleModel(CONFIG, "worker", "123")).toContain('model: "123"');
+    expect(
+      setConfigFields(
+        CONFIG,
+        { kind: "role", role: "worker" },
+        { model: "123" },
+      ),
+    ).toContain('model: "123"');
   });
 
   it("splices a file that uses anchors and aliases", () => {
@@ -88,7 +123,13 @@ describe("setRoleModel", () => {
       "launch_args: [--sandbox, workspace-write]",
       "launch_args: &args [--sandbox, workspace-write]",
     ).concat(`extra:\n${aliases.replace(/^/gm, "  ")}\n`);
-    expect(setRoleModel(text, "planner", "model-b")).toBe(
+    expect(
+      setConfigFields(
+        text,
+        { kind: "role", role: "planner" },
+        { model: "model-b" },
+      ),
+    ).toBe(
       text.replace(
         "    packet: plan-partner\n",
         "    model: model-b\n    packet: plan-partner\n",
@@ -97,17 +138,24 @@ describe("setRoleModel", () => {
   });
 
   it("refuses a role the file does not have", () => {
-    expect(() => setRoleModel(CONFIG, "nobody", "m")).toThrow(ConfigEditError);
+    expect(() =>
+      setConfigFields(CONFIG, { kind: "role", role: "nobody" }, { model: "m" }),
+    ).toThrow(ConfigEditError);
   });
 });
 
-describe("editRoleModel", () => {
+describe("editConfig model preservation", () => {
   let root: string;
   let file: string;
   const edit = (role: string, model: string | null, revision?: string) =>
-    editRoleModel(root, role, model, {
-      expectedRevision: revision ?? configRevision(CONFIG),
-    });
+    editConfig(
+      root,
+      { kind: "role", role },
+      { model },
+      {
+        expectedRevision: revision ?? configRevision(CONFIG),
+      },
+    );
   const rejects = async (promise: Promise<unknown>, code: string) => {
     await expect(promise).rejects.toMatchObject({ code });
     expect(await readFile(file, "utf8")).toBe(CONFIG);
@@ -182,9 +230,14 @@ d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
 `;
     await writeFile(file, CONFIG + bomb);
     await expect(
-      editRoleModel(root, "planner", "m", {
-        expectedRevision: configRevision(CONFIG + bomb),
-      }),
+      editConfig(
+        root,
+        { kind: "role", role: "planner" },
+        { model: "m" },
+        {
+          expectedRevision: configRevision(CONFIG + bomb),
+        },
+      ),
     ).rejects.toMatchObject({ code: "configInvalid", status: 422 });
   });
 
@@ -195,4 +248,416 @@ d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
       status: 422,
     });
   });
+});
+
+const WITH_HOST = `${CONFIG}# Managed conversation
+host:
+  kind: 'claude' # keep quotes
+
+  launch_args: []
+`;
+const TARGETS: ConfigTarget[] = [
+  { kind: "role", role: "planner" },
+  { kind: "host" },
+];
+
+describe("setConfigFields", () => {
+  it.each(TARGETS)(
+    "preserves every unrelated byte while setting, replacing and removing both fields for $kind",
+    (target) => {
+      for (const eol of ["\n", "\r\n"]) {
+        const text = WITH_HOST.replace(/\n/g, eol);
+        const first =
+          target.kind === "host"
+            ? "  kind: 'claude' # keep quotes"
+            : "    packet: plan-partner";
+        const indent = target.kind === "host" ? "  " : "    ";
+        const added = setConfigFields(text, target, {
+          model: "123",
+          effort: "high",
+        });
+        expect(added).toBe(
+          text.replace(
+            first,
+            `${indent}model: "123"${eol}${indent}effort: high${eol}${first}`,
+          ),
+        );
+        const decorated = added.replace(
+          `${indent}effort: high`,
+          `${indent}effort: high  # keep effort comment`,
+        );
+        const replaced = setConfigFields(decorated, target, {
+          model: "model-b",
+          effort: "low",
+        });
+        expect(replaced).toBe(
+          decorated
+            .replace(`${indent}model: "123"`, `${indent}model: model-b`)
+            .replace(`${indent}effort: high`, `${indent}effort: low`),
+        );
+        expect(setConfigFields(replaced, target, { model: null })).toBe(
+          replaced.replace(`${indent}model: model-b${eol}`, ""),
+        );
+        expect(setConfigFields(replaced, target, { effort: null })).toBe(
+          replaced.replace(
+            `${indent}effort: low  # keep effort comment${eol}`,
+            "",
+          ),
+        );
+        expect(
+          setConfigFields(replaced, target, { model: null, effort: null }),
+        ).toBe(text);
+        expect(setConfigFields(text, target, { effort: null })).toBe(text);
+      }
+    },
+  );
+
+  it.each(TARGETS)(
+    "inserts effort below model or above the first key for $kind",
+    (target) => {
+      const first =
+        target.kind === "host"
+          ? "  kind: 'claude' # keep quotes"
+          : "    packet: plan-partner";
+      const indent = target.kind === "host" ? "  " : "    ";
+      expect(setConfigFields(WITH_HOST, target, { effort: "high" })).toBe(
+        WITH_HOST.replace(first, `${indent}effort: high\n${first}`),
+      );
+      const withModel = WITH_HOST.replace(
+        first,
+        `${first}\n${indent}model: 'model-a' # model comment`,
+      );
+      expect(setConfigFields(withModel, target, { effort: "high" })).toBe(
+        withModel.replace(
+          `${indent}model: 'model-a' # model comment\n`,
+          `${indent}model: 'model-a' # model comment\n${indent}effort: high\n`,
+        ),
+      );
+    },
+  );
+
+  it("inserts effort after a model at end of file without a newline", () => {
+    const text = `${WITH_HOST}  model: model-a`;
+    expect(setConfigFields(text, { kind: "host" }, { effort: "high" })).toBe(
+      `${text}\n  effort: high`,
+    );
+  });
+
+  it.each(TARGETS)("falls back for flow mappings for $kind", (target) => {
+    const text =
+      target.kind === "host"
+        ? `${CONFIG}host: { kind: claude, launch_args: [] }\n`
+        : CONFIG.replace(
+            "  planner:\n    packet: plan-partner\n    kind: agy\n    launch_args: []",
+            "  planner: { packet: plan-partner, kind: agy, launch_args: [] }",
+          );
+    const section = (value: string) => {
+      const config = parse(value);
+      return target.kind === "host" ? config.host : config.roles.planner;
+    };
+    const before = section(text);
+    const added = setConfigFields(text, target, {
+      model: "model-a",
+      effort: "high",
+    });
+    expect(section(added)).toEqual({
+      ...before,
+      model: "model-a",
+      effort: "high",
+    });
+    const replaced = setConfigFields(added, target, {
+      model: "model-b",
+      effort: "low",
+    });
+    expect(section(replaced)).toEqual({
+      ...before,
+      model: "model-b",
+      effort: "low",
+    });
+    expect(
+      section(setConfigFields(replaced, target, { model: null, effort: null })),
+    ).toEqual(before);
+  });
+
+  it("refuses missing targets including prototype names without creating them", () => {
+    for (const [target, code] of [
+      [{ kind: "host" }, "hostMissing"],
+      [{ kind: "role", role: "nobody" }, "unknownRole"],
+      [{ kind: "role", role: "toString" }, "unknownRole"],
+    ] as const) {
+      expect(() => setConfigFields(CONFIG, target, { effort: "high" })).toThrow(
+        expect.objectContaining({ code, status: 404 }),
+      );
+    }
+  });
+
+  it.each(TARGETS)("leaves an empty change untouched for $kind", (target) => {
+    expect(setConfigFields(WITH_HOST, target, {})).toBe(WITH_HOST);
+  });
+});
+
+describe("editConfig", () => {
+  let root: string;
+  let file: string;
+  const edit = async (target: ConfigTarget, change: ConfigChange) =>
+    editConfig(root, target, change, {
+      expectedRevision: configRevision(await readFile(file, "utf8")),
+    });
+  const rejects = async (
+    target: ConfigTarget,
+    change: ConfigChange,
+    code: string,
+    status = 422,
+    message?: string,
+  ) => {
+    const before = await readFile(file, "utf8");
+    await expect(edit(target, change)).rejects.toMatchObject({
+      code,
+      status,
+      ...(message === undefined ? {} : { message }),
+    });
+    expect(await readFile(file, "utf8")).toBe(before);
+    expect(await readdir(join(root, ".fenrir"))).toEqual(["config.yaml"]);
+  };
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "fenrir-fields-"));
+    await mkdir(join(root, ".fenrir"));
+    file = join(root, ".fenrir/config.yaml");
+    await writeFile(file, WITH_HOST);
+  });
+  afterEach(async () => {
+    vi.clearAllMocks();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it.each(TARGETS)(
+    "applies both fields in one atomic write for $kind",
+    async (target) => {
+      const write = vi.mocked(fs.writeFile);
+      const rename = vi.mocked(fs.rename);
+      for (const change of [
+        { model: "model-a", effort: "high" },
+        { model: "model-b", effort: "low" },
+        { model: null, effort: null },
+      ]) {
+        write.mockClear();
+        rename.mockClear();
+        const before = await readFile(file, "utf8");
+        const result = await edit(target, change);
+        const text = await readFile(file, "utf8");
+        expect(text).toBe(setConfigFields(before, target, change));
+        expect(result).toEqual({
+          path: file,
+          legacy: false,
+          revision: configRevision(text),
+          text,
+        });
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(rename).toHaveBeenCalledTimes(1);
+      }
+      await rejects(
+        target,
+        { model: "model-c", effort: "HIGH" },
+        "invalidEffort",
+      );
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(rename).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(TARGETS)(
+    "checks launch argument ownership separately for $kind",
+    async (target) => {
+      const first =
+        target.kind === "host"
+          ? "\n  launch_args: []"
+          : "\n    launch_args: []";
+      const effortArgs = WITH_HOST.replace(
+        first,
+        first.replace("[]", "[--effort, high]"),
+      );
+      await writeFile(file, effortArgs);
+      await rejects(target, { effort: "low" }, "effortInLaunchArgs");
+      await rejects(target, { effort: null }, "effortInLaunchArgs");
+      await edit(target, { model: "model-a" });
+      await edit(target, { model: null });
+      const modelArgs = WITH_HOST.replace(
+        first,
+        first.replace("[]", "[--model, model-z]"),
+      );
+      await writeFile(file, modelArgs);
+      await rejects(target, { model: "model-b" }, "modelInLaunchArgs");
+      await rejects(target, { model: null }, "modelInLaunchArgs");
+      await edit(target, { effort: "low" });
+      await edit(target, { effort: null });
+    },
+  );
+
+  it.each(TARGETS)(
+    "locks missing and empty launch argument values for $kind",
+    async (target) => {
+      for (const field of ["model", "effort"] as const) {
+        for (const launch_args of [
+          [`--${field}`],
+          [`--${field}`, ""],
+          [`--${field}=`],
+        ]) {
+          const config = parse(WITH_HOST);
+          const current =
+            target.kind === "host" ? config.host : config.roles[target.role];
+          current.launch_args = launch_args;
+          await writeFile(file, stringify(config));
+          const code =
+            field === "model" ? "modelInLaunchArgs" : "effortInLaunchArgs";
+          await rejects(target, { [field]: null }, code);
+          await rejects(
+            target,
+            { [field]: field === "model" ? "model-b" : "high" },
+            code,
+          );
+        }
+      }
+    },
+  );
+
+  it("locks empty Codex effort overrides in every spelling", async () => {
+    const target: ConfigTarget = { kind: "role", role: "worker" };
+    for (const value of ["", '""', "''"]) {
+      const override = `model_reasoning_effort=${value}`;
+      for (const launch_args of [
+        ["-c", override],
+        ["--config", override],
+        [`-c${override}`],
+        [`-c=${override}`],
+        [`--config=${override}`],
+      ]) {
+        const config = parse(WITH_HOST);
+        config.roles.worker.launch_args = launch_args;
+        await writeFile(file, stringify(config));
+        await rejects(target, { effort: "high" }, "effortInLaunchArgs");
+        await rejects(target, { effort: null }, "effortInLaunchArgs");
+      }
+    }
+  });
+
+  it("leaves both fields unchanged and removes the temporary file when replacement fails", async () => {
+    const error = Object.assign(new Error("Replacement failed."), {
+      code: "EIO",
+    });
+    vi.mocked(fs.rename).mockRejectedValueOnce(error);
+    await expect(
+      edit({ kind: "host" }, { model: "model-b", effort: "high" }),
+    ).rejects.toBe(error);
+    expect(await readFile(file, "utf8")).toBe(WITH_HOST);
+    expect(await readdir(join(root, ".fenrir"))).toEqual(["config.yaml"]);
+  });
+
+  it("recognizes Codex effort overrides independently of model overrides", async () => {
+    const target: ConfigTarget = { kind: "role", role: "worker" };
+    await writeFile(
+      file,
+      WITH_HOST.replace(
+        "launch_args: [--sandbox, workspace-write]",
+        "launch_args: [-c, 'model_reasoning_effort=\"high\"']",
+      ),
+    );
+    await rejects(target, { effort: null }, "effortInLaunchArgs");
+    await edit(target, { model: "model-b" });
+    await writeFile(
+      file,
+      WITH_HOST.replace(
+        "    model: model-a   # the worker's model\n",
+        "",
+      ).replace(
+        "launch_args: [--sandbox, workspace-write]",
+        "launch_args: [-cmodel=model-z]",
+      ),
+    );
+    await rejects(target, { model: null }, "modelInLaunchArgs");
+    await edit(target, { effort: "low" });
+  });
+
+  it("rejects effort encoded in an agy model and allows removing explicit effort together", async () => {
+    const target: ConfigTarget = { kind: "role", role: "planner" };
+    await rejects(
+      target,
+      { model: "gemini-high", effort: "low" },
+      "effortInModel",
+    );
+    await edit(target, { model: "gemini-high" });
+    await rejects(target, { effort: "low" }, "effortInModel");
+    await edit(target, { model: "gemini", effort: "low" });
+    await rejects(target, { model: "gemini-high" }, "effortInModel");
+    await edit(target, { model: "gemini-high", effort: null });
+    expect(await readFile(file, "utf8")).toContain("model: gemini-high");
+    expect(await readFile(file, "utf8")).not.toContain("effort:");
+    await writeFile(
+      file,
+      WITH_HOST.replace(
+        "    launch_args: []",
+        "    launch_args: [--model, gemini-high]",
+      ),
+    );
+    await rejects(target, { effort: "low" }, "effortInModel");
+    await edit(target, { effort: null });
+  });
+
+  it("reports missing host and unknown roles including prototype names", async () => {
+    await writeFile(file, CONFIG);
+    await rejects({ kind: "host" }, { model: "model-b" }, "hostMissing", 404);
+    for (const role of ["nobody", "toString", "constructor"])
+      await rejects(
+        { kind: "role", role },
+        { effort: "low" },
+        "unknownRole",
+        404,
+      );
+  });
+
+  it.each(TARGETS)(
+    "reports the schema message for invalid fields for $kind",
+    async (target) => {
+      for (const model of ["", "-m", "a\u0007b"]) {
+        const checked = modelNameSchema.safeParse(model);
+        if (checked.success)
+          throw new Error("Expected an invalid model fixture.");
+        await rejects(
+          target,
+          { model },
+          "invalidModel",
+          422,
+          checked.error.issues[0]?.message,
+        );
+      }
+      for (const effort of ["", "HIGH", " high", "high\n"]) {
+        const checked = effortSchema.safeParse(effort);
+        if (checked.success)
+          throw new Error("Expected an invalid effort fixture.");
+        await rejects(
+          target,
+          { effort },
+          "invalidEffort",
+          422,
+          checked.error.issues[0]?.message,
+        );
+      }
+    },
+  );
+
+  it.each(TARGETS)(
+    "returns the current text and revision without writing an empty change for $kind",
+    async (target) => {
+      const write = vi.mocked(fs.writeFile).mockClear();
+      const rename = vi.mocked(fs.rename).mockClear();
+      expect(await edit(target, {})).toEqual({
+        path: file,
+        legacy: false,
+        revision: configRevision(WITH_HOST),
+        text: WITH_HOST,
+      });
+      expect(write).not.toHaveBeenCalled();
+      expect(rename).not.toHaveBeenCalled();
+    },
+  );
 });

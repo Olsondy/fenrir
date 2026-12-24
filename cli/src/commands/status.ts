@@ -108,6 +108,7 @@ export async function status(
     return {
       ...agent,
       model: reported?.model ?? agent.model ?? null,
+      effort: agent.effort ?? null,
       usage: reported?.usage ?? null,
       elapsed: Math.max(
         0,
@@ -135,7 +136,11 @@ export async function status(
     ["AGENT", (agent) => agent.name],
     ["ROLE", (agent) => agent.role],
     ["KIND", (agent) => agent.kind],
-    ["MODEL", (agent) => agent.model ?? "vendor default"],
+    [
+      "MODEL",
+      (agent) =>
+        `${agent.model ?? "vendor default"}${agent.effort ? ` (${agent.effort})` : ""}`,
+    ],
     ["STATUS", (agent) => agent.status],
     ["ELAPSED", (agent) => `${agent.elapsed.toFixed(1)}s`],
     ["TOKENS", (agent) => usageText(agent.usage)],

@@ -5,6 +5,8 @@ export interface AdapterOptions {
   launchArgs?: readonly string[];
   /** The role's model; the adapter adds the vendor's model flag. */
   model?: string;
+  /** The reasoning effort; the adapter adds the vendor's effort flag. */
+  effort?: string;
   /** Required for Codex; the caller owns the path and its parent directory. */
   outputFile?: string;
 }
@@ -77,4 +79,6 @@ export interface Adapter {
   /** A fresh parser per agent attempt; parsers may buffer across lines. */
   createActivityParser(): ActivityParser;
   version(): Promise<string>;
+  /** Models offered by the vendor CLI; rejects when the command fails. */
+  listModels?(cwd: string): Promise<string[]>;
 }

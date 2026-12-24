@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
-import { loadConfig } from "../config/index.js";
+import { configuredEffort, loadConfig } from "../config/index.js";
 import { readRoleInstructions } from "../config/roles.js";
 import { excerptOf } from "../events/excerpt.js";
 import { appendEvent, readEvents } from "../events/log.js";
@@ -315,6 +315,7 @@ export async function dispatch(
       attempt: previous ? (previous.attempt ?? 1) + 1 : 1,
       task: taskId,
       model: role.model ?? null,
+      effort: configuredEffort(role.kind, role) ?? null,
       final_message_file: join(
         directory,
         "messages",
@@ -336,6 +337,7 @@ export async function dispatch(
     const adapterOptions = {
       launchArgs: role.launch_args,
       ...(role.model === undefined ? {} : { model: role.model }),
+      ...(role.effort === undefined ? {} : { effort: role.effort }),
       outputFile: agent.final_message_file,
     };
     // The prompt goes on stdin: argv stays short whatever the prompt's size.
@@ -395,6 +397,7 @@ export async function dispatch(
       task: task.agent.task ?? null,
       resumed: Boolean(options.resume),
       ...(task.agent.model ? { model: task.agent.model } : {}),
+      ...(task.agent.effort ? { effort: task.agent.effort } : {}),
       sent,
     });
     dispatched = true;

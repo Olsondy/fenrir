@@ -171,7 +171,7 @@ prompt is written to the command's stdin, which is then closed; commands run
 without a shell. Role instructions are read from the
 main checkout and prepended to the task prompt; `--prompt-file` is relative to
 the caller's directory. Relative executable paths resolve from the main checkout.
-Only the role's configured `launch_args` and `model` are passed to the adapter.
+Only the role's configured `launch_args`, `model` and `effort` are passed to the adapter.
 
 Git identifies the main checkout even when invoked from a linked worktree.
 Dispatch creates or reuses `<main checkout>/.worktree/<branch>` without
@@ -263,6 +263,8 @@ records without these fields remain readable. Resume resets both fields for
 the new attempt. `attempt` counts attempts (1, then +1 per resume; records
 without it count as 1), `task` is the `--task` id or `null`, and `model` is
 the role's configured model or `null` for the vendor default (absent in older
+records). `effort` is the reasoning effort set in the configuration, also when
+it is set in `launch_args`, or `null` when fenrir knows none (absent in older
 records).
 
 State writers serialize through `.fenrir/runs/.state.lock` and replace JSON files
@@ -299,11 +301,11 @@ the run state: `status` and `watch` no longer know earlier runs, and agents
 running at that moment cannot record their completion.
 
 Text status lists each agent's role, kind, model (`vendor default` when none is
-known), status, elapsed time, tokens, exit code and log path, then a `Usage:`
+known; followed by the effort in brackets when fenrir knows it), status, elapsed time, tokens, exit code and log path, then a `Usage:`
 line with the run's total when any agent reported usage. JSON status returns
 `{ "run": "<run-id>", "agents": [...] }`, with the persisted agent fields plus
 `elapsed` in seconds, `model` (the stream-reported model, else the configured
-one, else `null`) and `usage` (the attempt's latest usage or `null`), and a
+one, else `null`), `effort` (or `null`) and `usage` (the attempt's latest usage or `null`), and a
 top-level `usage` when the run has any. Completed agents use
 their end time, so elapsed does not keep increasing. Status does not require
 configuration or vendor executables. When the run has tasks, text status adds a
@@ -375,7 +377,7 @@ state, agent state and the workflow phase are computed from it.
 
 | Source | Type | Fields | Written by |
 | --- | --- | --- | --- |
-| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?`, `sent?` | dispatch, before the monitor starts |
+| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?`, `effort?`, `sent?` | dispatch, before the monitor starts |
 | `cli` | `agent.started` | `agent`, `attempt`, `pid` | monitor |
 | `cli` | `agent.session` | `agent`, `attempt`, `session_id` | monitor, once per attempt |
 | `agent` | `agent.activity` | `agent`, `attempt`, `kind`, `summary`, `detail?`, `item?`, `state?` | monitor, while the agent runs |
@@ -404,6 +406,10 @@ lack them, as does an exit whose monitor never got a final message
 
 `agent.dispatched.model` is the role's configured model; `agent.model` is the
 model the vendor's stream names (Claude Code does; Codex and agy do not).
+`agent.dispatched.effort` is the effort set in the configuration, also when it is
+set in `launch_args`. It is what fenrir passed on: a vendor may treat a level that
+the model lacks in its own way. Without a setting the field is absent, because
+the vendor's own configuration then decides.
 `agent.usage.usage` is the attempt's cumulative usage so far, so the latest
 record replaces earlier ones: `input_tokens` (including cached input),
 `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `context_used`,
@@ -540,6 +546,7 @@ confirmation. Everything the host may do is in its `launch_args`:
 host:
   kind: claude              # the only kind so far
   model: example-model      # optional
+  effort: high              # optional
   launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
   max_turns: 30             # then the host is blocked; resume allows as many again
   max_open: 1               # hosts open at once in this project, 1 to 10
@@ -556,6 +563,10 @@ supervisor. The supervisor runs the host one turn at a time (`claude -p`, resume
 in the same session) and wakes it when an agent of the run exits, the user
 answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
+
+Each turn reads the configuration again, so a changed `model` or `effort` applies
+from the next turn. After a change of the model that turn probably has to read
+the conversation without its cache, which costs more once.
 
 **Several hosts.** `host.max_open` is the number of hosts that may be open in the
 project at once, 1 by default. A host is open until it is closed or stopped, also
@@ -628,7 +639,9 @@ agent results and answers that no finished turn received.
 If something is missing, the host is told; after two reminders that change
 nothing it is blocked. State is in `host.json` and `host.beat` in the run
 directory, the raw output of each turn in `logs/host-<turn>.log`. `host.*` events
-in the event log let the board show the host's state, context size and cost.
+in the event log let the board show the host's state, context size and cost;
+`host.turn_started` names the model and effort the turn was started with, when
+the configuration sets them.
 
 ## Board
 
@@ -659,7 +672,8 @@ scrolling.
 
 The agent dock on the right is collapsed to a strip by default: one dot per
 agent attempt (live ones pulse) and the number of live agents. Open, it shows
-each attempt with its model (or `vendor default`), tokens, cost, context use
+each attempt with its model (or `vendor default`), its effort when fenrir set
+one (`example-model · high`), tokens, cost, context use
 when the vendor reports it, and live activity (long paths keep their last two
 parts), plus the run's files. Selecting a task opens the dock with the task's
 details and its attempts; closing the task collapses a dock that it opened.
@@ -679,31 +693,40 @@ each running agent is doing.
   `fenrir task set`; the conversation between the host and the user is not
   recorded.
 
-**Role models.** With no task selected, the open dock lists the configured
-roles with their kind and model.
-- **Changing a model.** Clicking a model opens a menu: the vendor's candidates
-  from `agents.<kind>.models`, the models this project's runs used, the vendor
-  default, and a field for any other name.
-- **What a choice writes.** A choice saves at once, and writes only
-  `roles.<role>.model` in the configuration file in use. The vendor default
-  removes the field. Comments and every other key are kept.
-- **When it applies.** The change applies from the next dispatch or resume of
-  that role; running agents are not affected.
-- **Read-only cases.** A role whose model is set in `launch_args` is shown
-  locked. A hand edit of the file shows up on open pages; saving over it is
-  refused and the page reloads the file.
+**Models.** The Models button in the header of the home page and of a run page
+opens a panel with the managed host, when one is configured, and every role.
+Each has a model and a reasoning effort.
+- **Changing a model.** Clicking a model opens a menu: the candidates from
+  `agents.<kind>.models`, the models the vendor's CLI lists (only `agy models`
+  does), the models this project's runs used, the default, and a field for any
+  other name.
+- **Changing the effort.** One click on a level of the vendor. fenrir does not
+  check whether the model supports it. An agy model with the level in its name,
+  such as `example-high`, changes to its sibling, such as `example-medium`.
+- **Default** means that fenrir passes nothing and the vendor's own
+  configuration decides. fenrir does not read it, so the board does not name it.
+- **What a choice writes.** A choice saves at once, and writes only `model` and
+  `effort` of that role or of `host` in the configuration file in use. Comments
+  and every other key are kept. The file belongs to the project, so the choice
+  applies to all its runs.
+- **When it applies.** A role uses it from its next dispatch or resume, the
+  managed host from its next turn. A running step is not affected.
+- **Read-only cases.** A model or an effort set in `launch_args` is shown
+  locked, each on its own. A hand edit of the file shows up on open pages;
+  saving over it is refused and the page reloads the file.
 
 This is the only change the board makes ([ADR 0007](decisions/0007-board-role-model-config.md)).
 It never dispatches, and writes no run state. The write is
-`PATCH /api/config/roles/<role>/model` with a JSON body
-`{ "model": string | null, "revision": string }` and must carry:
+`PATCH /api/config/roles/<role>` or `PATCH /api/config/host` with a JSON body
+`{ "model"?: string | null, "effort"?: string | null, "revision": string }`, with
+at least one of the first two, and must carry:
 - the page's origin;
 - the token the server embeds in the page it serves (a new one per start);
 - the revision (sha256) of the file the page last read: 409 when the file
   changed since.
 
 Every other request method is refused with 405. A static export
-(`--out`, below) has no token and shows models read-only.
+(`--out`, below) has no token and shows models and efforts read-only.
 
 - Graph: one lane per owner (`user` and `host` first, then roles in order of
   first registration, each with the agent kind it ran), one column per
@@ -734,8 +757,12 @@ Every other request method is refused with 405. A static export
   being written is picked up once complete; unreadable lines are counted and
   shown as a warning.
 - One write only: the board never writes run state, never takes the state
-  lock, and never dispatches. Apart from the role model `PATCH` above, only `GET`
+  lock, and never dispatches. Apart from the two `PATCH` routes above, only `GET`
   and `HEAD` are accepted.
+- Vendor CLIs: when a role uses agy, the live board runs `agy models` in the
+  background, once, and again when the configured command changes. If it fails,
+  the board prints a warning, offers the other models and tries again after 10
+  minutes at the earliest.
 - Local only: it listens on `127.0.0.1` and rejects requests whose `Host` is not
   `127.0.0.1:<port>` or `localhost:<port>`. The page loads nothing from the
   network.
@@ -795,8 +822,8 @@ file is replaced (written to a temporary file beside it, then renamed).
   the rest, role instructions and attached diffs are not embedded.
 - **What it leaves out:** run files (plans, cards, receipts, reviews, prompts)
   are not embedded; their chips show the path only. Agent logs and `run.json`
-  are not embedded; worktree paths in agent activity are made relative. Role
-  models are read-only, and nothing updates after the export: the top bar shows
+  are not embedded; worktree paths in agent activity are made relative. Models
+  and efforts are read-only, no vendor CLI is asked for its models, and nothing updates after the export: the top bar shows
   `snapshot` with the export time, and elapsed times stop at that time.
 - **Specs:** read from GitHub once, as the live board does. When they cannot be
   read, the export still runs without them and prints a warning.
@@ -819,7 +846,7 @@ of the run's branches; one card per run, then specs and issues without a run;
 run summaries carry `title`, `issues`, `branches`, `started_at` and
 `latest_lane`); `GET /api/runs/<id>` (`?until=<n>` for the run as of
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
-`config` or `null`) and `usage`, and `summary.usage` adds tokens and same-currency
+`config` or `null`), `effort` and `usage`, and `summary.usage` adds tokens and same-currency
 cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative
 path>`; `GET /api/runs/<id>/message?agent=<name>&attempt=<n>&side=sent|reply`
 (`text`, `role`, `attached`, `truncated`); `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
@@ -842,6 +869,7 @@ roles:
     packet: worker
     kind: codex
     model: example-model
+    effort: high
     launch_args: [--sandbox, workspace-write]
   planner:
     packet: plan-partner
@@ -880,6 +908,17 @@ agents:
   reads no vendor configuration. It must not start with `-`, and setting the
   model in `launch_args` as well (`--model`, or Codex `-m` / `-c model=…`) is a
   config error.
+- `effort` is optional: the reasoning effort, passed as `--effort` on new and
+  resumed attempts. Without it nothing is passed and the vendor's own
+  configuration applies.
+  - **Levels** are the vendor's own words: a lower-case letter, then lower-case
+    letters, digits, `_` or `-`. fenrir does not check them against the vendor
+    or the model.
+  - **Set twice** is a config error: in `launch_args` as well (`--effort`, or
+    Codex `-c model_reasoning_effort=…`), or, for agy, next to a model whose
+    name ends in a level, such as `example-high`.
+  - **Codex** has `--effort` in 0.180.0; whether older versions have it was not
+    checked.
 - `host` is optional and turns on the [managed host](#managed-host).
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
   be an integer from 1 to 2, as specified for lite mode in ADR 0001.
@@ -893,7 +932,7 @@ agents:
   `command`, which defaults to the kind's name. A command is an executable name
   or path, not a shell command with arguments.
   - **`models`** is an optional list of candidate model names for that vendor's
-    roles. The board offers them when a role's model is changed.
+    roles and host. The board offers them when a model is changed.
   - **Names** follow the `model` rule: not starting with `-`, no control
     characters.
 - Unknown fields are rejected, except arbitrary role names and verification
@@ -940,6 +979,8 @@ Every adapter exposes:
 - `opts.model`: the role's model. Claude and agy get `--model <model>` after the
   launch args; Codex gets `-m <model>` inside `exec` / `exec resume`. Without it
   no model flag is added.
+- `opts.effort`: the role's effort, as `--effort <level>` directly after the model
+  flag. Without it no effort flag is added.
 - `opts.outputFile`: required for Codex, which passes it to `-o` on both new and
   resumed runs. The caller chooses a unique path and creates its parent
   directory. Other adapters ignore this option.
@@ -952,6 +993,8 @@ Every adapter exposes:
 - `version()`: runs the configured executable with `--version` without a shell,
   returns its version string, and rejects missing binaries, failed probes or
   unrecognized version output. The probe times out after 10 seconds.
+- `listModels(cwd)`: only on the agy adapter. Runs `agy models` and returns the
+  model ids; rejects when the command fails or takes longer than 15 seconds.
 - `createActivityParser()`: returns a parser for one agent attempt. `parse(line)`
   takes one complete stdout line and returns normalized activities
   (`kind`, `summary`, optional `detail`, `item`, `state`); unrecognized lines

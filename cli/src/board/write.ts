@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import type { ConfigChange, ConfigTarget } from "../config/index.js";
 
 /** The largest JSON body the model write accepts. */
 export const MAX_WRITE_BODY = 4096;
@@ -59,9 +60,9 @@ export async function readBody(
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** `{ model, revision }`; a blank model means the vendor default. */
-export function parseModelBody(text: string): {
-  model: string | null;
+/** An absent field is unchanged; a blank string clears it, as does null. */
+export function parseChangeBody(text: string): {
+  change: ConfigChange;
   revision: string;
 } {
   let body: unknown;
@@ -70,27 +71,36 @@ export function parseModelBody(text: string): {
   } catch {
     throw new WriteRequestError(400, "The body is not valid JSON.");
   }
-  const { model, revision } = (body ?? {}) as {
-    model?: unknown;
-    revision?: unknown;
-  };
   if (
-    typeof revision !== "string" ||
-    !(model === null || typeof model === "string")
+    body === null ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    Object.keys(body).some(
+      (key) => key !== "model" && key !== "effort" && key !== "revision",
+    )
   )
-    throw new WriteRequestError(
-      400,
-      'Send { "model": string | null, "revision": string }.',
-    );
-  return { model: model?.trim() ? model : null, revision };
+    throw new WriteRequestError(400, "Send only model, effort and revision.");
+  const { revision, ...fields } = body as Record<string, unknown>;
+  if (typeof revision !== "string" || Object.keys(fields).length === 0)
+    throw new WriteRequestError(400, "Send a revision and model or effort.");
+  const change: ConfigChange = {};
+  for (const key of ["model", "effort"] as const) {
+    if (!Object.hasOwn(fields, key)) continue;
+    const value = fields[key];
+    if (value !== null && typeof value !== "string")
+      throw new WriteRequestError(400, `${key} must be a string or null.`);
+    change[key] = typeof value === "string" && value.trim() ? value : null;
+  }
+  return { change, revision };
 }
 
-/** The role in `/api/config/roles/<role>/model`, or null for any other path. */
-export function roleModelPath(pathname: string): string | null {
-  const match = /^\/api\/config\/roles\/([^/]+)\/model$/.exec(pathname);
+/** The existing config section addressed by either write route. */
+export function configTarget(pathname: string): ConfigTarget | null {
+  if (pathname === "/api/config/host") return { kind: "host" };
+  const match = /^\/api\/config\/roles\/([^/]+)$/.exec(pathname);
   if (!match?.[1]) return null;
   try {
-    return decodeURIComponent(match[1]);
+    return { kind: "role", role: decodeURIComponent(match[1]) };
   } catch {
     throw new WriteRequestError(400, "Malformed role name.");
   }

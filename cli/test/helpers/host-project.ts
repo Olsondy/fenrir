@@ -41,7 +41,13 @@ export function setupHostProject() {
     root: "",
     launchArgs: [] as string[],
     maxOpen: undefined as number | undefined,
-    async configure() {
+    async configure(
+      settings: {
+        model?: string;
+        effort?: string;
+        launch_args?: readonly string[];
+      } = {},
+    ) {
       await writeFile(
         join(project.root, ".fenrir/config.yaml"),
         stringify({
@@ -62,6 +68,7 @@ export function setupHostProject() {
           host: {
             kind: "claude",
             launch_args: ["--permission-mode", "default"],
+            ...settings,
             ...(project.maxOpen === undefined
               ? {}
               : { max_open: project.maxOpen }),
@@ -137,6 +144,7 @@ export function setupHostProject() {
               prompt: string;
               resumed: boolean;
               nested: string | null;
+              args: string[];
             },
         );
     },

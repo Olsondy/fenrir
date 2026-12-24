@@ -6,8 +6,10 @@ import type {
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
 import { StatusToken } from "../components/common.js";
+import { ModelsButton } from "../components/RoleModels.js";
 import { usagePair } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
+import { modelAndEffort } from "../lib/role-models.js";
 import {
   cardStatus,
   cardTarget,
@@ -86,8 +88,9 @@ function TrackingCard({ card }: { card: Card }) {
           )}
           <b>{lane.role}</b>
           <span class="model">
-            {lane.kind}
-            {lane.model ? ` · ${lane.model}` : ""}
+            {[lane.kind, modelAndEffort(lane.model, lane.effort)]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
           {hasUsage && (
             <span class="tk mono" title={t("usageTitle")}>
@@ -142,7 +145,13 @@ function TrackingCard({ card }: { card: Card }) {
     <div class={cls}>{content}</div>
   );
 }
-export function TrackingHome({ overview }: { overview: BoardOverview }) {
+export function TrackingHome({
+  overview,
+  openModels,
+}: {
+  overview: BoardOverview;
+  openModels: () => void;
+}) {
   const t = useT(),
     [expanded, setExpanded] = useState(false),
     { counts } = overview.tracking;
@@ -165,7 +174,7 @@ export function TrackingHome({ overview }: { overview: BoardOverview }) {
           <span class="kstat">
             <b>{counts.done}</b> {t("count.done")}
           </span>
-          <Tools />
+          <Tools lead={<ModelsButton onOpen={openModels} />} />
         </div>
       </header>
       <section class="kanban" aria-label={t("tracking")}>

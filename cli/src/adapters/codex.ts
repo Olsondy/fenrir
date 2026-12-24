@@ -1,4 +1,5 @@
 import {
+  effortArgs,
   emptyResponseMessage,
   errorText,
   events,
@@ -41,6 +42,7 @@ export function createCodexAdapter(command = "codex"): Adapter {
       "exec",
       ...(sessionId ? ["resume", sessionId] : []),
       ...modelArgs("-m", opts.model),
+      ...effortArgs(opts.effort),
       "--json",
       "-o",
       opts.outputFile,

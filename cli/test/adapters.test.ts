@@ -3,11 +3,21 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AgentInvocation, getAdapter } from "../src/adapters/index.js";
+import { createAgyAdapter, parseAgyModels } from "../src/adapters/agy.js";
+import {
+  type AdapterOptions,
+  type AgentInvocation,
+  getAdapter,
+} from "../src/adapters/index.js";
+import { effortArgs } from "../src/adapters/shared.js";
 import { configSchema } from "../src/config/index.js";
 import { resolveCommand } from "../src/run/command.js";
 import { scriptName } from "./helpers/platform.js";
-import { liveCallTimeoutMs, liveTestTimeoutMs } from "./helpers/timing.js";
+import {
+  liveCallTimeoutMs,
+  liveTestTimeoutMs,
+  within,
+} from "./helpers/timing.js";
 
 const kinds = ["claude", "codex", "agy"] as const;
 const sessionId = "00000000-0000-4000-8000-000000000004";
@@ -33,6 +43,84 @@ async function fixture(kind: string, outcome: string) {
     "utf8",
   );
 }
+
+describe("agy model listing", () => {
+  it.each(["\n", "\r\n"])(
+    "parses tab-separated ids with %j line endings",
+    (eol) => {
+      expect(
+        parseAgyModels(
+          [
+            "Fetching available models...",
+            "gemini-4-neon-high\tGemini Neon (High)",
+            "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+            "gemini-4-neon-high\tDuplicate",
+            " no-tab ",
+            "\tEmpty",
+            "  \tBlank",
+            "-flag\tInvalid",
+            "bad\u0000id\tInvalid",
+            "bad\rid\tInvalid",
+            " spaced-id \tTrimmed",
+          ].join(eol),
+        ),
+      ).toEqual(["gemini-4-neon-high", "gemini-pro-orchestrator", "spaced-id"]);
+    },
+  );
+
+  it("offers listing only on agy", () => {
+    expect(getAdapter("agy").listModels).toBeTypeOf("function");
+    expect(getAdapter("codex").listModels).toBeUndefined();
+    expect(getAdapter("claude").listModels).toBeUndefined();
+  });
+
+  async function listing(mode: string) {
+    const directory = await temporaryDirectory();
+    const command = join(directory, scriptName("models wrapper; literal"));
+    await writeFile(
+      command,
+      await readFile(new URL("./fixtures/agy-models.cjs", import.meta.url)),
+    );
+    await chmod(command, 0o755);
+    await writeFile(join(directory, "mode"), mode);
+    return { directory, adapter: createAgyAdapter(command) };
+  }
+
+  it("resolves the configured command without a shell, uses cwd and closes stdin", async () => {
+    const { directory, adapter } = await listing("success");
+    expect(await adapter.listModels?.(directory)).toEqual([
+      "gemini-4-neon-high",
+      "gemini-pro-orchestrator",
+    ]);
+  });
+
+  it.each(["fail", "overflow"])("rejects a %s listing", async (mode) => {
+    const { directory, adapter } = await listing(mode);
+    await expect(adapter.listModels?.(directory)).rejects.toThrow(
+      mode === "fail" ? "listing failed" : /maxBuffer/,
+    );
+  });
+
+  it("rejects a missing executable", async () => {
+    const directory = await temporaryDirectory();
+    await expect(
+      createAgyAdapter(join(directory, "missing")).listModels?.(directory),
+    ).rejects.toThrow(/ENOENT/);
+  });
+
+  it("kills a listing after fifteen seconds even when it ignores SIGTERM", async () => {
+    const { directory, adapter } = await listing("hang");
+    const started = Date.now();
+    await expect(adapter.listModels?.(directory)).rejects.toMatchObject({
+      killed: true,
+      signal: "SIGKILL",
+    });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(within(0.5));
+    expect(Date.now() - started).toBeLessThan(within(0.9));
+    const pid = Number(await readFile(join(directory, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+});
 
 describe.each(kinds)("%s adapter", (kind) => {
   const adapter = getAdapter(kind);
@@ -1109,6 +1197,143 @@ describe("agy streaming results", () => {
         "denied: Bash",
       );
     }
+  });
+});
+
+describe("effortArgs", () => {
+  it("omits an undefined effort", () => {
+    expect(effortArgs(undefined)).toEqual([]);
+  });
+
+  it.each(["high", "none", "future-level_2"])(
+    "accepts the schema-valid effort %s without translation",
+    (effort) => {
+      expect(effortArgs(effort)).toEqual(["--effort", effort]);
+    },
+  );
+});
+
+describe.each(kinds)("%s effort options", (kind) => {
+  const adapter = getAdapter(kind);
+  const methods = [
+    "buildCommand",
+    "buildResume",
+    "buildInvocation",
+    "buildResumeInvocation",
+  ] as const;
+
+  describe.each(methods)("%s", (method) => {
+    const resumed =
+      method === "buildResume" || method === "buildResumeInvocation";
+    const invocation =
+      method === "buildInvocation" || method === "buildResumeInvocation";
+    const launchArgs = ["--custom", "value with spaces"];
+    const opts = { launchArgs, outputFile: "final message.txt" };
+    const prompt = "--literal prompt\nnext line";
+    const modelFlag = kind === "codex" ? "-m" : "--model";
+    const modelPosition = kind === "codex" ? (resumed ? 8 : 6) : 3;
+    const baseline = {
+      claude: [
+        "claude",
+        ...launchArgs,
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        ...(resumed ? ["--resume", sessionId] : []),
+        ...(invocation ? [] : ["--", prompt]),
+      ],
+      codex: [
+        "codex",
+        ...launchArgs,
+        "-c",
+        "check_for_update_on_startup=false",
+        "exec",
+        ...(resumed ? ["resume", sessionId] : []),
+        "--json",
+        "-o",
+        "final message.txt",
+        "--",
+        invocation ? "-" : prompt,
+      ],
+      agy: [
+        "agy",
+        ...launchArgs,
+        "--output-format",
+        "stream-json",
+        ...(resumed ? ["--conversation", sessionId] : []),
+        ...(invocation ? ["--input-format", "stream-json"] : ["-p", prompt]),
+      ],
+    }[kind];
+
+    function build(options: AdapterOptions): string[] {
+      switch (method) {
+        case "buildCommand":
+          return adapter.buildCommand(prompt, options);
+        case "buildResume":
+          return adapter.buildResume(sessionId, prompt, options);
+        case "buildInvocation":
+          return adapter.buildInvocation(prompt, options).argv;
+        case "buildResumeInvocation":
+          return adapter.buildResumeInvocation(sessionId, prompt, options).argv;
+      }
+    }
+
+    const modelCases = [
+      { name: "without a model", options: {} },
+      { name: "with a model", options: { model: "model-x" } },
+    ];
+
+    it.each(modelCases)(
+      "preserves the exact argv $name when effort is absent",
+      ({ options }) => {
+        const expected = [...baseline];
+        if ("model" in options) {
+          expected.splice(modelPosition, 0, modelFlag, "model-x");
+        }
+        expect(build({ ...opts, ...options })).toEqual(expected);
+      },
+    );
+
+    it.each(modelCases)(
+      "places --effort high exactly once at the model boundary $name",
+      ({ options }) => {
+        const expected = [...baseline];
+        const model = "model" in options ? [modelFlag, "model-x"] : [];
+        expected.splice(modelPosition, 0, ...model, "--effort", "high");
+        const argv = build({ ...opts, ...options, effort: "high" });
+        expect(argv).toEqual(expected);
+        expect(argv.filter((arg) => arg === "--effort")).toHaveLength(1);
+        expect(argv.filter((arg) => arg === "high")).toHaveLength(1);
+        const position = argv.indexOf("--effort");
+        expect(position).toBe(modelPosition + model.length);
+        if (kind === "codex") {
+          expect(position).toBeGreaterThan(argv.indexOf("exec"));
+          if (resumed) {
+            expect(argv.slice(argv.indexOf("resume"), position)).toEqual([
+              "resume",
+              sessionId,
+              ...model,
+            ]);
+          }
+        } else {
+          for (const marker of ["--", "-p"]) {
+            const index = argv.indexOf(marker);
+            if (index !== -1) expect(position).toBeLessThan(index);
+          }
+          if (kind === "agy" && !invocation) {
+            expect(argv.slice(-2)).toEqual(["-p", prompt]);
+          }
+        }
+      },
+    );
+
+    it.each(["-x", "", " ", " high", "HIGH", "high\n", "high level"])(
+      "rejects schema-invalid effort %j before returning argv",
+      (effort) => {
+        expect(() => build({ ...opts, effort })).toThrow("effort");
+      },
+    );
   });
 });
 

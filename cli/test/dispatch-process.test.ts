@@ -32,7 +32,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       "--sandbox",
       "workspace-write",
     ];
-    await project.configure();
+    await project.configure("codex", "claude", "model-one", "low");
     const result = await project.cli(project.dispatchArgs("feat/task"));
     expect(result.code).toBe(0);
     expect(result.stdout).toMatch(/^agent-[a-f0-9-]+\n$/);
@@ -56,8 +56,16 @@ describe("dispatch, status and watch with a fake adapter", () => {
       status: "running",
       exit_code: null,
       log: running.log,
+      model: "model-one",
+      effort: "low",
     });
     expect(state.agents[0].elapsed).toBeGreaterThanOrEqual(0);
+    await project.configure("codex", "claude", "model-two", "high");
+    expect((await readRun(root, "test")).agents[0]).toMatchObject({
+      status: "running",
+      model: "model-one",
+      effort: "low",
+    });
     await writeFile(gate, "");
     const agent = await completed("test", result);
     expect(agent).toMatchObject({
@@ -75,6 +83,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
     );
     expect(receipt.cwd).toBe(join(root, ".worktree/feat/task"));
     expect(receipt.args).toContain("--sandbox");
+    expect(receipt.args).toContain("model-one");
+    expect(receipt.args).not.toContain("model-two");
+    expect(
+      receipt.args.slice(
+        receipt.args.indexOf("--effort"),
+        receipt.args.indexOf("--effort") + 2,
+      ),
+    ).toEqual(["--effort", "low"]);
     expect(receipt.args).not.toContain("--yolo");
     // The prompt arrives on stdin; argv ends with codex's stdin marker.
     expect(receipt.args.at(-1)).toBe("-");

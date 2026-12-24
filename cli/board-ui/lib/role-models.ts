@@ -28,14 +28,107 @@ export function parseModelInput(
   return { ok: true, model };
 }
 
-/** Menu groups: configured candidates, then models runs used that the config does not list. */
+/** Family and level of an agy model whose final suffix is a known effort. */
+export function levelInModel(
+  entry: Pick<BoardRoleEntry, "kind" | "efforts">,
+  model: string | null,
+): { family: string; level: string } | null {
+  if (entry.kind !== "agy" || model === null) return null;
+  const suffix = model.lastIndexOf("-");
+  const family = model.slice(0, suffix);
+  const level = model.slice(suffix + 1);
+  return suffix > 0 && entry.efforts.includes(level) ? { family, level } : null;
+}
+
+export interface LevelChoice {
+  /** The current level; null when fenrir does not know it. */
+  current: string | null;
+  /** The buttons in order; null is the CLI's own setting. */
+  options: (string | null)[];
+  /** The level is part of the model's name. */
+  in_model: boolean;
+  locked: boolean;
+}
+
+/** The effort buttons, or the available sibling models when effort is in the name. */
+export function levelChoice(entry: BoardRoleEntry): LevelChoice {
+  const embedded = levelInModel(entry, entry.model);
+  const locked =
+    entry.effort_locked_by_launch_args ||
+    (embedded !== null && entry.locked_by_launch_args);
+  if (embedded) {
+    const models = new Set([
+      ...entry.candidates,
+      ...entry.listed,
+      ...entry.used,
+    ]);
+    return {
+      current: embedded.level,
+      options: entry.efforts.filter(
+        (level) =>
+          level === embedded.level || models.has(`${embedded.family}-${level}`),
+      ),
+      in_model: true,
+      locked,
+    };
+  }
+  const options: (string | null)[] = [null, ...entry.efforts];
+  if (entry.effort !== null && !options.includes(entry.effort))
+    options.push(entry.effort);
+  return { current: entry.effort, options, in_model: false, locked };
+}
+
+export type ConfigChange = { model?: string | null; effort?: string | null };
+
+/** What to save when choosing another model. */
+export function modelChange(
+  entry: BoardRoleEntry,
+  model: string | null,
+): ConfigChange | null {
+  if (entry.locked_by_launch_args || model === entry.model) return null;
+  return levelInModel(entry, model) &&
+    entry.effort !== null &&
+    !entry.effort_locked_by_launch_args
+    ? { model, effort: null }
+    : { model };
+}
+
+/** What to save when choosing another effort or sibling model. */
+export function levelChange(
+  entry: BoardRoleEntry,
+  level: string | null,
+): ConfigChange | null {
+  const choice = levelChoice(entry);
+  if (choice.locked || level === choice.current) return null;
+  const embedded = levelInModel(entry, entry.model);
+  if (embedded)
+    return level === null ? null : { model: `${embedded.family}-${level}` };
+  return { effort: level };
+}
+
+/** Menu groups in priority order, keeping each model only in its first group. */
 export function menuGroups(entry: BoardRoleEntry): {
   configured: string[];
+  listed: string[];
   used: string[];
 } {
   const configured = [...new Set(entry.candidates)];
-  const used = [...new Set(entry.used)].filter((m) => !configured.includes(m));
-  return { configured, used };
+  const listed = [...new Set(entry.listed)].filter(
+    (m) => !configured.includes(m),
+  );
+  const used = [...new Set(entry.used)].filter(
+    (m) => !configured.includes(m) && !listed.includes(m),
+  );
+  return { configured, listed, used };
+}
+
+/** Model and effort as one label, omitting fields that are unknown. */
+export function modelAndEffort(
+  model: string | null,
+  effort: string | null,
+): string | null {
+  if (model === null) return effort;
+  return effort === null ? model : `${model} · ${effort}`;
 }
 
 export type SaveResult =
@@ -48,27 +141,28 @@ export type SaveResult =
       config: BoardRoleConfig | null;
     };
 
-/** Sends the one write the board allows: a role's model, or null for the vendor default. */
-export async function saveRoleModel(
-  role: string,
-  model: string | null,
+/** Save model and effort changes for an existing role or managed host. */
+export async function saveConfig(
+  target: { role: string } | "host",
+  change: ConfigChange,
   revision: string,
   token: string,
   send: typeof fetch = fetch,
 ): Promise<SaveResult> {
   let response: Response;
   try {
-    response = await send(
-      `/api/config/roles/${encodeURIComponent(role)}/model`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Fenrir-Token": token,
-        },
-        body: JSON.stringify({ model, revision }),
+    const path =
+      target === "host"
+        ? "/api/config/host"
+        : `/api/config/roles/${encodeURIComponent(target.role)}`;
+    response = await send(path, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Fenrir-Token": token,
       },
-    );
+      body: JSON.stringify({ ...change, revision }),
+    });
   } catch {
     return { ok: false, status: 0, code: "offline", message: "", config: null };
   }
@@ -89,7 +183,31 @@ export async function saveRoleModel(
 }
 
 /**
- * What the roles section shows: the server's overview, unless this page just
+ * Follows this page's own saves from one file revision to the next, so that a
+ * second choice made while the first is being saved is not refused as a
+ * conflict. A change made by anyone else is not followed: that save is refused.
+ */
+export function revisionChain() {
+  const next = new Map<string, string>();
+  return {
+    /** The revision the file has now, as far as own saves changed it. */
+    current(seen: string): string {
+      let revision = seen;
+      for (let to = next.get(revision); to; to = next.get(revision))
+        revision = to;
+      return revision;
+    },
+    /** The file is at `revision`; `from` is the one an own save replaced. */
+    now(revision: string, from?: string): void {
+      if (from !== undefined) next.set(from, revision);
+      // Equal content has an equal revision: a chain must end at the present one.
+      next.delete(revision);
+    },
+  };
+}
+
+/**
+ * What the models panel shows: the server's overview, unless this page just
  * saved and the overview has not caught up yet. Once both carry the same file
  * revision, the overview wins: it also carries newer run data, such as models
  * runs used, that the save response does not.

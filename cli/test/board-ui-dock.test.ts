@@ -19,7 +19,14 @@ const lane = (
   at: string,
   usage: AgentLane["usage"] = null,
 ): AgentLane =>
-  ({ key, status, dispatched_at: at, started_at: null, usage }) as AgentLane;
+  ({
+    key,
+    status,
+    dispatched_at: at,
+    started_at: null,
+    effort: null,
+    usage,
+  }) as AgentLane;
 
 describe("agent dock logic", () => {
   it("restores an auto-opened dock and preserves manual choices", () => {

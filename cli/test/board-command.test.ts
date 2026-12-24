@@ -10,13 +10,28 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
-import type { BoardServer, TrackerSource } from "../src/board/server.js";
+import type {
+  BoardServer,
+  BoardServerOptions,
+  TrackerSource,
+} from "../src/board/server.js";
 import type { BoardSnapshot } from "../src/board/types.js";
 import { board, exportBoard } from "../src/commands/board.js";
 import { mark, taskAdd } from "../src/commands/task.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
+
+vi.mock("../src/board/server.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../src/board/server.js")>();
+  return {
+    ...actual,
+    startBoardServer: (options: BoardServerOptions) =>
+      actual.startBoardServer({ ...options, listModels: null }),
+  };
+});
 
 let root: string;
 const servers: BoardServer[] = [];

@@ -175,7 +175,7 @@ program.addCommand(
 program
   .command("board")
   .description(
-    "Serve a local board of runs and tickets, or write it to a static file; can set a role's model",
+    "Serve a local board of runs and tickets, or write it to a static file; can set the model and effort of roles and the managed host",
   )
   .option("--run <id>", "Run to open first")
   .option("--spec <n>", "GitHub issue number of a spec to open first")

@@ -3,6 +3,7 @@ import { sumUsage } from "../events/usage.js";
 import {
   addCounts,
   deniedTools,
+  effortArgs,
   emptyResponseMessage,
   events,
   firstNonEmptyLine,
@@ -67,6 +68,7 @@ export function createClaudeAdapter(command = "claude"): Adapter {
       command,
       ...(opts.launchArgs ?? []),
       ...modelArgs("--model", opts.model),
+      ...effortArgs(opts.effort),
       "-p",
       "--verbose",
       "--output-format",

@@ -5,10 +5,12 @@ import { readReplaced } from "../run/store.js";
 import { configSchema, type FenrirConfig } from "./schema.js";
 
 export {
+  type ConfigChange,
   ConfigEditError,
+  type ConfigTarget,
   configRevision,
-  editRoleModel,
-  setRoleModel,
+  editConfig,
+  setConfigFields,
 } from "./edit.js";
 export {
   type AgentKind,
@@ -16,9 +18,17 @@ export {
   BUILTIN_ROLE_PACKETS,
   type BuiltinRolePacket,
   configSchema,
+  configuredEffort,
+  configuredModel,
+  EFFORT_LEVELS,
+  effortInArgs,
+  effortInModel,
+  effortSchema,
   type FenrirConfig,
   type HostConfig,
+  modelInArgs,
   modelNameSchema,
+  setsEffort,
   setsModel,
 } from "./schema.js";
 
