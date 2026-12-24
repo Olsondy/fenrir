@@ -92,3 +92,8 @@ export function cli(
     child.stdin.end(input);
   });
 }
+
+/** Arguments used to start the repository CLI from a child process. */
+export function fenrirCliCommand(): string[] {
+  return ["--import", loader, entrypoint];
+}
