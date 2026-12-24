@@ -463,6 +463,28 @@ describe("queued cards", () => {
     ).toContain("previous chain broke");
   });
 
+  it("refuses an anchor received by this turn, but accepts its later running or finished resume", () => {
+    const current = host({
+      turn_news: { turn: 2, agents: ["agent-1#1"], queue_break: null },
+    });
+    for (const status of ["succeeded", "failed"] as const) {
+      expect(
+        queueAfterReason(current, [{ ...running, status }], card, "/work"),
+      ).toContain("not this run's");
+      expect(
+        queueAfterReason(
+          current,
+          [{ ...running, status, attempt: 2 }],
+          card,
+          "/work",
+        ),
+      ).toBeUndefined();
+    }
+    expect(
+      queueAfterReason(current, [{ ...running, attempt: 2 }], card, "/work"),
+    ).toBeUndefined();
+  });
+
   it("requires done only for a successor and fails closed on a missing or blocked first line", () => {
     const queued = host({ chain: "one", queue: [card] });
     const done = { ...running, status: "succeeded" as const };

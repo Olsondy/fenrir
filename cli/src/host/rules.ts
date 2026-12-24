@@ -153,7 +153,7 @@ export function queueAfterReason(
     !previous ||
     !samePath(previous.worktree, worktree) ||
     (previous.status !== "running" &&
-      host.delivered.includes(attemptKeyOf(previous))) ||
+      received.includes(attemptKeyOf(previous))) ||
     (host.chain !== null && host.chain !== card.after)
   )
     return `Task "${card.after}" is not this run's running or undelivered last agent on branch "${card.branch}".`;

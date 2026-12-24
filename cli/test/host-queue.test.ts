@@ -9,7 +9,7 @@ import { hostResume, hostStop } from "../src/commands/host.js";
 import { status } from "../src/commands/status.js";
 import { loadConfig } from "../src/config/index.js";
 import { appendEvent, readEvents } from "../src/events/log.js";
-import { readHost, writeHost } from "../src/host/state.js";
+import { beat, readHost, writeHost } from "../src/host/state.js";
 import { processExists } from "../src/run/process.js";
 import {
   type AgentRecord,
@@ -142,6 +142,76 @@ describe("a managed queue of cards", () => {
         broken ? 1 : 3,
       );
       expect(prompts[3]?.prompt.match(/Agent agent-/g)).toHaveLength(3);
+    },
+  );
+
+  it.each([false, true])(
+    "uses news without a turn pid only while its supervisor is active (interrupted: %s)",
+    async (interrupted) => {
+      await gated();
+      await release(1, 2, 3);
+      await project.start("queue");
+      await project.wait();
+      const agents = (await run()).agents;
+      const first = agents.find((agent) => agent.task === "card1");
+      const second = agents.find((agent) => agent.task === "card2");
+      if (!first || !second) throw new Error("Missing chain results.");
+      await dispatch(
+        {
+          run: "garden",
+          role: "worker",
+          branch: "feat/chain",
+          promptFile: "requirement.txt",
+          resume: first.name,
+        },
+        project.root,
+      );
+      await withRunLock(project.root, async () => {
+        const host = await readHost(project.root, "garden");
+        if (!host) throw new Error("Missing host.");
+        host.state = "running";
+        host.supervisor = "active-turn";
+        host.turns += 1;
+        host.turn = null;
+        host.delivered = [];
+        host.turn_news = {
+          turn: host.turns,
+          agents: agents.map((agent) => `${agent.name}#${agent.attempt}`),
+          queue_break: null,
+        };
+        await writeHost(project.root, host);
+        await beat(project.root, "garden");
+      });
+      if (interrupted) await utimes(join(directory(), "host.beat"), 0, 0);
+      try {
+        const queued = dispatch(
+          {
+            run: "garden",
+            role: "worker",
+            branch: "feat/chain",
+            promptFile: "requirement.txt",
+            resume: second.name,
+            after: "card1",
+          },
+          project.root,
+        );
+        if (interrupted) await expect(queued).rejects.toThrow("already");
+        else {
+          await expect(queued).resolves.toBe("Queued card2 after card1.");
+          const host = await readHost(project.root, "garden");
+          expect(host?.turn).toBeNull();
+          expect(host?.turn_news?.agents).toContain(`${second.name}#1`);
+          expect(host?.delivered).toEqual([]);
+        }
+      } finally {
+        await withRunLock(project.root, async () => {
+          const host = await readHost(project.root, "garden");
+          if (!host) throw new Error("Missing host.");
+          host.supervisor = null;
+          host.state = "waiting-user";
+          await writeHost(project.root, host);
+        });
+      }
     },
   );
 
@@ -349,7 +419,10 @@ describe("a managed queue of cards", () => {
       await project.start("queue");
       await until(async () =>
         (await run()).agents.some(
-          (agent) => agent.task === "card2" && agent.monitor_pid !== null,
+          (agent) =>
+            agent.task === "card2" &&
+            typeof agent.monitor_pid === "number" &&
+            typeof agent.pid === "number",
         ),
       );
       await withDispatchLock(project.root, async () => {});
@@ -405,6 +478,18 @@ describe("a managed queue of cards", () => {
       await gated();
       await project.start("queue");
       await ready();
+      // The supervisor may still be delivering card1 to its monitor when the
+      // queue becomes visible. Killing it then can prevent card1 from starting,
+      // making the later wait for success impossible. This test interrupts the
+      // card2 commit boundary; first make card1's independent ownership certain.
+      await until(async () =>
+        (await run()).agents.some(
+          (agent) =>
+            agent.task === "card1" &&
+            typeof agent.monitor_pid === "number" &&
+            typeof agent.pid === "number",
+        ),
+      );
       const beat = join(directory(), "host.beat");
       const pid = Number(await readFile(beat, "utf8"));
       process.kill(pid, "SIGKILL");

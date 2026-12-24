@@ -500,6 +500,7 @@ export class Supervisor {
       onStart: (pid) => {
         // A lost pid only makes a later resume less careful.
         void this.update((next) => {
+          if (next.turns !== number || next.turn_news?.turn !== number) return;
           next.turn = { pid, at: new Date().toISOString() };
         }).catch(() => {});
       },

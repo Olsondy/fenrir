@@ -16,7 +16,13 @@ import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
 import { queueAfterReason } from "../host/rules.js";
-import { isFinished, readHost, turnAlive, writeHost } from "../host/state.js";
+import {
+  isFinished,
+  readHost,
+  supervisorAlive,
+  turnAlive,
+  writeHost,
+} from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
@@ -30,7 +36,7 @@ import {
   type RunRecord,
   readRunOrEmpty,
   runDirectory,
-  updateAgent,
+  updateOwnedAttempt,
   validateId,
   withDispatchLock,
   withRunLock,
@@ -238,7 +244,12 @@ async function readDispatchState(
   if (previous && !samePath(previous.worktree, worktree))
     throw new Error("Resume requires the original worktree branch.");
   const host = await readHost(root, id);
-  if (host?.turn_news && !turnAlive(host)) host.turn_news = null;
+  if (
+    host?.turn_news &&
+    !turnAlive(host) &&
+    !(host.supervisor !== null && (await supervisorAlive(root, id)))
+  )
+    host.turn_news = null;
   if (options.after !== undefined) {
     if (!host || isFinished(host.state))
       throw new Error(
@@ -541,16 +552,17 @@ export async function dispatch(
     // Events before the published state, as in the monitor. A monitor that
     // received the task records its own exit before it reports the error;
     // record one only for a recorded dispatch whose monitor never got that far.
-    const eventError = dispatched
-      ? await recordFailedStart(root, task.run, attempt).then(
-          () => undefined,
-          (failure: unknown) => failure,
-        )
-      : undefined;
-    await updateAgent(root, task.run, task.agent.name, {
-      status: "failed",
-      ended_at: new Date().toISOString(),
-    });
+    const eventError = await updateOwnedAttempt(
+      root,
+      task.run,
+      task.agent,
+      null,
+      { status: "failed", ended_at: new Date().toISOString() },
+      dispatched ? () => recordFailedStart(root, task.run, attempt) : undefined,
+    ).then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
     if (eventError !== undefined) {
       throw new AggregateError(
         [error, eventError],
@@ -627,11 +639,17 @@ export async function startQueuedAgent(
         : {}),
     });
   } catch (error) {
-    await recordFailedStart(root, run, attempt);
-    await updateAgent(root, run, agent.name, {
-      status: "failed",
-      ended_at: new Date().toISOString(),
-    });
+    const failed = await updateOwnedAttempt(
+      root,
+      run,
+      agent,
+      null,
+      { status: "failed", ended_at: new Date().toISOString() },
+      () => recordFailedStart(root, run, attempt),
+    );
+    // Another monitor claimed or finished this attempt while startup failed.
+    // Its result decides the chain; this second start must not break it.
+    if (!failed) return;
     throw error;
   }
 }

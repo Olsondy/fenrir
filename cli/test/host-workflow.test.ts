@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { hostResume, hostStart, hostStop } from "../src/commands/host.js";
 import { watch } from "../src/commands/watch.js";
 import { readEvents } from "../src/events/log.js";
 import { readHost, supervisorAlive, writeHost } from "../src/host/state.js";
+import { processExists } from "../src/run/process.js";
 import { readRunOrEmpty, withRunLock, writeRun } from "../src/run/store.js";
 import { setupHostProject } from "./helpers/host-project.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
@@ -253,9 +254,15 @@ describe("a managed host, from start to close", () => {
     await project.start("lost");
     await project.signOff();
     const deadline = Date.now() + within(0.5);
-    while (
-      (await readHost(project.root, "garden"))?.state !== "waiting-agent"
-    ) {
+    for (;;) {
+      const host = await readHost(project.root, "garden");
+      const agent = (await readRunOrEmpty(project.root, "garden")).agents[0];
+      if (
+        host?.state === "waiting-agent" &&
+        typeof agent?.monitor_pid === "number" &&
+        typeof agent.pid === "number"
+      )
+        break;
       if (Date.now() > deadline) throw new Error("The agent did not start.");
       await setTimeout(50);
     }
@@ -266,13 +273,24 @@ describe("a managed host, from start to close", () => {
       ),
     ).rejects.toThrow('Run "garden" still has an open host');
     const beat = join(project.root, ".fenrir/runs/garden/host.beat");
-    process.kill(Number(await readFile(beat, "utf8")), "SIGKILL");
+    const pid = Number(await readFile(beat, "utf8"));
+    process.kill(pid, "SIGKILL");
+    while (processExists(pid)) {
+      if (Date.now() > deadline)
+        throw new Error("The supervisor did not stop.");
+      await setTimeout(20);
+    }
     await writeFile(join(project.root, "release"), "");
-    await setTimeout(200);
-    await rm(join(project.root, ".fenrir/runs/.state.lock"), {
-      recursive: true,
-      force: true,
-    });
+    while (
+      (await readRunOrEmpty(project.root, "garden")).agents[0]?.status !==
+      "succeeded"
+    ) {
+      if (Date.now() > deadline)
+        throw new Error(
+          "The agent did not finish after its supervisor stopped.",
+        );
+      await setTimeout(20);
+    }
     await utimes(beat, 0, 0);
     expect(await supervisorAlive(project.root, "garden")).toBe(false);
     expect(await project.wait()).toMatchObject({ state: "interrupted" });

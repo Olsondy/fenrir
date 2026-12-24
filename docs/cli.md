@@ -232,7 +232,7 @@ Run state is always stored under the main checkout:
   runs/
     .current-run
     .dispatch.lock       # while a worktree is prepared
-    .state.lock/         # while state is read or written
+    .state.lock          # while state is read or written
     <run-id>/
       run.json
       events.jsonl
@@ -272,8 +272,7 @@ atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
 `readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
 Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
 The state lock is held only for short reads and writes, never while git runs.
-If a writer is forcibly killed while holding the lock, later writes fail
-after 10 seconds with instructions to remove the abandoned lock.
+A writer waits up to 10 seconds for a running owner.
 
 `dispatch` and `host start` prepare worktrees one at a time under a second lock,
 `.fenrir/runs/.dispatch.lock` (`withDispatchLock`). They check the state, release
@@ -283,11 +282,14 @@ record; a worktree it has created stays and is reused by the next attempt. The
 order is dispatch lock, then state lock; never take the dispatch lock while
 holding the state lock.
 
-`.dispatch.lock` is a file with its owner's process id. Another dispatch waits up
-to 5 minutes for a running owner. If the owner was killed, the next dispatch or
-host start fails at once and names the file. To recover from either abandoned
-lock, make sure that no fenrir command is using it, remove the path named in the
-message (`.state.lock` is a directory, `.dispatch.lock` a file) and retry.
+Another dispatch waits up to 5 minutes for a running owner of the dispatch lock.
+
+Both locks are files that hold their owner's process id from the moment they
+exist. If the owner was killed, the next command that needs the lock clears it and
+goes on; a small `.recovery-*` file next to the lock stays behind. A lock cannot be
+cleared this way when another process has got the owner's id since, or when an
+older fenrir version left it without an owner. Then the command fails and names the
+path: make sure that no fenrir command is using it, remove it and retry.
 
 `.fenrir/` is fenrir's working state, like an editor's or agent's own
 directory in a project. fenrir writes no Git ignore rules: whether `.fenrir/` is

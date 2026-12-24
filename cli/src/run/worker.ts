@@ -3,6 +3,7 @@ import { createWriteStream } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { finished } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import type { StreamParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
 import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
@@ -11,8 +12,9 @@ import { appendEvent } from "../events/log.js";
 import type { TokenUsage } from "../events/schema.js";
 import { resolveCommand } from "./command.js";
 import type { StartReport } from "./detached.js";
+import { samePath } from "./paths.js";
 import type { AgentRecord } from "./store.js";
-import { readRun, updateAgent, withRunLock, writeRun } from "./store.js";
+import { readRun, updateOwnedAttempt, withRunLock, writeRun } from "./store.js";
 
 export interface WorkerTask {
   root: string;
@@ -98,6 +100,12 @@ async function execute(
   events: AttemptRecorder,
 ): Promise<void> {
   const { root, run, agent, command } = task;
+  const update = async (changes: Partial<AgentRecord>): Promise<void> => {
+    if (!(await updateOwnedAttempt(root, run, agent, process.pid, changes)))
+      throw new Error(
+        `Agent "${agent.name}" no longer belongs to this monitor.`,
+      );
+  };
   const adapter = getAdapter(agent.kind);
   const activity = streamReader(
     adapter.createStreamParser({ baseline: task.usageBaseline }),
@@ -153,9 +161,7 @@ async function execute(
     if (discovered) events.session(discovered);
     // Before startup is recorded, the first state write carries the id.
     if (discovered && discovered !== sessionId && started) {
-      pending = pending.then(() =>
-        updateAgent(root, run, agent.name, { session_id: discovered }),
-      );
+      pending = pending.then(() => update({ session_id: discovered }));
       // Keep a rejected state write observed until completion handles it.
       void pending.catch(() => child.kill());
     }
@@ -170,7 +176,7 @@ async function execute(
     started = true;
     // One write publishes the pid, the monitor pid and any session id seen so
     // far, so readers never see a session id without the monitor that owns it.
-    pending = updateAgent(root, run, agent.name, {
+    pending = update({
       pid: child.pid ?? null,
       monitor_pid: process.pid,
       session_id: sessionId,
@@ -199,7 +205,7 @@ async function execute(
       ...excerptOf(result.finalMessage),
     });
     await drain(task, events);
-    await updateAgent(root, run, agent.name, {
+    await update({
       session_id: sessionId,
       status,
       exit_code: exitCode,
@@ -212,44 +218,51 @@ async function execute(
   }
 }
 
-process.once("message", (task: WorkerTask) => {
+export async function runWorker(task: WorkerTask): Promise<void> {
   const events = recorder(task);
-  const claimed = task.agent.queue_id
-    ? withRunLock(task.root, async () => {
-        const run = await readRun(task.root, task.run);
-        const agent = run.agents.find(
-          (entry) => entry.name === task.agent.name,
-        );
-        if (
-          agent?.status !== "running" ||
-          agent.monitor_pid ||
-          agent.attempt !== task.agent.attempt
-        )
-          return false;
-        agent.monitor_pid = process.pid;
-        // The same write drops pending_dispatch; recovery now follows this monitor.
-        await writeRun(task.root, run);
-        return true;
-      })
-    : Promise.resolve(true);
-  void claimed
-    .then(async (owns) => {
-      if (owns) await execute(task, events);
-      else {
-        report({ ready: true });
-      }
-    })
-    .catch(async (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      await appendFile(task.agent.log, `${message}\n`).catch(() => {});
-      // Same order as a normal exit: events first, then the published state.
-      events.exited("failed", null);
-      await drain(task, events);
-      await updateAgent(task.root, task.run, task.agent.name, {
-        status: "failed",
-        ended_at: new Date().toISOString(),
-      }).catch(() => {});
-      report({ error: message });
+  try {
+    const owns = await withRunLock(task.root, async () => {
+      const run = await readRun(task.root, task.run);
+      const agent = run.agents.find((entry) => entry.name === task.agent.name);
+      if (
+        agent?.status !== "running" ||
+        agent.monitor_pid ||
+        (agent.attempt ?? 1) !== (task.agent.attempt ?? 1)
+      )
+        return false;
+      agent.monitor_pid = process.pid;
+      // The same write drops pending_dispatch; recovery now follows this monitor.
+      await writeRun(task.root, run);
+      return true;
+    });
+    if (owns) await execute(task, events);
+    else report({ ready: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await appendFile(task.agent.log, `${message}\n`).catch(() => {});
+    await updateOwnedAttempt(
+      task.root,
+      task.run,
+      task.agent,
+      process.pid,
+      { status: "failed", ended_at: new Date().toISOString() },
+      async () => {
+        events.exited("failed", null);
+        await drain(task, events);
+      },
+    );
+    throw error;
+  }
+}
+
+if (
+  process.argv[1] &&
+  samePath(fileURLToPath(import.meta.url), process.argv[1])
+) {
+  process.once("message", (task: WorkerTask) => {
+    void runWorker(task).catch((error: unknown) => {
+      report({ error: error instanceof Error ? error.message : String(error) });
       process.exitCode = 1;
     });
-});
+  });
+}
