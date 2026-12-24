@@ -197,16 +197,16 @@ export function flowDots(d: string): { duration: number; delays: number[] } {
     x = nx;
     y = ny;
   }
-  const duration = length / 80,
-    count = Math.max(1, Math.round(length / 120));
+  const duration = length / 45,
+    count = Math.max(1, Math.round(length / 260));
   return {
     duration,
     delays: Array.from({ length: count }, (_, i) => -(i * duration) / count),
   };
 }
-/** Whether an agent works on the task now; one that waits for the user stands still. */
+/** Whether the run is at this task now: someone works on it, or it waits for the user. */
 export function inProgress(t: BoardTask): boolean {
-  return ["running", "checking", "rework"].includes(t.status);
+  return ["running", "waiting-user", "checking", "rework"].includes(t.status);
 }
 export function lastFailed(t: BoardTask): boolean {
   return t.attempts.at(-1)?.status === "failed" && t.status === "checking";
@@ -232,11 +232,7 @@ export function edgeState(
     dst.created_at >= from
   )
     return src.verdict === "needs_changes" ? "returned" : "passed";
-  if (
-    src.status === "done" &&
-    ["running", "waiting-user", "checking", "rework"].includes(dst.status)
-  )
-    return "live";
+  if (src.status === "done" && inProgress(dst)) return "live";
   if (dst.status === "planned" || dst.status === "ready") return "future";
   return "done";
 }

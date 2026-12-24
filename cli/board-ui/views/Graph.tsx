@@ -29,7 +29,7 @@ import { fit as fitTitle, ownerName, tidyPaths } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
 import { liveLanes } from "../lib/talk.js";
 
-/** Dots that travel along a line in a loop, so that work in progress shows where lines overlap. */
+/** Dots that travel along a line in a loop, so that the current step shows where lines overlap. */
 function FlowDots({ d, cls = "" }: { d: string; cls?: string }) {
   const { duration, delays } = flowDots(d);
   return (
@@ -38,7 +38,7 @@ function FlowDots({ d, cls = "" }: { d: string; cls?: string }) {
         <circle
           key={delay}
           class={`flow-dot ${cls}`}
-          r="5.5"
+          r="6"
           style={{
             offsetPath: `path("${d}")`,
             animationDuration: `${duration}s`,
@@ -160,17 +160,23 @@ export function Graph({
   }
   current.tick = liveTick;
   const paths = new Map<string, string>();
+  // These lines have dots in a loop, so they need none for the moment of the handover.
+  const looping = new Set<string>();
   for (const task of tasks)
     for (const id of task.after) {
       const a = l.pos.get(id),
         b = l.pos.get(task.id);
       if (a && b && byId.has(id))
         paths.set(`${id}>${task.id}`, edgeGeometry(a, b).d);
+      if (inProgress(task) && byId.get(id)?.status === "done")
+        looping.add(`${id}>${task.id}`);
     }
   for (const r of detail.reworks) {
     const a = l.pos.get(r.from),
       b = l.pos.get(r.to);
     if (a && b) paths.set(`arc:${r.index}`, arcGeometry(a, b));
+    const to = byId.get(r.to);
+    if (to && inProgress(to)) looping.add(`arc:${r.index}`);
   }
   useLayoutEffect(() => {
     const svg = overlay.current;
@@ -187,25 +193,23 @@ export function Graph({
     const dots = current.dots;
     current.dots = [];
     for (const dot of dots) {
-      const pathData = paths.get(dot.edge ?? `arc:${dot.arc}`);
-      if (!pathData) continue;
+      const key = dot.edge ?? `arc:${dot.arc}`,
+        pathData = paths.get(key);
+      if (!pathData || looping.has(key)) continue;
       const ns = "http://www.w3.org/2000/svg";
       const group = document.createElementNS(ns, "g"),
         path = document.createElementNS(ns, "path"),
-        halo = document.createElementNS(ns, "circle"),
         circle = document.createElementNS(ns, "circle");
       group.setAttribute("class", `dot${dot.cls ? ` ${dot.cls}` : ""}`);
       path.setAttribute("d", pathData);
       path.setAttribute("fill", "none");
       path.setAttribute("stroke", "none");
-      halo.setAttribute("r", "9");
-      halo.setAttribute("class", "halo");
-      circle.setAttribute("r", "4");
-      group.append(path, halo, circle);
+      circle.setAttribute("r", "6");
+      group.append(path, circle);
       svg.append(group);
       const start = performance.now();
       const animate = (time: number) => {
-        const k = Math.min(1, (time - start) / 650),
+        const k = Math.min(1, (time - start) / 1800),
           eased = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
         const p = path.getPointAtLength(eased * path.getTotalLength());
         group.setAttribute("transform", `translate(${p.x},${p.y})`);

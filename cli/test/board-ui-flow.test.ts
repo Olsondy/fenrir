@@ -52,10 +52,10 @@ describe("board flow", () => {
   it("moves dots at one speed along short and long lines", () => {
     const short = flowDots(edgeGeometry({ x: 0, y: 0 }, { x: 260, y: 0 }).d),
       long = flowDots("M0,0 L300,0 Q310,0 310,10 L310,300");
-    expect(short.duration).toBeCloseTo((260 - 2 - GEO.W) / 80);
+    expect(short.duration).toBeCloseTo((260 - 2 - GEO.W) / 45);
     expect(short.delays).toHaveLength(1);
-    expect(long.duration).toBeCloseTo(610 / 80);
-    expect(long.delays).toHaveLength(5);
+    expect(long.duration).toBeCloseTo(610 / 45);
+    expect(long.delays).toHaveLength(2);
     expect(Math.min(...long.delays)).toBeGreaterThan(-long.duration);
   });
   it("keeps positions stable and places dependencies by depth", () => {
