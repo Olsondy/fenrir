@@ -6,7 +6,7 @@ import {
   parseModelInput,
   pickShown,
   rowsForNewFile,
-  saveRoleModel,
+  saveConfig,
 } from "../lib/role-models.js";
 
 /** How long the saved check stays on a row. */
@@ -223,9 +223,9 @@ export function RoleModels({
     setOpen(null);
     if (!token || !shown.revision || model === entry.model) return;
     setRow(entry.name, { phase: "saving" });
-    const result = await saveRoleModel(
-      entry.name,
-      model,
+    const result = await saveConfig(
+      { role: entry.name },
+      { model },
       shown.revision,
       token,
     );

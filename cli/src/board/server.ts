@@ -7,7 +7,11 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
-import { ConfigEditError, editRoleModel } from "../config/index.js";
+import {
+  ConfigEditError,
+  type ConfigTarget,
+  editConfig,
+} from "../config/index.js";
 import { currentRun, isValidId, validateId } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
@@ -32,9 +36,9 @@ import type {
 } from "./types.js";
 import {
   checkWriteRequest,
-  parseModelBody,
+  configTarget,
+  parseChangeBody,
   readBody,
-  roleModelPath,
   WriteRequestError,
 } from "./write.js";
 
@@ -384,23 +388,23 @@ export async function startBoardServer(
       return error(res, 400, "Malformed request target.", head);
     }
     const parts = url.pathname.split("/").filter(Boolean);
-    let role: string | null;
+    let target: ConfigTarget | null;
     try {
-      role = roleModelPath(url.pathname);
+      target = configTarget(url.pathname);
     } catch (cause) {
       return error(res, 400, (cause as Error).message, head);
     }
     if (patch) {
-      if (role === null) {
+      if (target === null) {
         res.setHeader("Allow", "GET, HEAD");
         return error(res, 405, "Method not allowed.", head);
       }
       res.setHeader("Allow", "PATCH");
       // Writes run one at a time, so two pages cannot interleave read and replace.
-      const target = role;
+      const section = target;
       // A failed write never blocks the ones after it.
       writeChain = writeChain
-        .then(() => patchRole(req, res, target))
+        .then(() => patchConfig(req, res, section))
         .catch(() => undefined);
       return;
     }
@@ -458,23 +462,23 @@ export async function startBoardServer(
     }
   };
 
-  /** The one write the board makes (ADR 0007): a role's model in the config file. */
-  const patchRole = async (
+  /** Update the model and effort of an existing role or managed host (ADR 0007). */
+  const patchConfig = async (
     req: IncomingMessage,
     res: ServerResponse,
-    role: string,
+    target: ConfigTarget,
   ): Promise<void> => {
     const reply = (status: number, body: unknown) => {
       if (!res.headersSent) send(res, status, JSON.stringify(body), false);
     };
     try {
       checkWriteRequest(req, writeToken);
-      const { model, revision } = parseModelBody(await readBody(req));
-      await editRoleModel(options.root, role, model, {
+      const { change, revision } = parseChangeBody(await readBody(req));
+      await editConfig(options.root, target, change, {
         expectedRevision: revision,
       });
       await refresh();
-      reply(200, { roles_config: state.overview?.roles_config, role });
+      reply(200, { roles_config: state.overview?.roles_config });
     } catch (cause) {
       if (cause instanceof WriteRequestError)
         return reply(cause.status, { error: cause.message });
@@ -489,7 +493,7 @@ export async function startBoardServer(
       }
       try {
         warn(
-          `Cannot update the model of role "${role}": ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Cannot update config for ${target.kind === "host" ? "host" : `role "${target.role}"`}: ${cause instanceof Error ? cause.message : String(cause)}`,
         );
       } finally {
         reply(500, { error: "The config could not be updated." });

@@ -18,11 +18,9 @@ import {
   type ConfigTarget,
   configRevision,
   editConfig,
-  editRoleModel,
   effortSchema,
   modelNameSchema,
   setConfigFields,
-  setRoleModel,
 } from "../src/config/index.js";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -59,20 +57,41 @@ function changedLines(before: string, after: string): string[] {
   ];
 }
 
-describe("setRoleModel", () => {
+describe("setConfigFields model preservation", () => {
   it("changes only the model line and keeps every comment", () => {
     expect(
-      changedLines(CONFIG, setRoleModel(CONFIG, "planner", "model-b")),
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "planner" },
+          { model: "model-b" },
+        ),
+      ),
     ).toEqual(["+     model: model-b"]);
     expect(
-      changedLines(CONFIG, setRoleModel(CONFIG, "worker", "model-c")),
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "worker" },
+          { model: "model-c" },
+        ),
+      ),
     ).toEqual([
       "-     model: model-a   # the worker's model",
       "+     model: model-c   # the worker's model",
     ]);
-    expect(changedLines(CONFIG, setRoleModel(CONFIG, "worker", null))).toEqual([
-      "-     model: model-a   # the worker's model",
-    ]);
+    expect(
+      changedLines(
+        CONFIG,
+        setConfigFields(
+          CONFIG,
+          { kind: "role", role: "worker" },
+          { model: null },
+        ),
+      ),
+    ).toEqual(["-     model: model-a   # the worker's model"]);
   });
 
   it("leaves flow sequences and spacing elsewhere exactly as written", () => {
@@ -81,13 +100,19 @@ describe("setRoleModel", () => {
       ["worker", null],
       ["worker", "123"],
     ] as const) {
-      const after = setRoleModel(CONFIG, role, model);
+      const after = setConfigFields(CONFIG, { kind: "role", role }, { model });
       expect(after).toContain("launch_args: [--sandbox, workspace-write]");
       expect(after).toContain("launch_args: [--model, model-z]");
       expect(after.startsWith("# Team profile for acme-shop.")).toBe(true);
     }
     // A value YAML would read as another type is quoted.
-    expect(setRoleModel(CONFIG, "worker", "123")).toContain('model: "123"');
+    expect(
+      setConfigFields(
+        CONFIG,
+        { kind: "role", role: "worker" },
+        { model: "123" },
+      ),
+    ).toContain('model: "123"');
   });
 
   it("splices a file that uses anchors and aliases", () => {
@@ -98,7 +123,13 @@ describe("setRoleModel", () => {
       "launch_args: [--sandbox, workspace-write]",
       "launch_args: &args [--sandbox, workspace-write]",
     ).concat(`extra:\n${aliases.replace(/^/gm, "  ")}\n`);
-    expect(setRoleModel(text, "planner", "model-b")).toBe(
+    expect(
+      setConfigFields(
+        text,
+        { kind: "role", role: "planner" },
+        { model: "model-b" },
+      ),
+    ).toBe(
       text.replace(
         "    packet: plan-partner\n",
         "    model: model-b\n    packet: plan-partner\n",
@@ -107,17 +138,24 @@ describe("setRoleModel", () => {
   });
 
   it("refuses a role the file does not have", () => {
-    expect(() => setRoleModel(CONFIG, "nobody", "m")).toThrow(ConfigEditError);
+    expect(() =>
+      setConfigFields(CONFIG, { kind: "role", role: "nobody" }, { model: "m" }),
+    ).toThrow(ConfigEditError);
   });
 });
 
-describe("editRoleModel", () => {
+describe("editConfig model preservation", () => {
   let root: string;
   let file: string;
   const edit = (role: string, model: string | null, revision?: string) =>
-    editRoleModel(root, role, model, {
-      expectedRevision: revision ?? configRevision(CONFIG),
-    });
+    editConfig(
+      root,
+      { kind: "role", role },
+      { model },
+      {
+        expectedRevision: revision ?? configRevision(CONFIG),
+      },
+    );
   const rejects = async (promise: Promise<unknown>, code: string) => {
     await expect(promise).rejects.toMatchObject({ code });
     expect(await readFile(file, "utf8")).toBe(CONFIG);
@@ -192,9 +230,14 @@ d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
 `;
     await writeFile(file, CONFIG + bomb);
     await expect(
-      editRoleModel(root, "planner", "m", {
-        expectedRevision: configRevision(CONFIG + bomb),
-      }),
+      editConfig(
+        root,
+        { kind: "role", role: "planner" },
+        { model: "m" },
+        {
+          expectedRevision: configRevision(CONFIG + bomb),
+        },
+      ),
     ).rejects.toMatchObject({ code: "configInvalid", status: 422 });
   });
 

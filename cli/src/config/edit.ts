@@ -176,14 +176,6 @@ export function setConfigFields(
   return rewritten;
 }
 
-export function setRoleModel(
-  text: string,
-  role: string,
-  model: string | null,
-): string {
-  return setConfigFields(text, { kind: "role", role }, { model });
-}
-
 /** The validated config in `text`, or null for invalid YAML, aliases past the limit or schema errors. */
 function validate(text: string): FenrirConfig | null {
   const document = parseDocument(text);
@@ -328,13 +320,4 @@ export async function editConfig(
     throw error;
   }
   return { ...found, revision: configRevision(next), text: next };
-}
-
-export function editRoleModel(
-  root: string,
-  role: string,
-  model: string | null,
-  options: { expectedRevision: string },
-): Promise<{ path: string; legacy: boolean; revision: string; text: string }> {
-  return editConfig(root, { kind: "role", role }, { model }, options);
 }

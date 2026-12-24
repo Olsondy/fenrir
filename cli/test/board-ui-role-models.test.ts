@@ -5,7 +5,7 @@ import {
   pickShown,
   readWriteToken,
   rowsForNewFile,
-  saveRoleModel,
+  saveConfig,
 } from "../board-ui/lib/role-models.js";
 import { usedModels } from "../src/board/config.js";
 import type { BoardRoleConfig, BoardRoleEntry } from "../src/board/types.js";
@@ -149,15 +149,15 @@ describe("role models", () => {
         calls.push({ url: String(url), init: init ?? {} });
         return new Response(JSON.stringify(body), { status });
       };
-    const ok = await saveRoleModel(
-      "plan partner",
-      "model-b",
+    const ok = await saveConfig(
+      { role: "plan partner" },
+      { model: "model-b" },
       "a".repeat(64),
       "f00d",
       reply(200, { roles_config: config }) as typeof fetch,
     );
     expect(ok).toEqual({ ok: true, config });
-    expect(calls[0]?.url).toBe("/api/config/roles/plan%20partner/model");
+    expect(calls[0]?.url).toBe("/api/config/roles/plan%20partner");
     expect(calls[0]?.init.method).toBe("PATCH");
     expect(calls[0]?.init.headers).toMatchObject({ "X-Fenrir-Token": "f00d" });
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
@@ -165,9 +165,9 @@ describe("role models", () => {
       revision: "a".repeat(64),
     });
 
-    const conflict = await saveRoleModel(
-      "planner",
-      null,
+    const conflict = await saveConfig(
+      { role: "planner" },
+      { model: null },
       "a".repeat(64),
       "f00d",
       reply(409, {
@@ -178,9 +178,9 @@ describe("role models", () => {
     );
     expect(conflict).toMatchObject({ ok: false, status: 409, config });
 
-    const offline = await saveRoleModel(
-      "planner",
-      null,
+    const offline = await saveConfig(
+      { role: "planner" },
+      { model: null },
       "a",
       "f00d",
       (async () => {
@@ -189,4 +189,37 @@ describe("role models", () => {
     );
     expect(offline).toMatchObject({ ok: false, status: 0, code: "offline" });
   });
+
+  it.each([
+    ["host", "/api/config/host"],
+    [{ role: "host" }, "/api/config/roles/host"],
+    [{ role: "plan/partner" }, "/api/config/roles/plan%2Fpartner"],
+  ] as const)(
+    "saves both fields and effort alone for %j",
+    async (target, path) => {
+      for (const change of [
+        { model: "model-b", effort: "high" },
+        { model: null, effort: null },
+        { effort: "low" },
+      ]) {
+        const send = (async (url, init) => {
+          expect(url).toBe(path);
+          expect(init?.method).toBe("PATCH");
+          expect(init?.headers).toEqual({
+            "Content-Type": "application/json",
+            "X-Fenrir-Token": "f00d",
+          });
+          expect(JSON.parse(String(init?.body))).toEqual({
+            ...change,
+            revision: "rev",
+          });
+          return new Response(JSON.stringify({ roles_config: config }));
+        }) as typeof fetch;
+        expect(await saveConfig(target, change, "rev", "f00d", send)).toEqual({
+          ok: true,
+          config,
+        });
+      }
+    },
+  );
 });

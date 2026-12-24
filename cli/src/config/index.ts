@@ -10,9 +10,7 @@ export {
   type ConfigTarget,
   configRevision,
   editConfig,
-  editRoleModel,
   setConfigFields,
-  setRoleModel,
 } from "./edit.js";
 export {
   type AgentKind,

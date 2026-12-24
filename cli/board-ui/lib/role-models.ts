@@ -48,27 +48,28 @@ export type SaveResult =
       config: BoardRoleConfig | null;
     };
 
-/** Sends the one write the board allows: a role's model, or null for the vendor default. */
-export async function saveRoleModel(
-  role: string,
-  model: string | null,
+/** Save model and effort changes for an existing role or managed host. */
+export async function saveConfig(
+  target: { role: string } | "host",
+  change: { model?: string | null; effort?: string | null },
   revision: string,
   token: string,
   send: typeof fetch = fetch,
 ): Promise<SaveResult> {
   let response: Response;
   try {
-    response = await send(
-      `/api/config/roles/${encodeURIComponent(role)}/model`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Fenrir-Token": token,
-        },
-        body: JSON.stringify({ model, revision }),
+    const path =
+      target === "host"
+        ? "/api/config/host"
+        : `/api/config/roles/${encodeURIComponent(target.role)}`;
+    response = await send(path, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Fenrir-Token": token,
       },
-    );
+      body: JSON.stringify({ ...change, revision }),
+    });
   } catch {
     return { ok: false, status: 0, code: "offline", message: "", config: null };
   }
