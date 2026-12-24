@@ -844,9 +844,14 @@ export async function startBoardServer(
       clearInterval(keepalive);
       for (const client of clients) client.res.end();
       clients.clear();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await removeBoardRecord(commonDir, identity.id);
+      try {
+        // Keep answering identity requests until record cleanup finishes. A
+        // starter can only replace us once no delayed removal can delete it.
+        await removeBoardRecord(commonDir, identity.id);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     })();
     return closing;
   };

@@ -72,6 +72,7 @@ export async function readBoardRecord(commonDir: string) {
   } // A damaged hint never authorizes a signal.
 }
 
+/** Call under the board lock, or while the owner still serves its identity. */
 export async function removeBoardRecord(
   commonDir: string,
   id: string,

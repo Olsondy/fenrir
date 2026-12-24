@@ -97,6 +97,9 @@ export async function ensureBoard(
         : line;
     });
   } catch (error) {
-    return `The board did not start: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = (error instanceof Error ? error.message : String(error))
+      .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
+      .trim();
+    return `The board did not start: ${reason}`;
   }
 }

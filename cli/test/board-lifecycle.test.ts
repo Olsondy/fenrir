@@ -1,13 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import {
-  createServer,
-  get,
-  type RequestListener,
-  type Server,
-} from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, get, type RequestListener, Server } from "node:http";
+import { type AddressInfo, Server as SocketServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -32,6 +27,7 @@ import {
 import { BoardIdle } from "../src/board/idle.js";
 import { type BoardServer, startBoardServer } from "../src/board/server.js";
 import { board } from "../src/commands/board.js";
+import { loadConfig } from "../src/config/index.js";
 import { appendEvent, formatEvent } from "../src/events/log.js";
 import { startDetached } from "../src/run/detached.js";
 import { processExists } from "../src/run/process.js";
@@ -45,6 +41,7 @@ vi.mock("node:fs/promises", async (original) => {
     ...actual,
     readFile: vi.fn(actual.readFile),
     open: vi.fn(actual.open),
+    readdir: vi.fn(actual.readdir),
   };
 });
 
@@ -86,6 +83,7 @@ afterEach(async () => {
     vi.restoreAllMocks();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.open).mockReset();
+    vi.mocked(fs.readdir).mockReset();
     vi.unstubAllEnvs();
     for (const path of [root, ...otherRoots.splice(0)])
       await rm(path, { recursive: true, force: true, maxRetries: 20 });
@@ -140,6 +138,113 @@ async function oldBoard(startedBy: "auto" | "user" = "auto") {
 }
 
 describe("project board lifecycle", () => {
+  it("keeps answering identity requests until record removal has finished", async () => {
+    const first = await serve();
+    const initial = await readBoardRecord(commonDir);
+    const record = boardRecordPath(commonDir);
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    let held = false;
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(fs.readFile).mockImplementation(
+      async (...args: Parameters<typeof fs.readFile>) => {
+        const text = await actual.readFile(...args);
+        if (args[0] === record && !held) {
+          held = true;
+          await hold;
+        }
+        return text;
+      },
+    );
+    const closing = first.close().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    try {
+      await vi.waitFor(() => expect(held).toBe(true), {
+        timeout: within(0.2),
+        interval: within(0.001),
+      });
+      const concurrent = await board({ port: "0" }, root);
+      if ("message" in concurrent) throw new Error(concurrent.message);
+      if (concurrent.server) servers.push(concurrent.server);
+      expect(concurrent).toEqual({ url: first.url });
+      expect(await findBoard(root, commonDir)).toMatchObject({
+        id: initial?.id,
+      });
+    } finally {
+      release();
+      expect(await closing).toBeUndefined();
+    }
+    expect(await readBoardRecord(commonDir)).toBeNull();
+    const successor = await board({ port: "0" }, root);
+    if ("message" in successor || !successor.server)
+      throw new Error("Expected a successor board");
+    servers.push(successor.server);
+    const running = await findBoard(root, commonDir);
+    expect(running?.id).not.toBe(initial?.id);
+    expect(running?.url).toBe(successor.url);
+  });
+
+  it("closes the listener even when record cleanup fails", async () => {
+    const listening = vi.spyOn(SocketServer.prototype, "listen");
+    const server = await serve();
+    const socket = listening.mock.contexts.find(
+      (value): value is Server => value instanceof Server,
+    );
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    vi.mocked(fs.readFile).mockImplementation(
+      async (...args: Parameters<typeof fs.readFile>) => {
+        if (args[0] === boardRecordPath(commonDir))
+          throw new Error("Record cleanup failed");
+        return actual.readFile(...args);
+      },
+    );
+    try {
+      expect(socket).toBeDefined();
+      await expect(server.close()).rejects.toThrow("Record cleanup failed");
+      await expect(
+        fetch(`${server.url}api/board`, {
+          signal: AbortSignal.timeout(within(0.1)),
+        }),
+      ).rejects.toThrow();
+    } finally {
+      vi.mocked(fs.readFile).mockReset();
+      servers.splice(servers.indexOf(server), 1);
+      if (socket) {
+        socket.closeAllConnections();
+        await new Promise<void>((resolve) => socket.close(() => resolve()));
+      }
+    }
+  });
+
+  it("keeps every line of a config error in a one-line failure notice", async () => {
+    const path = join(root, ".fenrir/config.yaml");
+    await writeFile(
+      path,
+      `${await readFile(path, "utf8")}\nboard:\n  auto_start: invalid\n  "unknown  field": true\n`,
+    );
+    const failure = await loadConfig(root).catch((error: unknown) => error);
+    if (!(failure instanceof Error))
+      throw new Error("Expected an invalid config");
+    expect(failure.message).toContain("\n");
+    const open = opener();
+    const result = await ensureBoard(root, "one", open);
+    expect(result).toMatch(/^The board did not start: /);
+    expect(result).not.toMatch(/[\r\n\u2028\u2029]/);
+    for (const line of failure.message.split("\n"))
+      expect(result).toContain(line.trim());
+    expect(open).not.toHaveBeenCalled();
+    expect(await readBoardRecord(commonDir)).toBeNull();
+  });
   it("outlives the process that started it", async () => {
     await startDetached(
       new URL("./fixtures/board-starter.ts", import.meta.url),
@@ -710,5 +815,70 @@ describe("idle runs", () => {
     expect(await idle.expired(0, duration)).toBe(false);
     expect(await idle.expired(0, duration * 2)).toBe(true);
     expect(await idle.expired(0, duration * 3)).toBe(true);
+  });
+
+  it("gives a recovered run a fresh grace period for a later error", async () => {
+    const directory = join(root, ".fenrir/runs/broken");
+    await mkdir(directory, { recursive: true });
+    const file = join(directory, "host.json");
+    await writeFile(file, "bad");
+    const duration = within(0.01);
+    const idle = new BoardIdle(root, duration);
+    expect(await idle.expired(0, 0)).toBe(false);
+    expect(await idle.expired(0, duration)).toBe(false);
+    expect(await idle.expired(0, duration * 2)).toBe(true);
+    await rm(file);
+    expect(await idle.expired(0, duration * 3)).toBe(true);
+    await writeFile(file, "a different error");
+    expect(await idle.expired(0, duration * 10)).toBe(false);
+    expect(await idle.expired(0, duration * 11)).toBe(false);
+    expect(await idle.expired(0, duration * 12)).toBe(true);
+    expect(await idle.expired(0, duration * 13)).toBe(true);
+  });
+
+  it("forgets the errors of deleted runs", async () => {
+    const directory = join(root, ".fenrir/runs/deleted");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "host.json"), "bad");
+    const duration = within(0.01);
+    const idle = new BoardIdle(root, duration);
+    expect(await idle.expired(0, 0)).toBe(false);
+    expect(await idle.expired(0, duration)).toBe(false);
+    expect(await idle.expired(0, duration * 2)).toBe(true);
+    await rm(directory, { recursive: true });
+    expect(await idle.expired(0, duration * 3)).toBe(true);
+    await mkdir(directory);
+    await writeFile(join(directory, "host.json"), "new run error");
+    expect(await idle.expired(0, duration * 10)).toBe(false);
+    expect(await idle.expired(0, duration * 11)).toBe(false);
+    expect(await idle.expired(0, duration * 12)).toBe(true);
+  });
+
+  it("ends the run-list error after a successful listing", async () => {
+    const directory = join(root, ".fenrir/runs");
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    let unreadable = true;
+    vi.mocked(fs.readdir).mockImplementation(
+      async (...args: Parameters<typeof fs.readdir>) => {
+        if (args[0] === directory && unreadable)
+          throw new Error("Cannot list runs");
+        return actual.readdir(...args);
+      },
+    );
+    const duration = within(0.01);
+    const idle = new BoardIdle(root, duration);
+    expect(await idle.expired(0, 0)).toBe(false);
+    expect(await idle.expired(0, duration)).toBe(false);
+    expect(await idle.expired(0, duration * 2)).toBe(true);
+    unreadable = false;
+    expect(await idle.expired(0, duration * 3)).toBe(true);
+    unreadable = true;
+    expect(await idle.expired(0, duration * 10)).toBe(false);
+    expect(await idle.expired(0, duration * 11)).toBe(false);
+    expect(await idle.expired(0, duration * 12)).toBe(true);
+    expect(await idle.expired(0, duration * 13)).toBe(true);
   });
 });

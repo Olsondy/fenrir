@@ -7,7 +7,7 @@ import { listRunIds } from "./reader.js";
 
 export const boardIdleMs = 30 * 60_000;
 
-/** An unreadable run gets one grace period, never renewed by repeated errors. */
+/** Each uninterrupted read error gets one grace period. */
 export class BoardIdle {
   private readonly errors = new Map<string, number>();
   private readonly runs = new Map<
@@ -29,7 +29,10 @@ export class BoardIdle {
     const check = async (id: string) => {
       try {
         const host = await readHost(this.root, id);
-        if (host) return !isFinished(host.state);
+        if (host) {
+          this.errors.delete(id);
+          return !isFinished(host.state);
+        }
         const run = await readRunOrEmpty(this.root, id);
         let state = this.runs.get(id);
         if (!state) {
@@ -43,10 +46,11 @@ export class BoardIdle {
         }
         const { events, liveness } = state;
         await events.poll();
-        return (
+        const open =
           run.agents.some((agent) => liveness.isRunning(agent, now)) ||
-          (events.latestAt !== null && now - events.latestAt < this.duration)
-        );
+          (events.latestAt !== null && now - events.latestAt < this.duration);
+        this.errors.delete(id);
+        return open;
       } catch {
         const first = this.errors.get(id) ?? now;
         this.errors.set(id, first);
@@ -54,9 +58,11 @@ export class BoardIdle {
       }
     };
     try {
-      const ids = await listRunIds(this.root);
-      for (const id of this.runs.keys())
-        if (!ids.includes(id)) this.runs.delete(id);
+      const ids = new Set(await listRunIds(this.root));
+      this.errors.delete("");
+      for (const id of this.runs.keys()) if (!ids.has(id)) this.runs.delete(id);
+      for (const id of this.errors.keys())
+        if (!ids.has(id)) this.errors.delete(id);
       for (const id of ids) if (await check(id)) open = true;
     } catch {
       const first = this.errors.get("") ?? now;
