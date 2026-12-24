@@ -11,6 +11,7 @@ import {
   clock,
   dur,
   money,
+  ownerName,
   tidyPaths,
   tokens,
   usagePair,
@@ -226,7 +227,7 @@ function TaskDetail({
       <dl class="facts">
         <div>
           <dt>{t("fact.owner")}</dt>
-          <dd class="mono">{task.owner}</dd>
+          <dd class="mono">{ownerName(task.owner, t)}</dd>
         </div>
         {task.after.length > 0 && (
           <div>

@@ -50,6 +50,10 @@ export function fit(text: string, units: number): string {
   }
   return out;
 }
+/** A role's name; the user and the host have a name of their own in each language. */
+export function ownerName(owner: string, t: Translate): string {
+  return owner === "user" || owner === "host" ? t(`owner.${owner}`) : owner;
+}
 export function ago(iso: string | null, now: number, tr: Translate): string {
   if (!iso) return "–";
   const d = (now - Date.parse(iso)) / 1000;

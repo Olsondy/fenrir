@@ -1,5 +1,5 @@
 import type { FlowStep, RunDetail } from "../../src/board/types.js";
-import { ago, short, tidyPaths } from "../lib/format.js";
+import { ago, ownerName, short, tidyPaths } from "../lib/format.js";
 import type { Translate } from "../lib/i18n.js";
 
 const phases = ["plan", "signoff", "build", "review", "ci", "merge"];
@@ -43,7 +43,10 @@ export function caption(
   if (running)
     return {
       step,
-      text: t("cap.working", { owner: running.owner, title: running.title }),
+      text: t("cap.working", {
+        owner: ownerName(running.owner, t),
+        title: running.title,
+      }),
     };
   if (s.status === "done")
     return {
@@ -72,10 +75,7 @@ export function stepText(
     case "task.added":
       return t("step.added", {
         task: st.title || task,
-        owner:
-          st.owner === "user" || st.owner === "host"
-            ? t(`owner.${st.owner}`)
-            : st.owner || "",
+        owner: ownerName(st.owner ?? "", t),
       });
     case "task.status":
       if (st.verdict === "needs_changes") return t("step.returned", { task });

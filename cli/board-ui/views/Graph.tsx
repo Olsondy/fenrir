@@ -23,7 +23,7 @@ import {
   ticketLaneName,
 } from "../flow/layout.js";
 import { computeGraphScale, findLiveScrollTarget } from "../flow/viewport.js";
-import { fit as fitTitle, tidyPaths } from "../lib/format.js";
+import { fit as fitTitle, ownerName, tidyPaths } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
 import { liveLanes } from "../lib/talk.js";
 
@@ -487,9 +487,7 @@ ${task.note}`
               label =
                 "lane_labels" in detail
                   ? ticketLaneName(detail as SpecDetail, owner, t)
-                  : owner === "host" || owner === "user"
-                    ? t(`owner.${owner}`)
-                    : owner,
+                  : ownerName(owner, t),
               kind = detail.lanes.find((lane) => lane.role === owner)?.kind;
             return (
               <div

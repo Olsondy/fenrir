@@ -126,6 +126,13 @@ describe("board flow", () => {
     expect(flowSteps(d)[0]?.index).toBe(1);
     expect(replayCaption(d, 1, t, 0).text).toContain("Build");
   });
+  it("calls the host by its display name, also while it works alone", () => {
+    const d = detail([{ ...task("docs", "host", [], 0), status: "running" }]);
+    expect(caption(d, 0, translator("zh")).text).toBe("Fenrir 正在处理：docs");
+    expect(caption(d, 0, translator("en")).text).toBe(
+      "Host is working on docs",
+    );
+  });
   it("shortens activity paths before truncating the caption", () => {
     const d = detail([]);
     d.lanes = [
