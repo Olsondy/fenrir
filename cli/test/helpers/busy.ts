@@ -8,6 +8,7 @@ const fixture = fileURLToPath(
 export function startBusyLoops(
   count: number,
   durationMs: number,
+  executable = process.execPath,
 ): { pids: number[]; stop(): Promise<void> } {
   if (!Number.isInteger(count) || count < 0) {
     throw new RangeError("Busy loop count must be a non-negative integer.");
@@ -47,7 +48,7 @@ export function startBusyLoops(
   for (let index = 0; index < count; index += 1) {
     let child: ChildProcess;
     try {
-      child = spawn(process.execPath, [fixture, String(durationMs)], {
+      child = spawn(executable, [fixture, String(durationMs)], {
         detached: false,
         stdio: "ignore",
         windowsHide: true,
@@ -58,13 +59,13 @@ export function startBusyLoops(
         `Unable to start busy loop ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    child.on("error", () => undefined);
     if (child.pid === undefined) {
       void stop();
       throw new Error(`Unable to start busy loop ${index + 1}: no process id`);
     }
     children.push(child);
     pids.push(child.pid);
-    child.on("error", () => undefined);
   }
 
   return { pids, stop };

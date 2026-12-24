@@ -51,4 +51,11 @@ describe("busy loops", () => {
     expect(await exitCode(["invalid"])).not.toBe(0);
     expect(await exitCode([])).not.toBe(0);
   });
+
+  it("throws when a busy loop cannot start without crashing", async () => {
+    expect(() =>
+      startBusyLoops(1, within(0.1), "definitely-not-a-real-executable"),
+    ).toThrow(/Unable to start busy loop 1: no process id/);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  });
 });
