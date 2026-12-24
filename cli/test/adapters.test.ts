@@ -3,7 +3,12 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AgentInvocation, getAdapter } from "../src/adapters/index.js";
+import {
+  type AdapterOptions,
+  type AgentInvocation,
+  getAdapter,
+} from "../src/adapters/index.js";
+import { effortArgs } from "../src/adapters/shared.js";
 import { configSchema } from "../src/config/index.js";
 import { resolveCommand } from "../src/run/command.js";
 import { scriptName } from "./helpers/platform.js";
@@ -1109,6 +1114,143 @@ describe("agy streaming results", () => {
         "denied: Bash",
       );
     }
+  });
+});
+
+describe("effortArgs", () => {
+  it("omits an undefined effort", () => {
+    expect(effortArgs(undefined)).toEqual([]);
+  });
+
+  it.each(["high", "none", "future-level_2"])(
+    "accepts the schema-valid effort %s without translation",
+    (effort) => {
+      expect(effortArgs(effort)).toEqual(["--effort", effort]);
+    },
+  );
+});
+
+describe.each(kinds)("%s effort options", (kind) => {
+  const adapter = getAdapter(kind);
+  const methods = [
+    "buildCommand",
+    "buildResume",
+    "buildInvocation",
+    "buildResumeInvocation",
+  ] as const;
+
+  describe.each(methods)("%s", (method) => {
+    const resumed =
+      method === "buildResume" || method === "buildResumeInvocation";
+    const invocation =
+      method === "buildInvocation" || method === "buildResumeInvocation";
+    const launchArgs = ["--custom", "value with spaces"];
+    const opts = { launchArgs, outputFile: "final message.txt" };
+    const prompt = "--literal prompt\nnext line";
+    const modelFlag = kind === "codex" ? "-m" : "--model";
+    const modelPosition = kind === "codex" ? (resumed ? 8 : 6) : 3;
+    const baseline = {
+      claude: [
+        "claude",
+        ...launchArgs,
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        ...(resumed ? ["--resume", sessionId] : []),
+        ...(invocation ? [] : ["--", prompt]),
+      ],
+      codex: [
+        "codex",
+        ...launchArgs,
+        "-c",
+        "check_for_update_on_startup=false",
+        "exec",
+        ...(resumed ? ["resume", sessionId] : []),
+        "--json",
+        "-o",
+        "final message.txt",
+        "--",
+        invocation ? "-" : prompt,
+      ],
+      agy: [
+        "agy",
+        ...launchArgs,
+        "--output-format",
+        "stream-json",
+        ...(resumed ? ["--conversation", sessionId] : []),
+        ...(invocation ? ["--input-format", "stream-json"] : ["-p", prompt]),
+      ],
+    }[kind];
+
+    function build(options: AdapterOptions): string[] {
+      switch (method) {
+        case "buildCommand":
+          return adapter.buildCommand(prompt, options);
+        case "buildResume":
+          return adapter.buildResume(sessionId, prompt, options);
+        case "buildInvocation":
+          return adapter.buildInvocation(prompt, options).argv;
+        case "buildResumeInvocation":
+          return adapter.buildResumeInvocation(sessionId, prompt, options).argv;
+      }
+    }
+
+    const modelCases = [
+      { name: "without a model", options: {} },
+      { name: "with a model", options: { model: "model-x" } },
+    ];
+
+    it.each(modelCases)(
+      "preserves the exact argv $name when effort is absent",
+      ({ options }) => {
+        const expected = [...baseline];
+        if ("model" in options) {
+          expected.splice(modelPosition, 0, modelFlag, "model-x");
+        }
+        expect(build({ ...opts, ...options })).toEqual(expected);
+      },
+    );
+
+    it.each(modelCases)(
+      "places --effort high exactly once at the model boundary $name",
+      ({ options }) => {
+        const expected = [...baseline];
+        const model = "model" in options ? [modelFlag, "model-x"] : [];
+        expected.splice(modelPosition, 0, ...model, "--effort", "high");
+        const argv = build({ ...opts, ...options, effort: "high" });
+        expect(argv).toEqual(expected);
+        expect(argv.filter((arg) => arg === "--effort")).toHaveLength(1);
+        expect(argv.filter((arg) => arg === "high")).toHaveLength(1);
+        const position = argv.indexOf("--effort");
+        expect(position).toBe(modelPosition + model.length);
+        if (kind === "codex") {
+          expect(position).toBeGreaterThan(argv.indexOf("exec"));
+          if (resumed) {
+            expect(argv.slice(argv.indexOf("resume"), position)).toEqual([
+              "resume",
+              sessionId,
+              ...model,
+            ]);
+          }
+        } else {
+          for (const marker of ["--", "-p"]) {
+            const index = argv.indexOf(marker);
+            if (index !== -1) expect(position).toBeLessThan(index);
+          }
+          if (kind === "agy" && !invocation) {
+            expect(argv.slice(-2)).toEqual(["-p", prompt]);
+          }
+        }
+      },
+    );
+
+    it.each(["-x", "", " ", " high", "HIGH", "high\n", "high level"])(
+      "rejects schema-invalid effort %j before returning argv",
+      (effort) => {
+        expect(() => build({ ...opts, effort })).toThrow("effort");
+      },
+    );
   });
 });
 

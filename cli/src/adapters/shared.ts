@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { effortSchema } from "../config/schema.js";
 import type { TokenUsage, UsageCost } from "../events/schema.js";
 import { resolveCommand } from "../run/command.js";
 
@@ -122,6 +123,12 @@ export function modelArgs(flag: string, model: string | undefined): string[] {
   if (model === undefined) return [];
   requireModel(model);
   return [flag, model];
+}
+
+/** The vendor flag for reasoning effort, or nothing without one. */
+export function effortArgs(effort: string | undefined): string[] {
+  if (effort === undefined) return [];
+  return ["--effort", effortSchema.parse(effort)];
 }
 
 export function nonNegativeInteger(value: unknown): number | undefined {

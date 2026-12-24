@@ -5,6 +5,8 @@ export interface AdapterOptions {
   launchArgs?: readonly string[];
   /** The role's model; the adapter adds the vendor's model flag. */
   model?: string;
+  /** The reasoning effort; the adapter adds the vendor's effort flag. */
+  effort?: string;
   /** Required for Codex; the caller owns the path and its parent directory. */
   outputFile?: string;
 }

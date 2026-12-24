@@ -3,6 +3,7 @@ import { sumUsage } from "../events/usage.js";
 import {
   addCounts,
   deniedTools,
+  effortArgs,
   emptyResponseMessage,
   errorText,
   events,
@@ -47,6 +48,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
       command,
       ...(opts.launchArgs ?? []),
       ...modelArgs("--model", opts.model),
+      ...effortArgs(opts.effort),
       "--output-format",
       "stream-json",
       ...(sessionId ? ["--conversation", sessionId] : []),
