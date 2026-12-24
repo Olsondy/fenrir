@@ -1,9 +1,10 @@
-import { open, readdir, readFile, realpath } from "node:fs/promises";
+import { open, readdir, realpath } from "node:fs/promises";
 import { basename, join, posix, relative, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { eventSchema, type RunEvent } from "../events/schema.js";
 import { isInside } from "../run/paths.js";
 import {
+  readReplaced,
   retryTransient,
   runDirectory,
   runSchema,
@@ -157,11 +158,7 @@ export class RunReader {
     let runError: string | null = null;
     try {
       run = runSchema.parse(
-        JSON.parse(
-          await retryTransient(() =>
-            readFile(join(this.directory, "run.json"), "utf8"),
-          ),
-        ),
+        JSON.parse(await readReplaced(join(this.directory, "run.json"))),
       );
     } catch (error) {
       if (!missing(error)) {

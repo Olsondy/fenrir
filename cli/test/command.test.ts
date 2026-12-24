@@ -8,11 +8,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveCommand } from "../src/run/command.js";
 import { isInside } from "../src/run/paths.js";
-import { retryTransient } from "../src/run/store.js";
+import { readReplaced, retryTransient } from "../src/run/store.js";
 import { windows } from "./helpers/platform.js";
+import { within } from "./helpers/timing.js";
 
 describe("child processes", () => {
   it("never open a console window on Windows", async () => {
@@ -151,5 +153,140 @@ describe("retryTransient", () => {
     await expect(
       retryTransient(failing("ENOENT", 1).operation, "win32"),
     ).rejects.toThrow("ENOENT");
+  });
+});
+
+describe("readReplaced", () => {
+  function error(code: string): NodeJS.ErrnoException {
+    return Object.assign(new Error(code), { code });
+  }
+
+  it("retries ENOENT during a Windows replacement", async () => {
+    let calls = 0;
+    const read = async () => {
+      calls++;
+      if (calls === 1) throw error("ENOENT");
+      return "content";
+    };
+    await expect(
+      readReplaced("run.json", {
+        platform: "win32",
+        read,
+        list: async () => ["run.json.temporary.tmp"],
+      }),
+    ).resolves.toBe("content");
+    expect(calls).toBe(2);
+  });
+
+  it("retries after a slow first ENOENT", async () => {
+    let calls = 0;
+    const read = async () => {
+      calls++;
+      if (calls === 1) {
+        await sleep(within(0.005));
+        throw error("ENOENT");
+      }
+      return "content";
+    };
+    await expect(
+      readReplaced("run.json", {
+        platform: "win32",
+        read,
+        list: async () => ["run.json.temporary.tmp"],
+      }),
+    ).resolves.toBe("content");
+    expect(calls).toBe(2);
+  });
+
+  it("does not wait for a genuinely missing Windows file", async () => {
+    let reads = 0;
+    let listings = 0;
+    await expect(
+      readReplaced("run.json", {
+        platform: "win32",
+        read: async () => {
+          reads++;
+          throw error("ENOENT");
+        },
+        list: async () => {
+          listings++;
+          return [];
+        },
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(reads).toBe(1);
+    expect(listings).toBe(1);
+  });
+
+  it("retries when the file itself is listed", async () => {
+    let calls = 0;
+    const read = async () => {
+      calls++;
+      if (calls === 1) throw error("ENOENT");
+      return "content";
+    };
+    await expect(
+      readReplaced("run.json", {
+        platform: "win32",
+        read,
+        list: async () => ["run.json"],
+      }),
+    ).resolves.toBe("content");
+  });
+
+  it("waits for a listed temporary file that never completes", async () => {
+    let calls = 0;
+    await expect(
+      readReplaced("run.json", {
+        platform: "win32",
+        read: async () => {
+          calls++;
+          throw error("ENOENT");
+        },
+        list: async () => ["run.json.temporary.tmp"],
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(calls).toBeGreaterThanOrEqual(4);
+  });
+
+  it("does not wait for missing files on disk", async () => {
+    const root = await mkdtemp(join(tmpdir(), "fenrir-read-replaced-"));
+    try {
+      await expect(
+        readReplaced(join(root, "missing.json"), { platform: "win32" }),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        readReplaced(join(root, "missing", "run.json"), { platform: "win32" }),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not retry ENOENT on Linux", async () => {
+    let calls = 0;
+    await expect(
+      readReplaced("run.json", {
+        platform: "linux",
+        read: async () => {
+          calls++;
+          throw error("ENOENT");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(calls).toBe(1);
+  });
+
+  it("keeps retrying Windows sharing violations", async () => {
+    let calls = 0;
+    const read = async () => {
+      calls++;
+      if (calls === 1) throw error("EBUSY");
+      return "content";
+    };
+    await expect(
+      readReplaced("run.json", { platform: "win32", read }),
+    ).resolves.toBe("content");
+    expect(calls).toBe(2);
   });
 });

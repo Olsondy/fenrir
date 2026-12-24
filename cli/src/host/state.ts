@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, stat, writeFile } from "node:fs/promises";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { blockReasonSchema } from "../events/schema.js";
 import {
   atomicWrite,
   isValidId,
-  retryTransient,
+  readReplaced,
   runDirectory,
   withRunLock,
 } from "../run/store.js";
@@ -110,7 +110,7 @@ export async function readHost(
   const file = hostFile(root, run);
   let content: string;
   try {
-    content = await retryTransient(() => readFile(file, "utf8"));
+    content = await readReplaced(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

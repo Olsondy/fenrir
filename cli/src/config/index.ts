@@ -1,6 +1,6 @@
-import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseDocument } from "yaml";
+import { readReplaced } from "../run/store.js";
 import { configSchema, type FenrirConfig } from "./schema.js";
 
 export {
@@ -42,7 +42,7 @@ export async function findConfig(
   const legacy = resolve(projectRoot, LEGACY_CONFIG_PATH);
   const exists = async (path: string) => {
     try {
-      await access(path);
+      await readReplaced(path);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
@@ -88,7 +88,7 @@ export async function loadConfigWithMeta(
   const { path: filePath, legacy } = await findConfig(projectRoot);
   let source: string;
   try {
-    source = await readFile(filePath, "utf8");
+    source = await readReplaced(filePath);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     throw new ConfigError(
