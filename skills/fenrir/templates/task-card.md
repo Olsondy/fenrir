@@ -18,8 +18,8 @@ Every sibling place that must change in the same step: other callers, variants, 
 - Yours: paths the worker may create or edit.
 - Not yours: paths the host is editing or that must not change.
 
-## Verification you may run
-Exact commands, for example the project's lint, type-check and scoped tests.
+## Verification
+Exact commands the worker must run before it hands over and report with their exit codes, for example the project's lint, type-check, scoped tests and build.
 
 ## Context
 Neighbouring modules and tests to read first. Project rules that apply.

@@ -790,6 +790,175 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(unknown.stderr).toContain("fenrir task add");
   });
 
+  it("resumes a finished worker task after a review sends it back", async () => {
+    for (const [id, title, owner, after] of [
+      ["card-1", "Card", "worker", []],
+      ["review-1", "Review one", "host", ["card-1"]],
+      ["review-2", "Review two", "host", ["review-1", "card-1"]],
+    ] as const) {
+      const added = await cli([
+        "task",
+        "add",
+        id,
+        "--run",
+        "share",
+        "--title",
+        title,
+        "--owner",
+        owner,
+        ...after.flatMap((dependency) => ["--after", dependency]),
+      ]);
+      expect(added.code).toBe(0);
+      expect(added.stderr).toBe("");
+    }
+    const planned = JSON.parse(
+      (await cli(["status", "--run", "share", "--json"])).stdout,
+    );
+    expect(planned.tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "card-1", status: "ready" }),
+        expect.objectContaining({ id: "review-1", status: "planned" }),
+        expect.objectContaining({ id: "review-2", status: "planned" }),
+      ]),
+    );
+
+    const first = await completed(
+      "share",
+      await dispatch("feat/task", ["--run", "share", "--task", "card-1"]),
+    );
+    expect(first).toMatchObject({ attempt: 1, task: "card-1" });
+    const checked = JSON.parse(
+      (await cli(["status", "--run", "share", "--json"])).stdout,
+    );
+    const checkedCard = checked.tasks.find(
+      (task: { id: string }) => task.id === "card-1",
+    );
+    expect(checkedCard).toMatchObject({ id: "card-1", status: "checking" });
+    expect(
+      checkedCard.attempts.map(
+        (attempt: { attempt: number }) => attempt.attempt,
+      ),
+    ).toEqual([1]);
+
+    const cardDone = await cli([
+      "task",
+      "set",
+      "card-1",
+      "done",
+      "--run",
+      "share",
+    ]);
+    expect(cardDone.code).toBe(0);
+    const reviewOne = await cli([
+      "task",
+      "set",
+      "review-1",
+      "done",
+      "--run",
+      "share",
+      "--verdict",
+      "needs_changes",
+      "--note",
+      "Fix the parser edge case.",
+    ]);
+    expect(reviewOne.code).toBe(0);
+    const refusedBeforeRework = await cli(["mark", "merge", "--run", "share"]);
+    expect(refusedBeforeRework.code).toBe(1);
+    expect(refusedBeforeRework.stderr).toContain("asked for changes");
+
+    const sentBack = await cli([
+      "task",
+      "set",
+      "card-1",
+      "rework",
+      "--run",
+      "share",
+      "--by",
+      "review-1",
+      "--note",
+      "Address the review finding.",
+    ]);
+    expect(sentBack.code).toBe(0);
+    const resumed = await completed(
+      "share",
+      await dispatch(
+        "feat/task",
+        ["--run", "share", "--resume", first.name],
+        first.worktree,
+      ),
+    );
+    expect(resumed).toMatchObject({
+      name: first.name,
+      session_id: first.session_id,
+      attempt: 2,
+      task: "card-1",
+    });
+    const afterResume = JSON.parse(
+      (await cli(["status", "--run", "share", "--json"])).stdout,
+    );
+    const resumedCard = afterResume.tasks.find(
+      (task: { id: string }) => task.id === "card-1",
+    );
+    expect(resumedCard).toMatchObject({ id: "card-1", status: "checking" });
+    expect(
+      resumedCard.attempts.map(
+        (attempt: { attempt: number }) => attempt.attempt,
+      ),
+    ).toEqual([1, 2]);
+    expect(
+      afterResume.tasks.find((task: { id: string }) => task.id === "review-2"),
+    ).toMatchObject({ status: "planned" });
+    expect(
+      (await readEvents(root, "share")).filter(
+        (event) =>
+          event.type === "agent.dispatched" && event.agent === first.name,
+      ),
+    ).toMatchObject([
+      { task: "card-1", attempt: 1 },
+      { task: "card-1", attempt: 2, resumed: true },
+    ]);
+
+    const completedCard = await cli([
+      "task",
+      "set",
+      "card-1",
+      "done",
+      "--run",
+      "share",
+    ]);
+    expect(completedCard.code).toBe(0);
+    const reviewReady = JSON.parse(
+      (await cli(["status", "--run", "share", "--json"])).stdout,
+    );
+    const doneCard = reviewReady.tasks.find(
+      (task: { id: string }) => task.id === "card-1",
+    );
+    expect(doneCard).toMatchObject({ id: "card-1", status: "done" });
+    expect(
+      doneCard.attempts.map((attempt: { attempt: number }) => attempt.attempt),
+    ).toEqual([1, 2]);
+    expect(
+      reviewReady.tasks.find((task: { id: string }) => task.id === "review-2"),
+    ).toMatchObject({ status: "ready" });
+    const refusedAfterRework = await cli(["mark", "merge", "--run", "share"]);
+    expect(refusedAfterRework.code).toBe(1);
+    expect(refusedAfterRework.stderr).toContain("asked for changes");
+
+    const reviewTwo = await cli([
+      "task",
+      "set",
+      "review-2",
+      "done",
+      "--run",
+      "share",
+      "--verdict",
+      "passed",
+    ]);
+    expect(reviewTwo.code).toBe(0);
+    const merged = await cli(["mark", "merge", "--run", "share"]);
+    expect(merged.code).toBe(0);
+  });
+
   it.each(["codex", "claude", "agy"])(
     "records %s activity through the monitor",
     async (kind) => {

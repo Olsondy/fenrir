@@ -94,11 +94,11 @@ What to record:
   - At the start of 3.1, in one batch with the phase `plan`: the partner plan (owner: the plan partner role), merging the plans (host), the UI prototype when 3.3 applies (host), sign-off (user).
   - At sign-off, in one batch with the phase `build`: every piece of the plan's split of work: each task card (worker role) and its receipt check (host), the host's own parts, the first review cycle (review role).
   - When a review passes: CI (`--after` the passing review) and merge (`--after` CI). Not earlier: a task's `after` cannot change once it is registered.
-  - Later: each correction, review cycle and CI fix when it appears.
+  - Later: each fix of your own, receipt check, review cycle and CI fix when it appears. Work that goes back to a worker gets no new task: it reopens the card's task (§4.4).
 - Every dispatch passes `--task <task>`. A resume stays on its task.
 - Update status with `set <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
-  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--by <the task that checked it>` and `--note`;
+  - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note` and, when a registered task found the problem, `--by <that task>`. A `done` card goes to `rework` the same way when a problem is found later;
   - a review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
   - while you wait for the user: `waiting-user` with `--note` stating the decision needed, the options and your recommendation, so it can be answered from the board alone; when the user answers, `done` with `--note` giving the answer;
   - `failed` or `dropped` with `--note` giving the reason.
@@ -108,7 +108,7 @@ What to record:
 
 The host session carries the whole run, and every turn rereads all of it. Keep in it what the next judgment needs, not the material behind it.
 
-- **Delegate the hands-on work** when your tool can start a subagent with a fresh context that is discarded when it returns (for example Claude Code's `Agent` tool): exploring code, writing the host's parts (prototype, frontend, fixes), comparing screenshots with the prototype. Give it file paths, the plan section and the done criteria; take back the files it changed, the commands it ran with their exit codes, and its open questions. Its work counts as the host's own.
+- **Delegate the hands-on work** when your tool can start a subagent with a fresh context that is discarded when it returns (for example Claude Code's `Agent` tool): exploring code, writing the host's own parts (§4.1) and the fixes to them, comparing screenshots with the prototype. Give it file paths, the plan section and the done criteria; take back the files it changed, the commands it ran with their exit codes, and its open questions. Its work counts as the host's own.
 - **Keep the judgment:** plan merge, sign-off, receipt checks against acceptance criteria, review dispositions, every dispatch and every message to the user.
 - **Read the least that decides the next step:** `git diff --stat` before a full diff, one file's diff before all of them, a narrow `rg -n` instead of whole files. Batch related checks into one shell call.
 - **Agent logs are raw vendor streams:** read the final message; read the end of a log only when the agent failed.
@@ -148,7 +148,7 @@ Verification is the host's own check that the code works: the project's tests (s
 
 Write `plan.md`:
 
-- **Plan**: goal, scope, out of scope, mode, interfaces, acceptance criteria, the files and sibling places each change touches, which parts the host writes and which go to the worker as task cards, verification commands.
+- **Plan**: goal, scope, out of scope, mode, interfaces, acceptance criteria, the files and sibling places each change touches, the split of work (§4.1): the task cards in their order, and what the host writes; verification commands. A plan without a card gives the reason; a small change alone is not one.
 - **Adoption record**: points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
 - **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
 
@@ -172,34 +172,54 @@ Applies when the requirement adds or changes a user interface (web page, dashboa
 
 The feature worktree is `<main checkout>/.worktree/<feature-branch>`; `fenrir dispatch` creates it on first use. All host code edits go there, never in the main checkout.
 
+Whoever writes the code tests it and fixes it.
 
-- The host writes the frontend, small changes, fixes from review, and anything that needs back-and-forth on an interface. A frontend follows the signed-off prototype; record any deliberate deviation and its reason in `plan.md`.
-- The worker gets self-contained work with a fixed interface: a backend module, an algorithm, data processing, a script. One task card per worker dispatch.
+- **The worker** gets every implementation whose interface and acceptance criteria can be written down in a task card, whatever its size: modules, commands, data processing, scripts, refactorings, bug fixes, their tests, and the logic behind a user interface (state, data, calculations).
+- **The host** keeps:
+  - the visible user interface: layout, styling, interaction. It follows the signed-off prototype; record any deliberate deviation and its reason in `plan.md`;
+  - text for the user and rule texts;
+  - what the worker's sandbox cannot do: installing dependencies, commits, merges, pushes, checks that need the network.
+- **Several cards:** split the plan into more than one card when it divides into parts with a fixed interface between them. They run one after another on the feature branch. Dispatch the next card after the previous one is checked and committed.
+- While a worker runs, work on the host's own parts.
 
 ### 4.2 Task card
 
-Write `cards/<n>-<slug>.md` from [templates/task-card.md](templates/task-card.md). The worker only sees the card and its worktree, so the card carries everything: interface, acceptance criteria, every sibling place that must change in the same step, the verification it may run, and the files it must not touch.
+Write `cards/<n>-<slug>.md` from [templates/task-card.md](templates/task-card.md). The worker only sees the card and its worktree, so the card carries everything: interface, acceptance criteria, every sibling place that must change in the same step, the verification it must run before it hands over, and the files it must not touch.
 
 ```bash
 fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file .fenrir/runs/<id>/cards/<n>-<slug>.md --task <card-task>
 ```
 
-While the worker runs, do not edit the files its card owns.
+- The verification covers the worker's change: its tests, type-check, lint, and the build when the change can break it. Leave out commands that also check files you edit meanwhile.
+- While the worker runs, do not edit the files its card owns, nor files that its verification reads.
 
 ### 4.3 Receipt
 
 On the worker's `watch` event:
 
-1. Copy its final message to `receipts/<n>-<slug>.md`.
+1. Copy its final message to `receipts/<n>-<slug>.md`; after a resume, to `receipts/<n>-<slug>-<attempt>.md`. It must name every command of the card's verification with its exit code, or the reason why it did not run.
 2. Read the worktree diff and check it against the card's acceptance criteria and sibling list.
 3. Verify the worktree (§2.3). The worker's claims are not evidence.
-4. Small gaps: fix them yourself. A wrong approach: record it with `fenrir task set --run <id> <card-task> rework --by <receipt-task> --note <what is wrong>`, then resume the worker with the specific correction:
+4. A gap, a failure or a missing verification goes back to the worker (§4.4).
+5. Install dependencies, commit and push yourself. Workers stay inside their sandbox: they edit files in the worktree and run its checks.
+
+### 4.4 Findings go back to the worker
+
+A finding in work that a card owns goes back to the worker that wrote it, whoever finds it: the receipt check, your own verification, an update from the base branch, a review, CI or the user. Do not fix it yourself, and do not give it to a subagent.
+
+1. Collect every open finding for that card first, so that one resume carries them all.
+2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Leave `--by` out when no registered task found it. An open receipt check of that card stays open until the card passes. When the receipt check is already `done`, register a new one (`--after <card-task>`).
+3. Write the correction to a file: each finding with its evidence (location, failing command, error text), the expected behavior, the guard it needs (§5), the verification to run, and what changed in the worktree since the worker's last receipt. Do not prescribe the code.
+4. Resume the worker, then check its receipt (§4.3):
 
    ```bash
    fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prompt-file <correction> --resume <agent>
    ```
 
-5. Install dependencies, commit and push yourself. Workers stay inside their sandbox and only edit files in the worktree.
+- **What you may edit in a card's files:** only what changes no behavior, such as a typo, a comment or formatting. Add a line about it to the receipt copy. A one-line change of logic or of a test goes back.
+- **The same finding is still open after two resumes:** check first whether the card or the requirement is at fault. When the requirement is unclear, ask the user. Otherwise fix it yourself and record the reason in `plan.md`.
+- **The session cannot be resumed:** dispatch a fresh worker on the same task, with the card and the correction in one prompt file.
+- **The worker's sandbox blocks the fix:** do the blocked step yourself and record it in the receipt copy.
 
 ## 5. Review
 
@@ -219,14 +239,19 @@ Before every review dispatch, commit every intended change (host edits, worker c
    `--attach-diff` appends the worktree status, the commits and the full diff to the prompt, so a reviewer that cannot run git still sees them. Do not copy git output into the prompt or the worktree yourself.
 
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), or deferred (where it is tracked). Close the review task with the reviewer's verdict, `set <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`, with `--note` for `needs_changes`, in one batch with the tasks that step 4 registers.
-4. `needs_changes` → register the fix (`--after` the review task) and the next review cycle (`--after` the fix), fix (yourself, or resume the worker for its own card's area), re-verify (§2.3), commit, next cycle.
+4. `needs_changes` → next cycle, after these steps:
+   - findings in a card's work go back to its worker (§4.4), `--by <review-task>`;
+   - findings in your own work: register a fix (`--owner host --after <review-task>`) and fix them yourself;
+   - register the next review cycle `--after` every new receipt check and fix;
+   - verify once after all fixes (§2.3) and commit.
+
    `passed` → register CI and merge (§2.1) and go to §6.
    The fix for a `needs_changes` always goes back to a reviewer: `fenrir mark merge` refuses until a later review passes.
 5. Still `needs_changes` after the last cycle → stop and give the user the open findings, your recommendation and the options, in a task added with `--owner user --after <review-task>`. Their decision, recorded with `done`, allows the merge.
 
 ### Correction becomes a guard
 
-Every review finding you accept and every user correction is fixed in the same PR together with a guard against the whole class, in this order of preference:
+Every review finding you accept and every user correction is fixed in the same PR, by whoever wrote the work (§4.4), together with a guard against the whole class, in this order of preference:
 
 1. A mechanical check (type, lint rule, guard test) whose failure message says how to fix it.
 2. A structural change that makes the wrong form impossible to write.
@@ -237,7 +262,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 ## 6. CI and merge
 
 1. Open the PR. Its description carries the plan summary, the adoption record summary, the review record (cycles, findings, dispositions) and the verification run.
-2. CI must pass before merging. A CI failure is a finding: fix it with its guard, re-verify (§2.3), push.
+2. CI must pass before merging. A CI failure is a finding: in a card's work it goes back to its worker (§4.4), in your own work you fix it with its guard. Re-verify (§2.3), commit, push.
 3. Merge without switching the main checkout's branch. Remove the feature worktree after merge. The run directory stays in the main checkout.
 
 ## 7. Waiting
@@ -245,7 +270,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - `fenrir watch --run <id> [--timeout <s>]` blocks until any running agent of the run exits and prints one JSON event: `run`, `agent`, `role`, `kind`, `exit_code`, `status`, `session_id`, `final_message_file`, `log`.
 - Exit codes: `0` agent succeeded, `2` agent failed, `3` timeout, `1` usage or state error. Exit `0` with plain-text output (not JSON) means nothing is running or unreported.
 - Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
-- A failed agent: read its final message and the end of its log, then either fix the prompt and dispatch again, resume it, or do the work yourself. Never dispatch the same prompt twice without reading why it failed.
+- A failed agent: read its final message and the end of its log, then fix the prompt and dispatch again, or resume it. Do a worker's card yourself only when the worker fails again for a reason that a better prompt cannot remove, and record that reason in `plan.md`. Never do a reviewer's or the plan partner's work yourself: when it fails again, ask the user. Never dispatch the same prompt twice without reading why it failed.
 - `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
 - The user follows runs live with `fenrir board`: it shows tasks, phases and agent activity from the event log, so keep tasks and phases recorded (2.1).
 - To watch an agent live, tail its `log`.

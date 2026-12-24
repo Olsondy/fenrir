@@ -20,17 +20,17 @@ Hosts of other runs may work in the same project at the same time.
 - When the main checkout's branch, called the base here, has new commits, take them in before you ask for the merge, and whenever the user's conversation tells you that the branch is behind:
   1. With a GitHub remote, `git -C <worktree> fetch origin`, then `git -C <worktree> merge origin/<base>`. Without one, `git -C <worktree> merge <base>`. Never rebase or force-push a pushed branch.
   2. Read what came in (`git diff --stat` first) and look for effects on your change: renamed or removed interfaces, changed behavior, the same number or name used twice.
-  3. Verify again (§2.3 of the skill), then push. You are woken when the checks finish.
-  4. If you resolved a conflict or changed code to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
+  3. Verify again (§2.3 of the skill), then push. You resolve merge conflicts yourself; a failure in a card's work goes back to its worker before you push (§4.4). You are woken when the checks finish.
+  4. If you resolved a conflict or code was changed to fit, register another review and pass it before you ask for the merge. When the review cycles are used up, ask the user. An update without either needs no review.
 - After an update, use `--attach-diff origin/<base>`, or `<base>` without a GitHub remote, so that the review shows only your change.
 - `fenrir mark merge` may refuse a branch that is behind. Update it, then mark again.
-- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or changed code, and what. A note equal to an earlier one blocks the run.
+- If the user agreed to the merge but the branch had to be updated first, set the merge task to `running` while you update it. Then set it to `waiting-user` again, with a note that names the base commit the branch now contains, and says whether you resolved a conflict or code was changed, and what. A note equal to an earlier one blocks the run.
 
 ## The user
 
 - The user is not in this conversation. Your only way to ask is a task set to `waiting-user` (`set <task> waiting-user --note <text>` in a batch, or `fenrir task set --run <id> <task> waiting-user --note <text>`). The note gives the decision, the options with their consequences, and your recommendation. The user may see nothing else, so the note must stand on its own and name the files to look at.
 - The user signs off every plan, also when you see no open decision and when the requirement already names how to work. Ask in one batch: `mark signoff`, then the user task as `waiting-user`. `mark build` and every dispatch except the plan partner's are refused until the answer has arrived.
-- When an answer arrives, act on the user's words, then set that task `done` without a note. If they ask for changes, make them and ask again with a note that says what changed.
+- When an answer arrives, act on the user's words, then set that task `done` without a note. If they ask for changes, have them made by whoever wrote the work (§4.4 of the skill), then ask again with a note that says what changed.
 - Use `waiting-user` for decisions only. An answer cannot grant a permission.
 
 ## Permissions
@@ -44,7 +44,7 @@ Hosts of other runs may work in the same project at the same time.
 ## What differs from the skill
 
 - Skip its §0: fenrir has checked this session. Do not run `fenrir setup` or `fenrir doctor`.
-- §7 Waiting does not apply.
+- §7 Waiting does not apply, except its rule for a failed agent.
 - The requirement is in `requirement.md` in the run directory. If it is too unclear to plan, ask before you plan.
 - Role instructions are added by `fenrir dispatch`; you do not need the files under `roles/`.
 
