@@ -1,22 +1,25 @@
-import { execFile } from "node:child_process";
 import {
   appendFile,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
-  realpath,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { type AddressInfo, connect } from "node:net";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { stringify } from "yaml";
 import type { TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
@@ -30,25 +33,28 @@ import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { BoardOverview, RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
-const exec = promisify(execFile);
 let root: string;
 let board: BoardServer | undefined;
+let template: RepoTemplate;
+
+beforeAll(async () => {
+  template = await createRepoTemplate({
+    files: {
+      "worker.md": "Worker.",
+      ".fenrir/config.yaml": stringify({
+        roles: { worker: { kind: "codex", instructions: "worker.md" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    },
+  });
+});
 
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-board-")));
-  await exec("git", ["init", "-b", "main"], { cwd: root });
-  await mkdir(join(root, ".fenrir"));
-  await writeFile(join(root, "worker.md"), "Worker.");
-  await writeFile(
-    join(root, ".fenrir/config.yaml"),
-    stringify({
-      roles: { worker: { kind: "codex", instructions: "worker.md" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
-    }),
-  );
+  root = await template.copy("fenrir-board");
   await mark("plan", { run: "r1", note: "start" }, root);
   await taskAdd(
     "t1",
@@ -97,6 +103,8 @@ afterEach(async () => {
   board = undefined;
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
+
+afterAll(async () => template.dispose());
 
 async function start(
   extra: {
@@ -155,6 +163,7 @@ function get(path: string, options: { method?: string; host?: string } = {}) {
 function events(
   path: string,
   predicate: (name: string, data: string) => boolean,
+  signal?: AbortSignal,
 ) {
   const server = board as BoardServer;
   return new Promise<{ name: string; data: string }[]>((resolve, reject) => {
@@ -197,6 +206,12 @@ function events(
         ),
       );
     }, within(0.5));
+    const abort = () => {
+      clearTimeout(timer);
+      req.destroy();
+      resolve(seen);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     req.on("error", (error) => {
       if (!req.destroyed) reject(error);
     });
@@ -395,10 +410,15 @@ describe("board specs", () => {
       },
     };
     await start({ tracker, trackerPollMs: within(0.01) });
-    const stream = events("/api/events?run=r1", () => false).catch(() => []);
-    await sleep(within(0.15));
-    expect(tracker.polls).toBe(1);
-    await stream;
+    const controller = new AbortController();
+    const stream = events("/api/events?run=r1", () => false, controller.signal);
+    try {
+      await sleep(within(0.15));
+      expect(tracker.polls).toBe(1);
+    } finally {
+      controller.abort();
+      await stream;
+    }
   });
 
   it("keeps runs working without a tracker", async () => {

@@ -15,43 +15,15 @@ const code = String.raw;
 const rules: { rule: HygieneRule; listed: string[] }[] = [
   {
     rule: gitInit,
-    // Not migrated yet.
-    listed: [
-      "board-command.test.ts",
-      "board-server.test.ts",
-      "doctor.test.ts",
-      "events.test.ts",
-      "review-inputs.test.ts",
-      "setup.test.ts",
-      "task-batch.test.ts",
-    ],
+    listed: [],
   },
   {
     rule: cliStart,
-    // Not migrated yet.
-    listed: [
-      "cli.test.ts",
-      "doctor.test.ts",
-      "events.test.ts",
-      "skills.test.ts",
-      "task-batch.test.ts",
-    ],
+    listed: [],
   },
   {
     rule: hiddenWindow,
-    // Not migrated yet.
-    listed: [
-      "adapters.test.ts",
-      "board-command.test.ts",
-      "board-server.test.ts",
-      "cli.test.ts",
-      "doctor.test.ts",
-      "events.test.ts",
-      "review-inputs.test.ts",
-      "setup.test.ts",
-      "skills.test.ts",
-      "task-batch.test.ts",
-    ],
+    listed: [],
   },
   {
     rule: cliProcess,
@@ -60,6 +32,11 @@ const rules: { rule: HygieneRule; listed: string[] }[] = [
       "cli-helper.test.ts",
       "dispatch-process.test.ts",
       "watch-process.test.ts",
+      "events.test.ts",
+      "task-batch.test.ts",
+      "cli.test.ts",
+      "doctor.test.ts",
+      "skills.test.ts",
     ],
   },
 ];

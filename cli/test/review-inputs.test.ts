@@ -1,36 +1,49 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import {
   fenceFor,
   reviewInputs,
   validateDiffBase,
 } from "../src/run/review-inputs.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 
-const exec = promisify(execFile);
 let repo: string;
-const git = (...args: string[]) => exec("git", args, { cwd: repo });
+let template: RepoTemplate;
+const exec = promisify(execFile);
+
+beforeAll(async () => {
+  template = await createRepoTemplate({ files: { "a.md": "first\n" } });
+});
 
 beforeEach(async () => {
-  repo = await realpath(await mkdtemp(join(tmpdir(), "fenrir-review-")));
-  await git("init", "-b", "main");
-  await git("config", "user.email", "dev@example.com");
-  await git("config", "user.name", "Dev");
-  await writeFile(join(repo, "a.md"), "first\n");
-  await git("add", ".");
-  await git("commit", "-m", "base");
-  await git("switch", "-c", "feat/x");
+  repo = await template.copy("fenrir-review");
+  await exec("git", ["switch", "-c", "feat/x"], {
+    cwd: repo,
+    windowsHide: true,
+  });
   // A diff that itself contains a long backtick run must not close the fence.
   await writeFile(join(repo, "a.md"), "first\n``````\nnot the end\n");
-  await git("commit", "-am", "change with backticks");
+  await exec("git", ["commit", "-am", "change with backticks"], {
+    cwd: repo,
+    windowsHide: true,
+  });
 });
 
-afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
-});
+afterAll(async () => template.dispose());
+afterEach(async () =>
+  rm(repo, { recursive: true, force: true, maxRetries: 20 }),
+);
 
 describe("review inputs", () => {
   it("fences text with more backticks than any run inside it", () => {

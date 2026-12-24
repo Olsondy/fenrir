@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import {
   lstat,
   mkdir,
@@ -12,8 +11,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { parse, stringify } from "yaml";
 import type { AgentProbe } from "../src/adapters/probe.js";
 import { type SetupIO, setup } from "../src/commands/setup.js";
@@ -23,8 +29,8 @@ import { draftConfig } from "../src/setup/draft.js";
 import { planMigration } from "../src/setup/migrate.js";
 import { checkInstalledSkills, skillDirs } from "../src/skills/install.js";
 import { bundledSkillDir, SKILL_ENTRIES } from "../src/skills/paths.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 
-const exec = promisify(execFile);
 const BYPASS =
   /dangerously|--yolo|--full-auto|danger-full-access|bypassPermissions/;
 const probe = (
@@ -36,6 +42,7 @@ const packet = (name: string) =>
 
 let home: string;
 let lines: string[];
+let projectTemplate: RepoTemplate;
 
 function io(overrides: Partial<SetupIO> = {}): Partial<SetupIO> {
   return {
@@ -58,9 +65,17 @@ beforeEach(async () => {
   lines = [];
 });
 
+beforeAll(async () => {
+  projectTemplate = await createRepoTemplate({
+    files: { ".gitignore": "node_modules/\n" },
+  });
+});
+
 afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
+
+afterAll(async () => projectTemplate.dispose());
 
 describe("setup: skills", () => {
   it("installs the bundled skills, links them for Claude Code, then reports them current", async () => {
@@ -231,10 +246,11 @@ describe("setup: project", () => {
     );
 
   beforeEach(async () => {
-    root = join(home, "garden");
-    await mkdir(root);
-    await exec("git", ["init", "-b", "main"], { cwd: root });
-    await writeFile(join(root, ".gitignore"), "node_modules/\n");
+    root = await projectTemplate.copy("fenrir-setup-project");
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true, maxRetries: 20 });
   });
 
   it("adds a managed host only on request, keeping the file as written", async () => {

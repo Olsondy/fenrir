@@ -1,20 +1,23 @@
-import { execFile } from "node:child_process";
 import {
   access,
   appendFile,
   mkdir,
-  mkdtemp,
   readFile,
-  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { stringify } from "yaml";
 import { entryCommand, parseBatch } from "../src/commands/batch.js";
 import { mark, taskAdd, taskBatch, taskSet } from "../src/commands/task.js";
@@ -22,6 +25,8 @@ import { appendEvents, eventsFile, readEvents } from "../src/events/log.js";
 import type { NewEvent } from "../src/events/schema.js";
 import { reduceTasks } from "../src/events/tasks.js";
 import { PROJECT_ENV, RUN_ENV } from "../src/run/select.js";
+import { cli as runCli } from "./helpers/cli.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -29,30 +34,32 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, appendFile: vi.fn(actual.appendFile) };
 });
 
-const exec = promisify(execFile);
-const loader = import.meta.resolve("tsx");
-const cliFile = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let root: string;
+let template: RepoTemplate;
 const batch = (text: string, run = "example", cwd = root) =>
   taskBatch({ run }, cwd, Readable.from([Buffer.from(text)]));
 
+beforeAll(async () => {
+  template = await createRepoTemplate({
+    files: {
+      "worker.md": "Worker.",
+      ".fenrir/config.yaml": stringify({
+        roles: { worker: { kind: "codex", instructions: "worker.md" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    },
+  });
+});
+
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-batch-")));
-  await exec("git", ["init", "-b", "main"], { cwd: root });
-  await mkdir(join(root, ".fenrir"));
-  await writeFile(join(root, "worker.md"), "Worker.");
-  await writeFile(
-    join(root, ".fenrir/config.yaml"),
-    stringify({
-      roles: { worker: { kind: "codex", instructions: "worker.md" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
-    }),
-  );
+  root = await template.copy("fenrir-batch");
   vi.stubEnv(RUN_ENV, undefined);
   vi.stubEnv(PROJECT_ENV, undefined);
   vi.mocked(appendFile).mockClear();
 });
+
+afterAll(async () => template.dispose());
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -61,27 +68,12 @@ afterEach(async () => {
 });
 
 async function cli(text: string | Buffer, args: string[] = []) {
-  const child = execFile(
-    process.execPath,
-    ["--import", loader, cliFile, "task", "batch", "--run", "example", ...args],
-    { cwd: root, timeout: within(0.5), windowsHide: true },
-  );
-  child.stdin?.end(text);
-  return new Promise<{ code: number; stdout: string; stderr: string }>(
-    (resolve, reject) => {
-      let stdout = "";
-      let stderr = "";
-      child.stdout?.on("data", (chunk) => {
-        stdout += chunk;
-      });
-      child.stderr?.on("data", (chunk) => {
-        stderr += chunk;
-      });
-      child.once("error", reject);
-      child.once("close", (code) =>
-        resolve({ code: code ?? -1, stdout, stderr }),
-      );
-    },
+  return runCli(
+    ["task", "batch", "--run", "example", ...args],
+    root,
+    undefined,
+    text,
+    within(0.5),
   );
 }
 
@@ -192,11 +184,27 @@ describe("task batch", () => {
           await writeFile(join(root, "bad.txt"), bytes);
           args = ["--file", "bad.txt"];
         }
-        const result = await cli(bytes, args);
-        expect(result.code).toBe(1);
-        expect(result.stderr).toContain(
-          "Batch input is not UTF-8. Save the input as UTF-8.",
-        );
+        if (source === "stdin" && encoding === "GBK") {
+          const result = await cli(bytes, args);
+          expect(result.code).toBe(1);
+          expect(result.stderr).toContain(
+            "Batch input is not UTF-8. Save the input as UTF-8.",
+          );
+        } else {
+          const input = Readable.from([bytes]);
+          await expect(
+            taskBatch(
+              {
+                run: "example",
+                ...(source === "file" ? { file: "bad.txt" } : {}),
+              },
+              root,
+              input,
+            ),
+          ).rejects.toMatchObject({
+            message: "Batch input is not UTF-8. Save the input as UTF-8.",
+          });
+        }
         expect(await readFile(eventsFile(root, "example"))).toEqual(before);
       },
     );
