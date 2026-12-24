@@ -15,6 +15,7 @@ import {
   loadConfig,
   loadConfigWithMeta,
   modelInArgs,
+  setsEffort,
   setsModel,
 } from "../src/config/index.js";
 import { configSchema } from "../src/config/schema.js";
@@ -40,6 +41,10 @@ const codexOverrides = [
   (value: string) => [`--config=${value}`],
 ];
 const effortArgs = [["--effort", "high"], ["--effort=high"]];
+const emptyEffortArgs = [["--effort"], ["--effort", ""], ["--effort="]];
+const emptyCodexEffortArgs = codexOverrides.flatMap((args) =>
+  ["", '""', "''"].map((value) => args(`model_reasoning_effort = ${value}`)),
+);
 const codexEffortArgs = codexOverrides.flatMap((args) =>
   ["high", '"high"', "'high'"].map((value) =>
     args(`model_reasoning_effort = ${value}`),
@@ -227,6 +232,55 @@ describe("effort configuration", () => {
     },
   );
 
+  it.each(kinds)(
+    "rejects explicit %s role effort beside a missing or empty argument value",
+    (kind) => {
+      const forms =
+        kind === "codex"
+          ? [...emptyEffortArgs, ...emptyCodexEffortArgs]
+          : emptyEffortArgs;
+      for (const launch_args of forms) {
+        const result = configSchema.safeParse(
+          withRole({ kind, effort: "high", launch_args }),
+        );
+        expect(result.success, launch_args.join(" ")).toBe(false);
+        expect(result.error?.issues).toContainEqual(
+          expect.objectContaining({
+            path: ["roles", "worker", "launch_args"],
+            message: expect.stringContaining("Keep it in effort"),
+          }),
+        );
+        const role = configSchema.parse(withRole({ kind, launch_args })).roles
+          .worker;
+        expect(role?.launch_args).toEqual(launch_args);
+        expect(Object.hasOwn(role ?? {}, "effort")).toBe(false);
+      }
+    },
+  );
+
+  it("rejects explicit host effort beside a missing or empty argument value", () => {
+    for (const launch_args of emptyEffortArgs) {
+      const input = {
+        ...validConfig(),
+        host: { kind: "claude", launch_args },
+      };
+      const result = configSchema.safeParse({
+        ...input,
+        host: { ...input.host, effort: "high" },
+      });
+      expect(result.success, launch_args.join(" ")).toBe(false);
+      expect(result.error?.issues).toContainEqual(
+        expect.objectContaining({
+          path: ["host", "launch_args"],
+          message: expect.stringContaining("Keep it in effort"),
+        }),
+      );
+      const host = configSchema.parse(input).host;
+      expect(host?.launch_args).toEqual(launch_args);
+      expect(Object.hasOwn(host ?? {}, "effort")).toBe(false);
+    }
+  });
+
   it.each(EFFORT_LEVELS.agy)(
     "rejects agy model suffix %s at effort in every model source",
     (level) => {
@@ -313,6 +367,65 @@ describe("effort configuration", () => {
 
 describe("effort and model argument helpers", () => {
   it.each(kinds)(
+    "detects %s options without recording missing or empty last values",
+    (kind) => {
+      for (const args of emptyEffortArgs) {
+        expect(setsEffort(kind, args)).toBe(true);
+        for (const launch_args of [args, ["--effort=high", ...args]]) {
+          expect(effortInArgs(kind, launch_args)).toBeUndefined();
+          expect(configuredEffort(kind, { launch_args })).toBeUndefined();
+        }
+      }
+      for (const args of [["--model"], ["--model", ""], ["--model="]]) {
+        expect(setsModel(kind, args)).toBe(true);
+        for (const launch_args of [args, ["--model=example", ...args]]) {
+          expect(modelInArgs(kind, launch_args)).toBeUndefined();
+          expect(configuredModel(kind, { launch_args })).toBeUndefined();
+        }
+      }
+      expect(setsEffort(kind, [])).toBe(false);
+      expect(setsEffort(kind, ["--effortless=high"])).toBe(false);
+      for (const args of effortArgs) expect(setsEffort(kind, args)).toBe(true);
+    },
+  );
+
+  it.each(codexOverrides)(
+    "detects empty Codex overrides without recording them (%s)",
+    (form) => {
+      for (const value of ["", '""', "''"]) {
+        const effortArgs = form(`model_reasoning_effort = ${value}`);
+        expect(setsEffort("codex", effortArgs)).toBe(true);
+        expect(setsModel("codex", effortArgs)).toBe(false);
+        const modelArgs = form(`model = ${value}`);
+        expect(setsModel("codex", modelArgs)).toBe(true);
+        expect(setsEffort("codex", modelArgs)).toBe(false);
+        for (const launch_args of [
+          effortArgs,
+          ["--effort=high", ...effortArgs],
+        ]) {
+          expect(effortInArgs("codex", launch_args)).toBeUndefined();
+          expect(configuredEffort("codex", { launch_args })).toBeUndefined();
+        }
+        for (const launch_args of [
+          modelArgs,
+          ["--model=example", ...modelArgs],
+        ])
+          expect(modelInArgs("codex", launch_args)).toBeUndefined();
+      }
+    },
+  );
+
+  it("does not record a missing or empty final Codex short model option", () => {
+    for (const args of [["-m"], ["-m", ""], ["-m="]]) {
+      expect(setsModel("codex", args)).toBe(true);
+      expect(modelInArgs("codex", args)).toBeUndefined();
+      expect(
+        modelInArgs("codex", ["--model=example", ...args]),
+      ).toBeUndefined();
+    }
+  });
+
+  it.each(kinds)(
     "reads long model and effort options for %s; the last one wins",
     (kind) => {
       for (const args of effortArgs)
@@ -346,6 +459,7 @@ describe("effort and model argument helpers", () => {
   it("reads every Codex override spelling with unquoted, single-quoted and double-quoted values", () => {
     for (const args of codexEffortArgs) {
       expect(effortInArgs("codex", args), args.join(" ")).toBe("high");
+      expect(setsEffort("codex", args)).toBe(true);
       expect(modelInArgs("codex", args)).toBeUndefined();
       expect(setsModel("codex", args)).toBe(false);
     }
@@ -406,6 +520,8 @@ describe("effort and model argument helpers", () => {
     (kind) => {
       for (const args of codexEffortArgs)
         expect(effortInArgs(kind, args)).toBeUndefined();
+      for (const args of [...codexEffortArgs, ...emptyCodexEffortArgs])
+        expect(setsEffort(kind, args)).toBe(false);
       for (const form of codexOverrides) {
         const args = form("model=example");
         expect(modelInArgs(kind, args)).toBeUndefined();

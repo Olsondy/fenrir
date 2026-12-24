@@ -28,6 +28,7 @@ export {
   type HostConfig,
   modelInArgs,
   modelNameSchema,
+  setsEffort,
   setsModel,
 } from "./schema.js";
 

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import {
   type ConfigChange,
   ConfigEditError,
@@ -493,6 +493,53 @@ describe("editConfig", () => {
       await edit(target, { effort: null });
     },
   );
+
+  it.each(TARGETS)(
+    "locks missing and empty launch argument values for $kind",
+    async (target) => {
+      for (const field of ["model", "effort"] as const) {
+        for (const launch_args of [
+          [`--${field}`],
+          [`--${field}`, ""],
+          [`--${field}=`],
+        ]) {
+          const config = parse(WITH_HOST);
+          const current =
+            target.kind === "host" ? config.host : config.roles[target.role];
+          current.launch_args = launch_args;
+          await writeFile(file, stringify(config));
+          const code =
+            field === "model" ? "modelInLaunchArgs" : "effortInLaunchArgs";
+          await rejects(target, { [field]: null }, code);
+          await rejects(
+            target,
+            { [field]: field === "model" ? "model-b" : "high" },
+            code,
+          );
+        }
+      }
+    },
+  );
+
+  it("locks empty Codex effort overrides in every spelling", async () => {
+    const target: ConfigTarget = { kind: "role", role: "worker" };
+    for (const value of ["", '""', "''"]) {
+      const override = `model_reasoning_effort=${value}`;
+      for (const launch_args of [
+        ["-c", override],
+        ["--config", override],
+        [`-c${override}`],
+        [`-c=${override}`],
+        [`--config=${override}`],
+      ]) {
+        const config = parse(WITH_HOST);
+        config.roles.worker.launch_args = launch_args;
+        await writeFile(file, stringify(config));
+        await rejects(target, { effort: "high" }, "effortInLaunchArgs");
+        await rejects(target, { effort: null }, "effortInLaunchArgs");
+      }
+    }
+  });
 
   it("leaves both fields unchanged and removes the temporary file when replacement fails", async () => {
     const error = Object.assign(new Error("Replacement failed."), {

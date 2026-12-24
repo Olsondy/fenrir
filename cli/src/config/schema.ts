@@ -101,7 +101,7 @@ function optionInArgs(
       }
     }
   }
-  return value;
+  return value === "" ? undefined : value;
 }
 
 /** The model `launch_args` choose, if any; the last one wins. */
@@ -118,6 +118,18 @@ export function effortInArgs(
   args: readonly string[],
 ): string | undefined {
   return optionInArgs(kind, args, "--effort", "model_reasoning_effort");
+}
+
+/** Launch args that set effort, including an option with no value. */
+export function setsEffort(kind: AgentKind, args: readonly string[]): boolean {
+  return args.some(
+    (arg, index) =>
+      arg === "--effort" ||
+      arg.startsWith("--effort=") ||
+      (kind === "codex" &&
+        codexConfigValueAt(args, index, "model_reasoning_effort") !==
+          undefined),
+  );
 }
 
 /** The configured effort to record, including a level supplied in launch args. */
@@ -189,7 +201,7 @@ const roleSchema = z
       });
     }
     if (role.effort !== undefined) {
-      if (effortInArgs(role.kind, role.launch_args) !== undefined) {
+      if (setsEffort(role.kind, role.launch_args)) {
         context.addIssue({
           code: "custom",
           path: ["launch_args"],
@@ -253,10 +265,7 @@ const hostSchema = z
           "The model is set both in model and in launch_args. Keep it in model and remove the model flag from launch_args.",
       });
     }
-    if (
-      host.effort !== undefined &&
-      effortInArgs(host.kind, host.launch_args) !== undefined
-    ) {
+    if (host.effort !== undefined && setsEffort(host.kind, host.launch_args)) {
       context.addIssue({
         code: "custom",
         path: ["launch_args"],

@@ -6,12 +6,12 @@ import { readReplaced, retryTransient } from "../run/store.js";
 import { findConfig } from "./index.js";
 import {
   configSchema,
-  effortInArgs,
   effortInModel,
   effortSchema,
   type FenrirConfig,
   modelInArgs,
   modelNameSchema,
+  setsEffort,
   setsModel,
 } from "./schema.js";
 
@@ -252,7 +252,7 @@ export async function editConfig(
     );
   if (
     change.effort !== undefined &&
-    effortInArgs(current.kind, current.launch_args) !== undefined
+    setsEffort(current.kind, current.launch_args)
   )
     throw new ConfigEditError(
       "effortInLaunchArgs",

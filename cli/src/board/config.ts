@@ -6,9 +6,9 @@ import {
   configuredEffort,
   configuredModel,
   EFFORT_LEVELS,
-  effortInArgs,
   effortInModel,
   modelInArgs,
+  setsEffort,
   setsModel,
 } from "../config/schema.js";
 import type { RunEvent } from "../events/schema.js";
@@ -159,8 +159,7 @@ export async function readRoleConfig(
         configuredEffort(role.kind, settings) ?? modelEffort?.effort ?? null,
       efforts: [...EFFORT_LEVELS[role.kind]],
       effort_locked_by_launch_args:
-        effortInArgs(role.kind, role.launch_args) !== undefined ||
-        modelEffort !== null,
+        setsEffort(role.kind, role.launch_args) || modelEffort !== null,
       candidates,
       listed,
       used,

@@ -199,6 +199,69 @@ describe("board config", () => {
     });
   });
 
+  it.each([
+    { field: "model", lock: "locked_by_launch_args" },
+    { field: "effort", lock: "effort_locked_by_launch_args" },
+  ] as const)(
+    "shows missing and empty $field argument values as null and locked for roles and host",
+    async ({ field, lock }) => {
+      for (const launch_args of [
+        [`--${field}`],
+        [`--${field}`, ""],
+        [`--${field}=`],
+      ]) {
+        await writeFile(
+          join(root, ".fenrir/config.yaml"),
+          stringify({
+            roles: Object.fromEntries(
+              ["claude", "codex", "agy"].map((kind) => [
+                kind,
+                { kind, packet: "worker", launch_args },
+              ]),
+            ),
+            host: { kind: "claude", launch_args },
+            plan_partner: "codex",
+            review: { role: "claude", max_cycles: 1 },
+          }),
+        );
+        const config = await readRoleConfig(root, new Map());
+        expect(config.status).toBe("ok");
+        expect(config.roles).toHaveLength(3);
+        for (const entry of [...config.roles, config.host])
+          expect(entry).toMatchObject({
+            model: null,
+            effort: null,
+            locked_by_launch_args: false,
+            effort_locked_by_launch_args: false,
+            [lock]: true,
+          });
+      }
+    },
+  );
+
+  it("shows an empty quoted Codex effort override as null and locked", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        roles: {
+          worker: {
+            kind: "codex",
+            packet: "worker",
+            launch_args: ["-c", 'model_reasoning_effort=""'],
+          },
+        },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const config = await readRoleConfig(root, new Map());
+    expect(config.status).toBe("ok");
+    expect(config.roles[0]).toMatchObject({
+      effort: null,
+      effort_locked_by_launch_args: true,
+    });
+  });
+
   it.each(["missing", "duplicate", "yaml", "schema", "aliases"])(
     "returns a null host for a %s config",
     async (state) => {
