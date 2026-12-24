@@ -3,7 +3,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { detectRepo, GhError, runGh } from "../board/github.js";
 import { watchRun } from "../commands/watch.js";
-import { loadConfig } from "../config/index.js";
+import {
+  configuredEffort,
+  configuredModel,
+  loadConfig,
+} from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import type { BlockReason, NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
@@ -294,6 +298,15 @@ export class Supervisor {
     const before = await this.progress(host);
     const baseline = hostUsage(await readEvents(root, run));
     const number = host.turns + 1;
+    const settings = {
+      launch_args: config.host.launch_args,
+      ...(config.host.model === undefined ? {} : { model: config.host.model }),
+      ...(config.host.effort === undefined
+        ? {}
+        : { effort: config.host.effort }),
+    };
+    const model = configuredModel(config.host.kind, settings);
+    const effort = configuredEffort(config.host.kind, settings);
     const logs = join(runDirectory(root, run), "logs");
     await mkdir(logs, { recursive: true });
     await this.update((next) => {
@@ -304,6 +317,8 @@ export class Supervisor {
       source: "cli",
       type: "host.turn_started",
       turn: number,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
     });
     const result = await runTurn({
       root,

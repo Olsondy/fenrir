@@ -32,7 +32,12 @@ export interface DispatchProject {
   /** The agent command and its launch arguments; `configure` writes them. */
   command: string;
   launchArgs: string[];
-  configure(worker?: string, reviewer?: string, model?: string): Promise<void>;
+  configure(
+    worker?: string,
+    reviewer?: string,
+    model?: string,
+    effort?: string,
+  ): Promise<void>;
   /** Runs the CLI as a process of its own. */
   cli(args: string[], cwd?: string): Promise<CliResult>;
   /** Arguments of `fenrir dispatch` for `cli`; `extra` comes last and wins. */
@@ -105,7 +110,7 @@ export function setupDispatchProject(): DispatchProject {
     root: "",
     command: "",
     launchArgs: [],
-    async configure(worker = "codex", reviewer = "claude", model) {
+    async configure(worker = "codex", reviewer = "claude", model, effort) {
       await writeFile(
         join(project.root, ".fenrir/config.yaml"),
         stringify({
@@ -115,6 +120,7 @@ export function setupDispatchProject(): DispatchProject {
               instructions: "worker.md",
               launch_args: project.launchArgs,
               ...(model ? { model } : {}),
+              ...(effort ? { effort } : {}),
             },
             reviewer: {
               kind: reviewer,

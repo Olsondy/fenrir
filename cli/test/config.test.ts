@@ -6,6 +6,8 @@ import { stringify } from "yaml";
 import {
   type AgentKind,
   ConfigError,
+  configuredEffort,
+  configuredModel,
   EFFORT_LEVELS,
   effortInArgs,
   effortInModel,
@@ -45,6 +47,44 @@ const codexEffortArgs = codexOverrides.flatMap((args) =>
 );
 
 describe("effort configuration", () => {
+  it.each(kinds)(
+    "resolves configured %s effort and model for recording",
+    (kind) => {
+      const launch_args: readonly string[] = [
+        "--model=from-args",
+        "--effort=high",
+      ];
+      expect(configuredEffort(kind, { effort: "low", launch_args })).toBe(
+        "low",
+      );
+      expect(configuredEffort(kind, { launch_args })).toBe("high");
+      expect(configuredEffort(kind, { launch_args: [] })).toBeUndefined();
+      expect(configuredModel(kind, { model: "configured", launch_args })).toBe(
+        "configured",
+      );
+      expect(configuredModel(kind, { launch_args })).toBe("from-args");
+      expect(configuredModel(kind, { launch_args: [] })).toBeUndefined();
+    },
+  );
+
+  it.each(codexOverrides)(
+    "records effort and model from Codex config overrides (%s)",
+    (args) => {
+      const launch_args = [
+        ...args('model_reasoning_effort="high"'),
+        ...args('model="from-args"'),
+      ];
+      expect(configuredEffort("codex", { launch_args })).toBe("high");
+      expect(configuredModel("codex", { launch_args })).toBe("from-args");
+    },
+  );
+
+  it("does not infer recorded effort from an agy model suffix", () => {
+    expect(
+      configuredEffort("agy", { launch_args: ["--model=gemini-x-high"] }),
+    ).toBeUndefined();
+  });
+
   function withRole(role: Record<string, unknown>) {
     const input = validConfig();
     return {

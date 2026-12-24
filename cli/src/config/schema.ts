@@ -120,6 +120,22 @@ export function effortInArgs(
   return optionInArgs(kind, args, "--effort", "model_reasoning_effort");
 }
 
+/** The configured effort to record, including a level supplied in launch args. */
+export function configuredEffort(
+  kind: AgentKind,
+  settings: { effort?: string; launch_args: readonly string[] },
+): string | undefined {
+  return settings.effort ?? effortInArgs(kind, settings.launch_args);
+}
+
+/** The model chosen for a host turn, including one supplied in launch args. */
+export function configuredModel(
+  kind: AgentKind,
+  settings: { model?: string; launch_args: readonly string[] },
+): string | undefined {
+  return settings.model ?? modelInArgs(kind, settings.launch_args);
+}
+
 /** An agy model whose final suffix sets an effort level. */
 export function effortInModel(
   kind: AgentKind,

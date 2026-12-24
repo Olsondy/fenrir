@@ -20,6 +20,8 @@ export {
   BUILTIN_ROLE_PACKETS,
   type BuiltinRolePacket,
   configSchema,
+  configuredEffort,
+  configuredModel,
   EFFORT_LEVELS,
   effortInArgs,
   effortInModel,

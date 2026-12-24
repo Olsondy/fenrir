@@ -14,6 +14,67 @@ import { within } from "./helpers/timing.js";
 
 describe("a managed host, from start to close", () => {
   const project = setupHostProject();
+  it("reloads host model and effort between consecutive turns and records each argv choice", async () => {
+    await project.configure({ model: "model-one", effort: "low" });
+    await project.start("effort-change");
+    expect(await project.wait()).toMatchObject({ state: "waiting-user" });
+    const prompts = await project.prompts();
+    expect(prompts).toHaveLength(2);
+    for (const [index, model, effort] of [
+      [0, "model-one", "low"],
+      [1, "model-two", "high"],
+    ] as const) {
+      const args = prompts[index]?.args ?? [];
+      expect(
+        args.slice(args.indexOf("--model"), args.indexOf("--model") + 2),
+      ).toEqual(["--model", model]);
+      expect(
+        args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2),
+      ).toEqual(["--effort", effort]);
+      expect(args.filter((arg) => arg === "--effort")).toHaveLength(1);
+    }
+    expect(prompts.map((entry) => entry.resumed)).toEqual([false, true]);
+    expect(
+      (await readEvents(project.root, "garden")).filter(
+        (event) => event.type === "host.turn_started",
+      ),
+    ).toMatchObject([
+      { turn: 1, model: "model-one", effort: "low" },
+      { turn: 2, model: "model-two", effort: "high" },
+    ]);
+  });
+
+  it("records host model and effort from launch args without adding them twice", async () => {
+    const launch_args = [
+      "--permission-mode",
+      "default",
+      "--model=from-args",
+      "--effort=high",
+    ];
+    await project.configure({ launch_args });
+    await project.start("repeat");
+    expect(await project.wait()).toMatchObject({ state: "waiting-user" });
+    const prompts = await project.prompts();
+    expect(prompts).toHaveLength(2);
+    for (const { args } of prompts) {
+      expect(args.slice(0, launch_args.length)).toEqual(launch_args);
+      expect(args.filter((arg) => arg.startsWith("--model"))).toEqual([
+        "--model=from-args",
+      ]);
+      expect(args.filter((arg) => arg.startsWith("--effort"))).toEqual([
+        "--effort=high",
+      ]);
+    }
+    expect(
+      (await readEvents(project.root, "garden")).filter(
+        (event) => event.type === "host.turn_started",
+      ),
+    ).toMatchObject([
+      { turn: 1, model: "from-args", effort: "high" },
+      { turn: 2, model: "from-args", effort: "high" },
+    ]);
+  });
+
   it("wakes the host for an agent and an answer, and closes it after the checks", async () => {
     await project.start("work");
     await expect(watch({ run: "garden" }, project.root)).rejects.toThrow(
@@ -47,6 +108,14 @@ describe("a managed host, from start to close", () => {
     expect(sent[4]?.prompt).toContain("Yes, merge it.");
     expect(sent[5]?.prompt).toContain("summary.md is missing");
     const events = await readEvents(project.root, "garden");
+    for (const { args } of sent)
+      expect(args.some((arg) => arg.includes("effort"))).toBe(false);
+    const starts = events.filter((event) => event.type === "host.turn_started");
+    expect(starts).toHaveLength(sent.length);
+    for (const event of starts) {
+      expect(event).not.toHaveProperty("model");
+      expect(event).not.toHaveProperty("effort");
+    }
     expect(events.at(-1)).toMatchObject({
       type: "host.closed",
       status: "done",

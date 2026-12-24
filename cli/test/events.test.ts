@@ -23,7 +23,11 @@ import {
   readEvents,
   summaryLimit,
 } from "../src/events/log.js";
-import type { RunEvent } from "../src/events/schema.js";
+import {
+  eventSchema,
+  type NewEvent,
+  type RunEvent,
+} from "../src/events/schema.js";
 import { reduceTasks } from "../src/events/tasks.js";
 import { cli } from "./helpers/cli.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
@@ -66,6 +70,71 @@ function at(second: number): string {
 }
 
 describe("event log", () => {
+  const dispatched = {
+    source: "cli",
+    type: "agent.dispatched",
+    agent: "agent-1",
+    attempt: 1,
+    role: "worker",
+    kind: "codex",
+    branch: "feat/task",
+    task: null,
+    resumed: false,
+  } as const satisfies NewEvent;
+  const turn = {
+    source: "cli",
+    type: "host.turn_started",
+    turn: 1,
+  } as const satisfies NewEvent;
+
+  it("reads legacy dispatch and host turn logs without effort or host model", async () => {
+    const directory = join(root, ".fenrir/runs/legacy");
+    await mkdir(directory, { recursive: true });
+    const old = [dispatched, turn].map((event) => ({
+      at: at(1),
+      run: "legacy",
+      ...event,
+    }));
+    await writeFile(
+      eventsFile(root, "legacy"),
+      `${old.map((event) => JSON.stringify(event)).join("\n")}\n`,
+    );
+    expect(await readEvents(root, "legacy")).toEqual(old);
+    for (const event of await readEvents(root, "legacy")) {
+      expect(event).not.toHaveProperty("model");
+      expect(event).not.toHaveProperty("effort");
+    }
+  });
+
+  it("round-trips configured effort on dispatches and model and effort on host turns", async () => {
+    await appendEvent(root, "configured", {
+      ...dispatched,
+      model: "worker-model",
+      effort: "high",
+    });
+    await appendEvent(root, "configured", {
+      ...turn,
+      model: "host-model",
+      effort: "low",
+    });
+    expect(await readEvents(root, "configured")).toMatchObject([
+      { ...dispatched, model: "worker-model", effort: "high" },
+      { ...turn, model: "host-model", effort: "low" },
+    ]);
+  });
+
+  it("rejects empty effort and empty host turn model", () => {
+    for (const event of [
+      { ...dispatched, effort: "" },
+      { ...turn, effort: "" },
+      { ...turn, model: "" },
+    ]) {
+      expect(
+        eventSchema.safeParse({ at: at(1), run: "r", ...event }).success,
+      ).toBe(false);
+    }
+  });
+
   it("bounds activity text to one summary line and a capped detail", () => {
     const line = formatEvent("r", {
       source: "agent",

@@ -93,6 +93,7 @@ export const eventSchema = z.discriminatedUnion("type", [
     resumed: z.boolean(),
     /** The role's configured model; absent when the vendor default applies. */
     model: z.string().min(1).optional(),
+    effort: z.string().min(1).optional(),
     /**
      * What the agent was sent; absent in older logs. The file holds the role instructions, the
      * prompt and any attached diff; `start` and `end` bound the prompt, which the excerpt shows.
@@ -196,6 +197,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     ...cli,
     type: z.literal("host.turn_started"),
     turn: z.number().int().positive(),
+    model: z.string().min(1).optional(),
+    effort: z.string().min(1).optional(),
   }),
   z.object({
     ...cli,

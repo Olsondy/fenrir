@@ -1,5 +1,95 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { usageLine } from "../src/commands/status.js";
+import { status, usageLine } from "../src/commands/status.js";
+import { appendEvent } from "../src/events/log.js";
+import { type AgentRecord, readRun, writeRun } from "../src/run/store.js";
+import { setupDispatchProject } from "./helpers/dispatch-project.js";
+
+describe("status agent effort", () => {
+  const project = setupDispatchProject();
+  const agent: AgentRecord = {
+    name: "agent-1",
+    role: "worker",
+    kind: "codex",
+    session_id: null,
+    pid: null,
+    worktree: "",
+    log: "agent.log",
+    status: "succeeded",
+    exit_code: 0,
+    started_at: "2026-01-01T00:00:00.000Z",
+    ended_at: "2026-01-01T00:00:01.000Z",
+    final_message_file: "reply.txt",
+    reported_at: null,
+  };
+
+  it.each([
+    ["chosen-model", "high", "chosen-model (high)"],
+    [null, "high", "vendor default (high)"],
+    ["chosen-model", null, "chosen-model"],
+    [null, null, "vendor default"],
+  ])(
+    "shows model %s and effort %s in JSON and the MODEL column",
+    async (model, effort, cell) => {
+      await writeRun(project.root, {
+        id: "test",
+        agents: [{ ...agent, model, effort }],
+      });
+      const result = JSON.parse(
+        await status({ run: "test", json: true }, project.root),
+      );
+      expect(result.agents[0]).toMatchObject({ model, effort });
+      const text = (await status({ run: "test" }, project.root)).split("\n");
+      expect(text[1]?.split("\t")[3]).toBe("MODEL");
+      expect(text[2]?.split("\t")[3]).toBe(cell);
+    },
+  );
+
+  it("keeps configured effort when the vendor reports a different model", async () => {
+    await writeRun(project.root, {
+      id: "test",
+      agents: [{ ...agent, model: "configured", effort: "low" }],
+    });
+    await appendEvent(project.root, "test", {
+      source: "agent",
+      type: "agent.model",
+      agent: agent.name,
+      attempt: 1,
+      model: "reported",
+    });
+    expect(
+      JSON.parse(await status({ run: "test", json: true }, project.root))
+        .agents[0],
+    ).toMatchObject({ model: "reported", effort: "low" });
+    expect(
+      (await status({ run: "test" }, project.root))
+        .split("\n")[2]
+        ?.split("\t")[3],
+    ).toBe("reported (low)");
+  });
+
+  it("reads legacy run.json without model or effort and exposes null in status", async () => {
+    const directory = join(project.root, ".fenrir/runs/legacy");
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "run.json"),
+      JSON.stringify({ id: "legacy", agents: [agent] }),
+    );
+    const record = (await readRun(project.root, "legacy")).agents[0];
+    expect(record).not.toHaveProperty("model");
+    expect(record).not.toHaveProperty("effort");
+    const result = JSON.parse(
+      await status({ run: "legacy", json: true }, project.root),
+    );
+    expect(result.agents[0]).toMatchObject({ model: null, effort: null });
+    expect(
+      (await status({ run: "legacy" }, project.root))
+        .split("\n")[2]
+        ?.split("\t")[3],
+    ).toBe("vendor default");
+  });
+});
 
 describe("status usage line", () => {
   it("prints input, output and cost", () => {

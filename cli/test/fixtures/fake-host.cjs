@@ -60,7 +60,7 @@ emit({
 });
 fs.appendFileSync(
   path.join(directory, "prompts.jsonl"),
-  `${JSON.stringify({ prompt, resumed, nested: process.env.CLAUDECODE ?? null })}\n`,
+  `${JSON.stringify({ prompt, resumed, args, nested: process.env.CLAUDECODE ?? null })}\n`,
 );
 
 // Records as `fenrir task` writes them, without a CLI start for each.
@@ -82,6 +82,16 @@ if (prompt.startsWith("This turn only checks")) {
     if (refused) deny(line.trim());
     shell(line.trim(), refused);
   }
+  if (script === "effort-change") {
+    const config = path.join(root, ".fenrir/config.yaml");
+    fs.writeFileSync(
+      config,
+      fs
+        .readFileSync(config, "utf8")
+        .replace("model: model-one", "model: model-two")
+        .replace("effort: low", "effort: high"),
+    );
+  }
 } else if (prompt.includes("<fenrir-skill>")) {
   if (script === "denied") deny("pnpm test");
   if (script === "work" || script === "lost") {
@@ -96,7 +106,7 @@ if (prompt.startsWith("This turn only checks")) {
       ask("signoff", "Plan?");
     }
   }
-  if (script === "repeat") {
+  if (script === "repeat" || script === "effort-change") {
     add("merge", "user");
     ask("merge", "Merge?");
   }

@@ -168,6 +168,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnResult> {
   const adapterOptions = {
     launchArgs: host.launch_args,
     ...(host.model === undefined ? {} : { model: host.model }),
+    ...(host.effort === undefined ? {} : { effort: host.effort }),
   };
   const invocation = options.session
     ? adapter.buildResumeInvocation(
