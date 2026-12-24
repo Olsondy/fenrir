@@ -26,7 +26,7 @@ import * as agy from "../src/adapters/agy.js";
 import * as boardConfig from "../src/board/config.js";
 import { readRoleConfig } from "../src/board/config.js";
 import { collectBoardSnapshot } from "../src/board/export.js";
-import type { TrackerSnapshot } from "../src/board/github.js";
+import { GitHubTracker, type TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
 import {
   type BoardServer,
@@ -419,6 +419,7 @@ async function start(extra: Partial<BoardServerOptions> = {}) {
     strictPort: true,
     pollMs: within(0.005),
     listModels: null,
+    tracker: null,
     ...extra,
   });
   return board;
@@ -480,31 +481,84 @@ describe("board vendor model lists", () => {
     expect(listModels).toHaveBeenCalledExactlyOnceWith("agy", "agy");
   });
 
-  it("pushes the completed list to an open page without waiting for a poll", async () => {
-    await configure();
-    let finish: (models: string[]) => void = () => {};
-    await start({
-      pollMs: within(0.9),
-      listModels: () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    });
-    const seen = await events("/api/events", (name, data) => {
-      if (name !== "overview") return false;
-      const config = (JSON.parse(data) as BoardOverview).roles_config;
-      if (config.roles[0]?.listed.length === 0) {
-        finish(["listed-b", "configured", "listed-a", "listed-b"]);
-        return false;
+  it.each(["none", "before", "after"] as const)(
+    "pushes the completed list to an open page without waiting for a poll (tracker push: %s)",
+    async (trackerPush) => {
+      await configure();
+      let finish: (models: string[]) => void = () => {};
+      let finishTracker: () => void = () => {};
+      const trackerResult = new Promise<TrackerSnapshot>((resolve) => {
+        finishTracker = () =>
+          resolve({
+            status: {
+              state: "not-github",
+              repo: null,
+              synced_at: null,
+              error: null,
+            },
+            specs: [],
+            loose: [],
+            issues: [],
+            details: new Map(),
+          });
+      });
+      const pollMs = within(0.9);
+      await start({
+        pollMs,
+        tracker: trackerPush === "none" ? null : { poll: () => trackerResult },
+        listModels: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      });
+      const started = performance.now();
+      const seen = await events("/api/events", (name, data) => {
+        if (name !== "overview") return false;
+        const snapshot = JSON.parse(data) as BoardOverview;
+        const trackerPending = snapshot.tracker.state === "loading";
+        if (trackerPush === "before" && trackerPending) {
+          finishTracker();
+          return false;
+        }
+        if (snapshot.roles_config.roles[0]?.listed.length === 0) {
+          finish(["listed-b", "configured", "listed-a", "listed-b"]);
+          return false;
+        }
+        if (trackerPush === "after" && trackerPending) {
+          finishTracker();
+          return false;
+        }
+        return true;
+      });
+      // The stream's deadline is shorter than the poll interval: a poll cannot deliver the list.
+      expect(performance.now() - started).toBeLessThan(pollMs);
+      const overviews = seen
+        .filter((entry) => entry.name === "overview")
+        .map((entry) => JSON.parse(entry.data) as BoardOverview);
+      const listIndex = overviews.findIndex(
+        (snapshot) => (snapshot.roles_config.roles[0]?.listed.length ?? 0) > 0,
+      );
+      expect(listIndex).toBeGreaterThan(0);
+      expect(overviews[0]?.roles_config.roles[0]?.listed).toEqual([]);
+      expect(
+        overviews[listIndex]?.roles_config.roles
+          .filter((role) => role.kind === "agy")
+          .map((role) => role.listed),
+      ).toEqual([
+        ["listed-b", "listed-a"],
+        ["listed-b", "listed-a"],
+      ]);
+      const trackerIndex = overviews.findIndex(
+        (snapshot) => snapshot.tracker.state === "not-github",
+      );
+      if (trackerPush === "before") {
+        expect(trackerIndex).toBeGreaterThan(0);
+        expect(trackerIndex).toBeLessThan(listIndex);
+      } else if (trackerPush === "after") {
+        expect(trackerIndex).toBeGreaterThan(listIndex);
       }
-      return config.roles[0]?.listed.join(",") === "listed-b,listed-a";
-    });
-    expect(seen.filter((entry) => entry.name === "overview")).toHaveLength(2);
-    expect((await overview()).roles_config.roles[1]?.listed).toEqual([
-      "listed-b",
-      "listed-a",
-    ]);
-  });
+    },
+  );
 
   it("lists once per kind and command, resolves relative paths and ignores stale completions", async () => {
     const firstCommand = join(".", "bin", "first");
@@ -980,12 +1034,17 @@ describe("board specs", () => {
     }
   });
 
-  it("keeps runs working without a tracker", async () => {
-    await start({ tracker: null });
+  it("keeps runs working without a tracker by default", async () => {
+    const poll = vi
+      .spyOn(GitHubTracker.prototype, "poll")
+      .mockImplementation(fakeTracker().poll);
+    await start();
     const seen = await events("/api/events?run=r1", (name) => name === "run");
     const overview = JSON.parse(seen[0]?.data ?? "{}");
     expect(overview.runs.map((r: { id: string }) => r.id)).toEqual(["r1"]);
     expect(overview.specs).toEqual([]);
+    await sleep(within(0.001));
+    expect(poll).not.toHaveBeenCalled();
   });
 });
 
