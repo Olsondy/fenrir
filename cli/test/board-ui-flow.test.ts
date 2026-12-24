@@ -8,7 +8,9 @@ import {
 } from "../board-ui/flow/effects.js";
 import {
   arcGeometry,
+  edgeGeometry,
   edgeState,
+  flowDots,
   GEO,
   layout,
 } from "../board-ui/flow/layout.js";
@@ -47,6 +49,15 @@ const detail = (tasks: BoardTask[]): RunDetail =>
     },
   }) as unknown as RunDetail;
 describe("board flow", () => {
+  it("moves dots at one speed along short and long lines", () => {
+    const short = flowDots(edgeGeometry({ x: 0, y: 0 }, { x: 260, y: 0 }).d),
+      long = flowDots("M0,0 L300,0 Q310,0 310,10 L310,300");
+    expect(short.duration).toBeCloseTo((260 - 2 - GEO.W) / 80);
+    expect(short.delays).toHaveLength(1);
+    expect(long.duration).toBeCloseTo(610 / 80);
+    expect(long.delays).toHaveLength(5);
+    expect(Math.min(...long.delays)).toBeGreaterThan(-long.duration);
+  });
   it("keeps positions stable and places dependencies by depth", () => {
     const a = task("a", "host", [], 0),
       b = task("b", "worker", ["a"], 1),

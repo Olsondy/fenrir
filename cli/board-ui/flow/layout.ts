@@ -183,6 +183,31 @@ export function arcGeometry(a: Point, b: Point): string {
     10,
   );
 }
+/** Loop time and start offsets (seconds) of the dots that travel along a path at one speed, evenly spaced. */
+export function flowDots(d: string): { duration: number; delays: number[] } {
+  let length = 0,
+    x = 0,
+    y = 0;
+  for (const [, command, px, py] of d.matchAll(
+    /([MH]?)(-?[\d.]+)(?:,(-?[\d.]+))?/g,
+  )) {
+    const nx = Number(px),
+      ny = py === undefined ? y : Number(py);
+    if (command !== "M") length += Math.hypot(nx - x, ny - y);
+    x = nx;
+    y = ny;
+  }
+  const duration = length / 80,
+    count = Math.max(1, Math.round(length / 120));
+  return {
+    duration,
+    delays: Array.from({ length: count }, (_, i) => -(i * duration) / count),
+  };
+}
+/** Whether an agent works on the task now; one that waits for the user stands still. */
+export function inProgress(t: BoardTask): boolean {
+  return ["running", "checking", "rework"].includes(t.status);
+}
 export function lastFailed(t: BoardTask): boolean {
   return t.attempts.at(-1)?.status === "failed" && t.status === "checking";
 }

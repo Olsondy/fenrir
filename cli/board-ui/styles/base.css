@@ -827,6 +827,30 @@ html[data-motion="live"] .edge.live {
     stroke-dashoffset: -14;
   }
 }
+.flow-dot {
+  fill: var(--accent);
+  stroke: var(--panel);
+  stroke-width: 1.5;
+  offset-rotate: 0deg;
+  animation: flow-dot linear infinite;
+}
+.flow-dot.returned {
+  fill: var(--rework);
+}
+.flow-dot.passed {
+  fill: var(--pass);
+}
+html[data-motion="still"] .flow-dot {
+  display: none;
+}
+@keyframes flow-dot {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
 .arc {
   fill: none;
   stroke: var(--rework);
