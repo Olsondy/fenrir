@@ -15,11 +15,12 @@ import { createInterface } from "node:readline/promises";
 import { type AgentProbe, probeAgents } from "../adapters/probe.js";
 import {
   CONFIG_PATH,
+  configExists,
   LEGACY_CONFIG_PATH,
   loadConfigWithMeta,
 } from "../config/index.js";
 import { samePath } from "../run/paths.js";
-import { atomicWrite, projectPaths } from "../run/store.js";
+import { atomicWrite, projectPaths, readReplaced } from "../run/store.js";
 import { draftConfig, draftHost } from "../setup/draft.js";
 import { applyMigration, planMigration } from "../setup/migrate.js";
 import {
@@ -280,10 +281,20 @@ class Setup {
       this.io.out("ok project: not in a Git checkout; skipped.");
       return;
     }
-    const [current, legacy] = await Promise.all([
-      exists(join(root, CONFIG_PATH)),
-      exists(join(root, LEGACY_CONFIG_PATH)),
-    ]);
+    let current: boolean;
+    let legacy: boolean;
+    try {
+      [current, legacy] = await Promise.all([
+        configExists(join(root, CONFIG_PATH)),
+        configExists(join(root, LEGACY_CONFIG_PATH)),
+      ]);
+    } catch (error) {
+      this.fail(
+        "project",
+        error instanceof Error ? error.message : String(error),
+      );
+      return;
+    }
     if (current && legacy) {
       this.fail(
         "project",
@@ -335,7 +346,7 @@ class Setup {
     const decision = await this.decide("Add this managed host section?");
     this.report("host", decision);
     if (decision !== "apply") return;
-    const text = await readFile(loaded.path, "utf8");
+    const text = await readReplaced(loaded.path);
     await atomicWrite(loaded.path, `${text.trimEnd()}\n\n${section}`);
     await loadConfigWithMeta(root);
     this.io.out("ok host: added.");

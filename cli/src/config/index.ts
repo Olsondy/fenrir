@@ -1,6 +1,7 @@
-import { access, readFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseDocument } from "yaml";
+import { readReplaced } from "../run/store.js";
 import { configSchema, type FenrirConfig } from "./schema.js";
 
 export {
@@ -35,27 +36,33 @@ export class ConfigError extends Error {
 export const CONFIG_PATH = ".fenrir/config.yaml";
 export const LEGACY_CONFIG_PATH = ".agents/fenrir.yaml";
 
+export async function configExists(path: string): Promise<boolean> {
+  try {
+    await readReplaced(path, {
+      read: async (candidate) => {
+        await access(candidate);
+        return "";
+      },
+    });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new ConfigError(
+      path,
+      `Cannot read config (${(error as NodeJS.ErrnoException).code ?? "unknown error"}). Check that the file is readable.`,
+      { cause: error },
+    );
+  }
+}
+
 export async function findConfig(
   projectRoot = process.cwd(),
 ): Promise<{ path: string; legacy: boolean }> {
   const next = resolve(projectRoot, CONFIG_PATH);
   const legacy = resolve(projectRoot, LEGACY_CONFIG_PATH);
-  const exists = async (path: string) => {
-    try {
-      await access(path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw new ConfigError(
-        path,
-        `Cannot read config (${(error as NodeJS.ErrnoException).code ?? "unknown error"}). Check that the file is readable.`,
-        { cause: error },
-      );
-    }
-  };
   const [hasNext, hasLegacy] = await Promise.all([
-    exists(next),
-    exists(legacy),
+    configExists(next),
+    configExists(legacy),
   ]);
   if (hasNext && hasLegacy)
     throw new ConfigError(
@@ -88,7 +95,7 @@ export async function loadConfigWithMeta(
   const { path: filePath, legacy } = await findConfig(projectRoot);
   let source: string;
   try {
-    source = await readFile(filePath, "utf8");
+    source = await readReplaced(filePath);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     throw new ConfigError(

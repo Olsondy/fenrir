@@ -1,22 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { within } from "./helpers/timing.js";
-
-const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-
-function run(...args: string[]) {
-  return spawnSync(process.execPath, ["--import", "tsx", entrypoint, ...args], {
-    encoding: "utf8",
-    timeout: within(0.8),
-  });
-}
+import { cli } from "./helpers/cli.js";
 
 describe("fenrir CLI", () => {
-  it("lists every command and exits successfully for --help", () => {
-    const result = run("--help");
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(0);
+  it("lists every command and exits successfully for --help", async () => {
+    const result = await cli(["--help"], process.cwd());
+    expect(result.code).toBe(0);
     for (const command of [
       "dispatch",
       "watch",
@@ -31,16 +19,19 @@ describe("fenrir CLI", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("lists --out in the board help", () => {
-    const result = run("board", "--help");
-    expect(result.status).toBe(0);
+  it("lists --out in the board help", async () => {
+    const result = await cli(["board", "--help"], process.cwd());
+    expect(result.code).toBe(0);
     expect(result.stdout).toContain("--out <file>");
     expect(result.stdout).toContain("write it to a static file");
   });
 
-  it("exits 1 with the reason when --out cannot be used", () => {
-    const result = run("board", "--out", "board.html", "--port", "0");
-    expect(result.status).toBe(1);
+  it("exits 1 with the reason when --out cannot be used", async () => {
+    const result = await cli(
+      ["board", "--out", "board.html", "--port", "0"],
+      process.cwd(),
+    );
+    expect(result.code).toBe(1);
     expect(result.stderr).toContain("Pass --out or --port, not both.");
   });
 
@@ -56,9 +47,9 @@ describe("fenrir CLI", () => {
     ["mark"],
     ["board", "extra"],
     [],
-  ])("uses exit 1 for usage errors (%j)", (...args) => {
-    const result = run(...args);
-    expect(result.status).toBe(1);
+  ])("uses exit 1 for usage errors (%j)", async (...args) => {
+    const result = await cli(args, process.cwd());
+    expect(result.code).toBe(1);
     expect(result.stderr).toContain("Usage:");
   });
 });

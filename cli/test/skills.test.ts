@@ -1,11 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { parseBatch } from "../src/commands/batch.js";
-import { within } from "./helpers/timing.js";
+import { cli } from "./helpers/cli.js";
 
 // Guards for the skills shipped in this repository: every SKILL.md must have
 // parseable frontmatter, and every `fenrir <command> --flag` a skill names must
@@ -13,7 +12,6 @@ import { within } from "./helpers/timing.js";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const skillsDir = join(repo, "skills");
-const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 function markdownFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -47,13 +45,9 @@ const commands = [
   "host stop",
 ];
 
-function helpFlags(command: string): Set<string> {
-  const result = spawnSync(
-    process.execPath,
-    ["--import", "tsx", entrypoint, ...command.split(" "), "--help"],
-    { encoding: "utf8", timeout: within(0.8) },
-  );
-  expect(result.status, `fenrir ${command} --help failed`).toBe(0);
+async function helpFlags(command: string): Promise<Set<string>> {
+  const result = await cli([...command.split(" "), "--help"], repo);
+  expect(result.code, `fenrir ${command} --help failed`).toBe(0);
   return new Set(result.stdout.match(/--[a-z][a-z-]*/g) ?? []);
 }
 
@@ -118,10 +112,10 @@ describe("skills", () => {
   });
 
   // One case per command: each help call gets its own time budget.
-  it.each(commands)("names only flags that fenrir %s has", (command) => {
+  it.each(commands)("names only flags that fenrir %s has", async (command) => {
     const named = uses.filter((use) => use.command === command);
     if (named.length === 0) return;
-    const available = helpFlags(command);
+    const available = await helpFlags(command);
     const unknown = named.flatMap(({ file, flags }) =>
       flags
         .filter((flag) => !available.has(flag))

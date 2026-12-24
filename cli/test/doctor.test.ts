@@ -4,29 +4,38 @@ import {
   copyFile,
   cp,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
-  realpath,
   rename,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { stringify } from "yaml";
-import type { DoctorReport } from "../src/commands/doctor.js";
+import {
+  type DoctorReport,
+  doctor,
+  formatDoctor,
+} from "../src/commands/doctor.js";
 import { bundledSkillDir } from "../src/skills/paths.js";
+import { type CliResult, cli as runCli } from "./helpers/cli.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { scriptName, windows, withPath } from "./helpers/platform.js";
-import { within } from "./helpers/timing.js";
 
 const execute = promisify(execFile);
-const loader = import.meta.resolve("tsx");
-const entrypoint = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const fixture = fileURLToPath(
   new URL("./fixtures/fake-doctor.cjs", import.meta.url),
 );
@@ -36,14 +45,21 @@ describe("doctor with non-billing fake executables", () => {
   let root: string;
   let calls: string;
   let bin: string;
+  let template: RepoTemplate;
+
+  beforeAll(async () => {
+    template = await createRepoTemplate({
+      files: { "worker.md": "Worker instructions." },
+      remote: "https://github.com/acme/garden.git",
+    });
+  });
 
   beforeEach(async () => {
-    root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-doctor-")));
+    root = await template.copy("fenrir-doctor");
     calls = join(root, "calls.jsonl");
     bin = join(root, "bin with spaces");
     await mkdir(bin);
     await mkdir(join(root, ".fenrir"));
-    await writeFile(join(root, "worker.md"), "Worker instructions.");
     for (const name of [...kinds, "gh"]) {
       const command = join(
         bin,
@@ -52,20 +68,16 @@ describe("doctor with non-billing fake executables", () => {
       await copyFile(fixture, command);
       await chmod(command, 0o755);
     }
-    await execute("git", ["init", "-b", "main"], { cwd: root });
-    // A fictitious GitHub remote: doctor checks gh only for GitHub projects.
-    await execute(
-      "git",
-      ["remote", "add", "origin", "https://github.com/acme/garden.git"],
-      { cwd: root },
-    );
     await configure();
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await chmod(join(root, ".worktree"), 0o755).catch(() => {});
     await rm(root, { recursive: true, force: true });
   });
+
+  afterAll(async () => template.dispose());
 
   async function configure(overrides: Record<string, unknown> = {}) {
     await writeFile(
@@ -89,37 +101,26 @@ describe("doctor with non-billing fake executables", () => {
     );
   }
 
-  async function cli(
+  async function cliProcess(
     json = true,
     scenario: Record<string, unknown> = {},
     cwd = root,
   ) {
-    const env = withPath(bin, {
-      // Never the host's ~/.agents/skills.
+    return runCli(
+      ["doctor", ...(json ? ["--json"] : [])],
+      cwd,
+      doctorEnv(scenario),
+    );
+  }
+
+  function doctorEnv(scenario: Record<string, unknown>): NodeJS.ProcessEnv {
+    // Never the host's ~/.agents/skills.
+    return withPath(bin, {
       FENRIR_SKILLS_DIR: join(root, ".skills-home"),
       CODEX_HOME: join(root, ".codex-home"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
-    try {
-      const result = await execute(
-        process.execPath,
-        ["--import", loader, entrypoint, "doctor", ...(json ? ["--json"] : [])],
-        { cwd, env, timeout: within(0.8) },
-      );
-      return { ...result, code: 0 };
-    } catch (error) {
-      const result = error as Error & {
-        stdout: string;
-        stderr: string;
-        code: number;
-      };
-      return {
-        stdout: result.stdout,
-        stderr: result.stderr,
-        code: result.code,
-      };
-    }
   }
 
   async function recordedCalls() {
@@ -132,7 +133,16 @@ describe("doctor with non-billing fake executables", () => {
       );
   }
 
-  function report(result: Awaited<ReturnType<typeof cli>>): DoctorReport {
+  async function doctorDirect(
+    scenario: Record<string, unknown> = {},
+    cwd = root,
+  ): Promise<DoctorReport> {
+    const env = doctorEnv(scenario);
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    return doctor(cwd);
+  }
+
+  function report(result: CliResult): DoctorReport {
     expect(result.stderr).toBe("");
     return JSON.parse(result.stdout) as DoctorReport;
   }
@@ -145,7 +155,7 @@ describe("doctor with non-billing fake executables", () => {
 
   it("reports prerequisites and only invokes whitelisted free probes, with no credential output", async () => {
     const before = await readdir(root);
-    const result = await cli();
+    const result = await cliProcess();
     const data = report(result);
     expect(result.code).toBe(0);
     expect(data.ok).toBe(true);
@@ -199,17 +209,16 @@ describe("doctor with non-billing fake executables", () => {
         agy: { kind: "agy", instructions: ".fenrir/roles/reviewer.md" },
       },
     });
-    const check = async (name: string) =>
-      (JSON.parse((await cli()).stdout) as DoctorReport).checks.find(
-        (item) => item.name === name,
-      );
-    expect(await check("config")).toMatchObject({ status: "ok" });
-    expect(await check("role.claude")).toMatchObject({
+    const initial = await doctorDirect();
+    const check = (name: string) =>
+      initial.checks.find((item) => item.name === name);
+    expect(check("config")).toMatchObject({ status: "ok" });
+    expect(check("role.claude")).toMatchObject({
       status: "ok",
       message: "Built-in worker packet.",
     });
-    expect((await check("role.codex"))?.status).toBe("ok");
-    const shadowing = await check("role.agy");
+    expect(check("role.codex")?.status).toBe("ok");
+    const shadowing = check("role.agy");
     expect(shadowing?.status).toBe("warn");
     expect(shadowing?.message).toContain(
       "differs from the built-in reviewer packet",
@@ -220,7 +229,9 @@ describe("doctor with non-billing fake executables", () => {
       join(root, ".fenrir/config.yaml"),
       join(root, ".agents/fenrir.yaml"),
     );
-    const legacy = await check("config");
+    const legacy = (await doctorDirect()).checks.find(
+      (item) => item.name === "config",
+    );
     expect(legacy?.status).toBe("warn");
     expect(legacy?.message).toContain("Run fenrir setup");
   });
@@ -230,7 +241,7 @@ describe("doctor with non-billing fake executables", () => {
     await cp(bundledSkillDir("fenrir"), join(skills, "fenrir"), {
       recursive: true,
     });
-    const report = JSON.parse((await cli()).stdout) as DoctorReport;
+    const report = await doctorDirect();
     const check = (name: string) =>
       report.checks.find((item) => item.name === name);
     expect(check("skills.fenrir")?.status).toBe("ok");
@@ -238,14 +249,14 @@ describe("doctor with non-billing fake executables", () => {
     expect(check("skills.dev-sop")?.message).toContain("run fenrir setup");
 
     await writeFile(join(skills, "fenrir", "SKILL.md"), "edited");
-    const after = JSON.parse((await cli()).stdout) as DoctorReport;
+    const after = await doctorDirect();
     expect(
       after.checks.find((item) => item.name === "skills.fenrir"),
     ).toMatchObject({ status: "warn" });
   });
 
   it("checks the sandbox of codex roles on Windows only", async () => {
-    const sandbox = report(await cli()).checks.filter((entry) =>
+    const sandbox = (await doctorDirect()).checks.filter((entry) =>
       entry.name.startsWith("sandbox."),
     );
     expect(sandbox).toEqual(
@@ -262,8 +273,11 @@ describe("doctor with non-billing fake executables", () => {
   });
 
   it("does not check gh without a GitHub remote", async () => {
-    await execute("git", ["remote", "remove", "origin"], { cwd: root });
-    const data = report(await cli(true));
+    await execute("git", ["remote", "remove", "origin"], {
+      cwd: root,
+      windowsHide: true,
+    });
+    const data = await doctorDirect();
     expect(check(data, "github.repo")).toMatchObject({
       status: "warn",
       message: expect.stringContaining("No GitHub remote"),
@@ -280,19 +294,17 @@ describe("doctor with non-billing fake executables", () => {
   it.each(["1.5.15", "1.5.18", "1.5.23"])(
     "accepts every exact agy pin (%s)",
     async (version) => {
-      const result = await cli(true, { versions: { agy: version } });
-      expect(check(report(result), "agy.version").status).toBe("ok");
-      expect(result.code).toBe(0);
+      const data = await doctorDirect({ versions: { agy: version } });
+      expect(check(data, "agy.version").status).toBe("ok");
+      expect(data.ok).toBe(true);
     },
   );
 
   it("warns on all version drift, including prereleases, without failing", async () => {
-    const result = await cli(true, {
+    const data = await doctorDirect({
       versions: { claude: "9.0.0", codex: "0.171.0-beta.1", agy: "1.5.16" },
     });
-    const data = report(result);
     expect(data.ok).toBe(true);
-    expect(result.code).toBe(0);
     for (const kind of kinds) {
       expect(check(data, `${kind}.version`)).toMatchObject({
         status: "warn",
@@ -304,7 +316,16 @@ describe("doctor with non-billing fake executables", () => {
   it.each(["claude", "codex", "gh"])(
     "fails on %s auth errors and suppresses probe output",
     async (kind) => {
-      const result = await cli(true, { failedAuth: kind });
+      if (kind !== "codex") {
+        const data = await doctorDirect({ failedAuth: kind });
+        expect(data.ok).toBe(false);
+        expect(check(data, `${kind}.auth`).status).toBe("fail");
+        expect(check(data, `${kind}.auth`).message).toContain("login");
+        expect(formatDoctor(data, true)).not.toContain("private-");
+        expect(check(data, "config").status).toBe("ok");
+        return;
+      }
+      const result = await cliProcess(true, { failedAuth: kind });
       const data = report(result);
       expect(result.code).toBe(1);
       expect(data.ok).toBe(false);
@@ -324,12 +345,11 @@ describe("doctor with non-billing fake executables", () => {
     const command = join(bin, scriptName("codex wrapper; literal"));
     if (mode === "missing") await rm(command);
     if (mode === "non-executable") await chmod(command, 0o644);
-    const result = await cli(true, {
+    const data = await doctorDirect({
       ...(mode === "failed" ? { brokenVersion: "codex" } : {}),
       ...(mode === "malformed" ? { malformedVersion: "codex" } : {}),
     });
-    const data = report(result);
-    expect(result.code).toBe(1);
+    expect(data.ok).toBe(false);
     expect(check(data, "codex.binary").status).toBe("fail");
     expect(check(data, "codex.binary").message).toContain(
       "agents.codex.command",
@@ -356,9 +376,8 @@ describe("doctor with non-billing fake executables", () => {
         codex: { command: join(bin, scriptName("codex wrapper; literal")) },
       },
     });
-    const result = await cli();
-    expect(result.code).toBe(0);
-    const data = report(result);
+    const data = await doctorDirect();
+    expect(data.ok).toBe(true);
     expect(
       data.checks.filter((entry) => entry.name.endsWith(".binary")),
     ).toHaveLength(1);
@@ -390,9 +409,8 @@ describe("doctor with non-billing fake executables", () => {
         })),
       },
     });
-    const result = await cli();
-    const data = report(result);
-    expect(result.code).toBe(0);
+    const data = await doctorDirect();
+    expect(data.ok).toBe(true);
     sources.forEach((_source, index) => {
       const entry = check(data, `skill.helper${index}`);
       expect(entry.status).toBe(index < 2 ? "ok" : "warn");
@@ -411,9 +429,8 @@ describe("doctor with non-billing fake executables", () => {
       const file = join(root, ".fenrir/config.yaml");
       if (mode === "missing") await rm(file);
       else await writeFile(file, "roles: [");
-      const result = await cli();
-      const data = report(result);
-      expect(result.code).toBe(1);
+      const data = await doctorDirect();
+      expect(data.ok).toBe(false);
       expect(check(data, "config").status).toBe("fail");
       expect(check(data, "config").message).toContain(file);
       expect(check(data, "gh.auth").status).toBe("ok");
@@ -424,9 +441,8 @@ describe("doctor with non-billing fake executables", () => {
 
   it("reports a non-repository without throwing away the other checks", async () => {
     await rm(join(root, ".git"), { recursive: true });
-    const result = await cli();
-    const data = report(result);
-    expect(result.code).toBe(1);
+    const data = await doctorDirect();
+    expect(data.ok).toBe(false);
     expect(check(data, "git").status).toBe("fail");
     expect(check(data, "worktree").message).toContain("not checked");
     expect(check(data, "config").status).toBe("ok");
@@ -437,9 +453,9 @@ describe("doctor with non-billing fake executables", () => {
 
   it("fails if the worktree root is a file", async () => {
     await writeFile(join(root, ".worktree"), "");
-    const result = await cli();
-    expect(result.code).toBe(1);
-    expect(check(report(result), "worktree").status).toBe("fail");
+    const data = await doctorDirect();
+    expect(data.ok).toBe(false);
+    expect(check(data, "worktree").status).toBe("fail");
   });
 
   // Creating symlinks on Windows needs admin rights or developer mode.
@@ -447,9 +463,9 @@ describe("doctor with non-billing fake executables", () => {
     "fails if the worktree root is a dangling symlink",
     async () => {
       await symlink(join(root, "missing-directory"), join(root, ".worktree"));
-      const result = await cli();
-      expect(result.code).toBe(1);
-      expect(check(report(result), "worktree").status).toBe("fail");
+      const data = await doctorDirect();
+      expect(data.ok).toBe(false);
+      expect(check(data, "worktree").status).toBe("fail");
     },
   );
 
@@ -458,9 +474,9 @@ describe("doctor with non-billing fake executables", () => {
     "fails if the worktree root is not writable",
     async () => {
       await mkdir(join(root, ".worktree"), { mode: 0o555 });
-      const result = await cli();
-      expect(result.code).toBe(1);
-      expect(check(report(result), "worktree").status).toBe("fail");
+      const data = await doctorDirect();
+      expect(data.ok).toBe(false);
+      expect(check(data, "worktree").status).toBe("fail");
     },
   );
 
@@ -473,9 +489,8 @@ describe("doctor with non-billing fake executables", () => {
       plan_partner: "worker",
       review: { role: "reviewer", max_cycles: 1 },
     });
-    const result = await cli();
-    const data = report(result);
-    expect(result.code).toBe(1);
+    const data = await doctorDirect();
+    expect(data.ok).toBe(false);
     expect(check(data, "role.worker").status).toBe("fail");
     expect(check(data, "role.reviewer").status).toBe("fail");
   });
@@ -493,17 +508,17 @@ describe("doctor with non-billing fake executables", () => {
         "-m",
         "test: initial commit",
       ],
-      { cwd: root },
+      { cwd: root, windowsHide: true },
     );
     const worktree = join(root, ".worktree/feat/example");
     await execute("git", ["worktree", "add", "-b", "feat/example", worktree], {
       cwd: root,
+      windowsHide: true,
     });
     const nested = join(worktree, "nested");
     await mkdir(nested);
-    const result = await cli(true, {}, nested);
-    const data = report(result);
-    expect(result.code).toBe(0);
+    const data = await doctorDirect({}, nested);
+    expect(data.ok).toBe(true);
     expect(check(data, "config").status).toBe("ok");
     expect(
       (await recordedCalls())
@@ -514,7 +529,7 @@ describe("doctor with non-billing fake executables", () => {
 
   it("prints exactly one text line per check, with actionable failures and warnings", async () => {
     await writeFile(join(root, ".fenrir/config.yaml"), "roles: [\n");
-    const result = await cli(false, { failedAuth: "gh" });
+    const result = await cliProcess(false, { failedAuth: "gh" });
     expect(result.code).toBe(1);
     expect(result.stderr).toBe("");
     const lines = result.stdout.trim().split("\n");
@@ -539,7 +554,7 @@ describe("doctor with non-billing fake executables", () => {
         ],
       },
     });
-    const result = await cli(false, { versions: { codex: "9.0.0" } });
+    const result = await cliProcess(false, { versions: { codex: "9.0.0" } });
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("warn codex.version: version drift");

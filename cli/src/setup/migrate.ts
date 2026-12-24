@@ -16,7 +16,7 @@ import {
 } from "../config/index.js";
 import { shadowedPacket } from "../config/roles.js";
 import { isInside } from "../run/paths.js";
-import { projectFile } from "../run/store.js";
+import { projectFile, readReplaced } from "../run/store.js";
 import { bundledSkillDir } from "../skills/paths.js";
 
 export interface MigrationPlan {
@@ -73,7 +73,7 @@ export async function planMigration(
 ): Promise<MigrationPlan> {
   const root = resolve(projectRoot);
   const legacy = join(root, LEGACY_CONFIG_PATH);
-  const document = parseDocument(await readFile(legacy, "utf8"));
+  const document = parseDocument(await readReplaced(legacy));
   if (document.errors.length)
     throw new Error(`Invalid YAML: ${document.errors[0]?.message}`);
   const parsed = configSchema.safeParse(document.toJS());

@@ -465,6 +465,7 @@ describe.skipIf(
           const child = spawn(command, args, {
             timeout: liveCallTimeoutMs,
             shell: false,
+            windowsHide: true,
           });
           let output = "";
           let errors = "";

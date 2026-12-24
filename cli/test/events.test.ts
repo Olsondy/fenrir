@@ -1,18 +1,17 @@
 import { execFile } from "node:child_process";
-import {
-  appendFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { stringify } from "yaml";
 import { status } from "../src/commands/status.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
@@ -26,22 +25,26 @@ import {
 } from "../src/events/log.js";
 import type { RunEvent } from "../src/events/schema.js";
 import { reduceTasks } from "../src/events/tasks.js";
+import { cli } from "./helpers/cli.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
 const exec = promisify(execFile);
 const loader = import.meta.resolve("tsx");
-const cliFile = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const appender = fileURLToPath(
   new URL("./fixtures/append-events.ts", import.meta.url),
 );
 
 let root: string;
+let template: RepoTemplate;
+
+beforeAll(async () => {
+  template = await createRepoTemplate({ files: { "worker.md": "Worker." } });
+});
 
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-events-")));
-  await exec("git", ["init", "-b", "main"], { cwd: root });
+  root = await template.copy("fenrir-events");
   await mkdir(join(root, ".fenrir"));
-  await writeFile(join(root, "worker.md"), "Worker.");
   await writeFile(
     join(root, ".fenrir/config.yaml"),
     stringify({
@@ -52,9 +55,11 @@ beforeEach(async () => {
   );
 });
 
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true, maxRetries: 20 });
-});
+afterEach(async () =>
+  rm(root, { recursive: true, force: true, maxRetries: 20 }),
+);
+
+afterAll(async () => template.dispose());
 
 function at(second: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -115,7 +120,7 @@ describe("event log", () => {
     const { stdout } = await exec(
       "git",
       ["ls-files", "--others", "--exclude-standard", ".fenrir"],
-      { cwd: root },
+      { cwd: root, windowsHide: true },
     );
     // Nothing under .fenrir/ is hidden from Git: the config and the log both show.
     expect(stdout.trim().split("\n").sort()).toEqual([
@@ -140,7 +145,7 @@ describe("event log", () => {
             String(writer),
             String(count),
           ],
-          { timeout: within(0.8) },
+          { timeout: within(0.8), windowsHide: true },
         ),
       ),
     );
@@ -314,25 +319,25 @@ describe("task and mark commands", () => {
     await taskAdd("x", { run: "r", title: "Work", owner: "host" }, root);
     await taskAdd("y", { run: "r", title: "Review", owner: "host" }, root);
     for (const verdict of ["needs_changes", "passed"]) {
-      await exec(
-        process.execPath,
-        [
-          "--import",
-          loader,
-          cliFile,
-          "task",
-          "set",
-          "y",
-          "done",
-          "--run",
-          "r",
-          "--verdict",
-          verdict,
-          "--note",
-          "Reason",
-        ],
-        { cwd: root },
-      );
+      expect(
+        (
+          await cli(
+            [
+              "task",
+              "set",
+              "y",
+              "done",
+              "--run",
+              "r",
+              "--verdict",
+              verdict,
+              "--note",
+              "Reason",
+            ],
+            root,
+          )
+        ).code,
+      ).toBe(0);
       expect((await readEvents(root, "r")).at(-1)).toMatchObject({
         type: "task.status",
         task: "y",
@@ -340,25 +345,25 @@ describe("task and mark commands", () => {
         verdict,
       });
     }
-    await exec(
-      process.execPath,
-      [
-        "--import",
-        loader,
-        cliFile,
-        "task",
-        "set",
-        "x",
-        "rework",
-        "--run",
-        "r",
-        "--by",
-        "y",
-        "--note",
-        "why",
-      ],
-      { cwd: root },
-    );
+    expect(
+      (
+        await cli(
+          [
+            "task",
+            "set",
+            "x",
+            "rework",
+            "--run",
+            "r",
+            "--by",
+            "y",
+            "--note",
+            "why",
+          ],
+          root,
+        )
+      ).code,
+    ).toBe(0);
     const last = (await readEvents(root, "r")).at(-1);
     expect(last).toMatchObject({
       task: "x",
@@ -417,34 +422,40 @@ describe("task and mark commands", () => {
         root,
       );
       const before = await readFile(eventsFile(root, "r"), "utf8");
-      await expect(
-        exec(
-          process.execPath,
-          [
-            "--import",
-            loader,
-            cliFile,
-            "task",
-            "set",
+      if (status === "ready") {
+        const result = await cli(
+          ["task", "set", "x", status, "--run", "r", ...flags],
+          root,
+        );
+        expect(result).toMatchObject({ code: 1, stderr: `${message}\n` });
+      } else {
+        const options: {
+          run: string;
+          verdict?: string;
+          by?: string;
+          note?: string;
+        } = { run: "r" };
+        for (let index = 0; index < flags.length; index += 2)
+          Object.assign(options, {
+            [flags[index]?.slice(2) ?? ""]: flags[index + 1],
+          });
+        await expect(
+          taskSet(
             "x",
-            status,
-            "--run",
-            "r",
-            ...flags,
-          ],
-          { cwd: root },
-        ),
-      ).rejects.toMatchObject({ code: 1, stderr: `${message}\n` });
+            status as "done" | "rework" | "waiting-user" | "ready",
+            options,
+            root,
+          ),
+        ).rejects.toMatchObject({ message });
+      }
       expect(await readFile(eventsFile(root, "r"), "utf8")).toBe(before);
     },
   );
 
   it("lists verdict and send-back options in task set help", async () => {
-    const { stdout } = await exec(
-      process.execPath,
-      ["--import", loader, cliFile, "task", "set", "--help"],
-      { cwd: root },
-    );
+    const result = await cli(["task", "set", "--help"], root);
+    expect(result.code).toBe(0);
+    const { stdout } = result;
     expect(stdout).toContain("--verdict <verdict>");
     expect(stdout).toContain("--by <task>");
   });

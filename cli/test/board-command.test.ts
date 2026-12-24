@@ -1,42 +1,42 @@
 import { execFile } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import type { BoardServer, TrackerSource } from "../src/board/server.js";
 import type { BoardSnapshot } from "../src/board/types.js";
 import { board, exportBoard } from "../src/commands/board.js";
 import { mark, taskAdd } from "../src/commands/task.js";
+import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
-const exec = promisify(execFile);
 let root: string;
 const servers: BoardServer[] = [];
+let template: RepoTemplate;
+const exec = promisify(execFile);
+
+beforeAll(async () => {
+  template = await createRepoTemplate({ files: { "README.md": "Example\n" } });
+});
 
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "fenrir-board-cmd-")));
-  const git = (...args: string[]) => exec("git", args, { cwd: root });
-  await git("init", "-b", "main");
-  await git("config", "user.name", "Test User");
-  await git("config", "user.email", "test@example.com");
-  await writeFile(join(root, "README.md"), "Example\n");
-  await git("add", "README.md");
-  await git("commit", "-m", "test: initialize");
+  root = await template.copy("fenrir-board-cmd");
 });
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
+
+afterAll(async () => template.dispose());
 
 async function open(
   options: { run?: string; spec?: string; port?: string; out?: string },
@@ -59,6 +59,7 @@ describe("fenrir board command", () => {
       ["worktree", "add", "-b", "feat/x", join(root, ".worktree", "feat", "x")],
       {
         cwd: root,
+        windowsHide: true,
       },
     );
     const { server } = await open(
@@ -235,6 +236,7 @@ describe("fenrir board --out", () => {
     const worktree = join(root, ".worktree", "feat", "x");
     await exec("git", ["worktree", "add", "-b", "feat/x", worktree], {
       cwd: root,
+      windowsHide: true,
     });
     const { path } = await write({ out: "board.html" }, worktree);
     expect(path).toBe(join(worktree, "board.html"));

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, stringify } from "yaml";
-import { retryTransient } from "../run/store.js";
+import { readReplaced, retryTransient } from "../run/store.js";
 import { findConfig } from "./index.js";
 import {
   configSchema,
@@ -167,7 +167,7 @@ export async function editRoleModel(
   }
   let text: string;
   try {
-    text = await readFile(found.path, "utf8");
+    text = await readReplaced(found.path);
   } catch {
     throw new ConfigEditError("configMissing", 422, "Config file is missing.");
   }

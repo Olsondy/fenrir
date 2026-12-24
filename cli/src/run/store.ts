@@ -4,12 +4,13 @@ import {
   type FileHandle,
   mkdir,
   open,
+  readdir,
   readFile,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -131,6 +132,49 @@ export async function retryTransient<T>(
       )
         throw error;
       await setTimeout(delay);
+    }
+  }
+}
+
+/** Reads a UTF-8 file that atomicWrite may be replacing. A file that is really missing still fails with ENOENT. */
+export async function readReplaced(
+  file: string,
+  options: {
+    platform?: NodeJS.Platform;
+    read?: (file: string) => Promise<string>;
+    list?: (directory: string) => Promise<string[]>;
+  } = {},
+): Promise<string> {
+  const platform = options.platform ?? process.platform;
+  const read = options.read ?? ((path: string) => readFile(path, "utf8"));
+  const list = options.list ?? ((directory: string) => readdir(directory));
+  const deadline = performance.now() + 50;
+  let enoentRetries = 0;
+  for (;;) {
+    try {
+      return await retryTransient(() => read(file), platform);
+    } catch (error) {
+      if (
+        platform !== "win32" ||
+        (error as NodeJS.ErrnoException).code !== "ENOENT"
+      )
+        throw error;
+      let entries: string[];
+      try {
+        entries = await list(dirname(file));
+      } catch {
+        throw error;
+      }
+      const target = basename(file);
+      const replacement = entries.some(
+        (entry) =>
+          entry === target ||
+          (entry.startsWith(`${target}.`) && entry.endsWith(".tmp")),
+      );
+      if (!replacement) throw error;
+      if (enoentRetries >= 3 && performance.now() >= deadline) throw error;
+      enoentRetries++;
+      await setTimeout(Math.min(5 * 2 ** (enoentRetries - 1), 20));
     }
   }
 }
@@ -291,9 +335,7 @@ export async function currentRun(root: string): Promise<string | null> {
     join(root, ".fenrir", "current-run"),
   ]) {
     try {
-      return validateId(
-        (await retryTransient(() => readFile(file, "utf8"))).trim(),
-      );
+      return validateId((await readReplaced(file)).trim());
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -319,9 +361,7 @@ export function isMissingRun(error: unknown): boolean {
 export async function readRun(root: string, id: string): Promise<RunRecord> {
   const file = join(runDirectory(root, id), "run.json");
   try {
-    const run = runSchema.parse(
-      JSON.parse(await retryTransient(() => readFile(file, "utf8"))),
-    );
+    const run = runSchema.parse(JSON.parse(await readReplaced(file)));
     if (run.id !== id) throw new Error("Run id does not match its directory.");
     return run;
   } catch (error) {
