@@ -22,6 +22,7 @@ import {
 } from "vitest";
 import { stringify } from "yaml";
 import { readRoleConfig } from "../src/board/config.js";
+import { collectBoardSnapshot } from "../src/board/export.js";
 import type { TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
 import {
@@ -33,6 +34,7 @@ import {
 import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { BoardOverview, RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import { EFFORT_LEVELS } from "../src/config/schema.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
@@ -68,6 +70,229 @@ beforeEach(async () => {
 });
 
 describe("board config", () => {
+  it("returns no host without a host section and reads role effort settings", async () => {
+    expect(new BoardState(root, () => {}).rolesConfig.host).toBeNull();
+    const config = await readRoleConfig(root, new Map());
+    expect(config.status).toBe("ok");
+    expect(config.host).toBeNull();
+    expect(config.roles[0]).toMatchObject({
+      model: null,
+      effort: null,
+      efforts: EFFORT_LEVELS.codex,
+      effort_locked_by_launch_args: false,
+      locked_by_launch_args: false,
+    });
+  });
+
+  it("reads configured host and role values and distinguishes launch argument locks", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          model: "host-model",
+          effort: "high",
+          launch_args: [],
+        },
+        roles: {
+          codex: {
+            kind: "codex",
+            packet: "worker",
+            launch_args: ["-c", 'model_reasoning_effort="high"'],
+          },
+          agyArgs: {
+            kind: "agy",
+            packet: "worker",
+            launch_args: ["--model", "gemini-x-high"],
+          },
+          agyModel: { kind: "agy", packet: "worker", model: "gemini-x-high" },
+        },
+        plan_partner: "codex",
+        review: { role: "agyModel", max_cycles: 1 },
+      }),
+    );
+    const config = await readRoleConfig(
+      root,
+      new Map([["claude", ["host-used"]]]),
+    );
+    expect(config.status).toBe("ok");
+    expect(config.host).toEqual({
+      name: "host",
+      kind: "claude",
+      model: "host-model",
+      effort: "high",
+      efforts: EFFORT_LEVELS.claude,
+      candidates: [],
+      used: ["host-used"],
+      locked_by_launch_args: false,
+      effort_locked_by_launch_args: false,
+    });
+    expect(
+      config.roles.map(
+        ({
+          name,
+          model,
+          effort,
+          efforts,
+          locked_by_launch_args,
+          effort_locked_by_launch_args,
+        }) => ({
+          name,
+          model,
+          effort,
+          efforts,
+          locked_by_launch_args,
+          effort_locked_by_launch_args,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "codex",
+        model: null,
+        effort: "high",
+        efforts: EFFORT_LEVELS.codex,
+        locked_by_launch_args: false,
+        effort_locked_by_launch_args: true,
+      },
+      {
+        name: "agyArgs",
+        model: "gemini-x-high",
+        effort: "high",
+        efforts: EFFORT_LEVELS.agy,
+        locked_by_launch_args: true,
+        effort_locked_by_launch_args: true,
+      },
+      {
+        name: "agyModel",
+        model: "gemini-x-high",
+        effort: null,
+        efforts: EFFORT_LEVELS.agy,
+        locked_by_launch_args: false,
+        effort_locked_by_launch_args: false,
+      },
+    ]);
+  });
+
+  it("reads a managed host's model and effort from launch arguments", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          launch_args: ["--model", "host-args", "--effort", "low"],
+        },
+        roles: { worker: { kind: "codex", packet: "worker" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    expect((await readRoleConfig(root, new Map())).host).toMatchObject({
+      name: "host",
+      model: "host-args",
+      effort: "low",
+      locked_by_launch_args: true,
+      effort_locked_by_launch_args: true,
+    });
+  });
+
+  it.each(["missing", "duplicate", "yaml", "schema", "aliases"])(
+    "returns a null host for a %s config",
+    async (state) => {
+      const path = join(root, ".fenrir/config.yaml");
+      if (state === "missing") await rm(path);
+      else if (state === "duplicate") {
+        await mkdir(join(root, ".agents"), { recursive: true });
+        await writeFile(
+          join(root, ".agents/fenrir.yaml"),
+          await readFile(path),
+        );
+      } else {
+        const text =
+          state === "yaml"
+            ? "host: ["
+            : state === "aliases"
+              ? "host: &a [*a]"
+              : "host: {}";
+        await writeFile(path, text);
+      }
+      const config = await readRoleConfig(root, new Map());
+      expect(config.status).toBe(state === "missing" ? "missing" : "invalid");
+      expect(config.host).toBeNull();
+    },
+  );
+
+  it("keeps current config effort out of old lanes and includes all host models in live and exported data", async () => {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        host: {
+          kind: "claude",
+          model: "host-current",
+          effort: "high",
+          launch_args: [],
+        },
+        roles: { worker: { kind: "claude", packet: "worker", effort: "max" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      }),
+    );
+    const events = [
+      {
+        source: "cli",
+        type: "host.turn_started",
+        turn: 1,
+        model: "host-old",
+        effort: "low",
+      },
+      {
+        source: "cli",
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        model: "host-reported",
+      },
+      {
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "builder",
+        attempt: 1,
+        role: "worker",
+        kind: "claude",
+        branch: "feat/example",
+        task: null,
+        resumed: false,
+        model: "worker-used",
+      },
+      { source: "cli", type: "host.turn_started", turn: 2, model: "host-new" },
+    ];
+    await appendFile(
+      eventsFile(root, "r1"),
+      `${events
+        .map((event, index) =>
+          JSON.stringify({
+            ...event,
+            run: "r1",
+            at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+          }),
+        )
+        .join("\n")}\n`,
+    );
+    const state = new BoardState(root, () => {});
+    await state.poll();
+    expect(state.rolesConfig.roles[0]?.effort).toBe("max");
+    expect(state.detail("r1")?.lanes[0]?.effort).toBeNull();
+    const expected = ["host-new", "worker-used", "host-reported", "host-old"];
+    expect(state.rolesConfig.host?.used).toEqual(expected);
+    expect(state.rolesConfig.roles[0]?.used).toEqual(expected);
+    expect(state.detail("r1")?.summary.host).toMatchObject({
+      model: "host-new",
+      effort: null,
+    });
+    const exported = await collectBoardSnapshot({ root, tracker: null });
+    expect(exported.overview.roles_config.host?.used).toEqual(expected);
+    expect(exported.runs.r1?.lanes[0]?.effort).toBeNull();
+  });
+
   it("reports a directory config as invalid", async () => {
     await rm(join(root, ".fenrir/config.yaml"));
     await mkdir(join(root, ".fenrir/config.yaml"));
@@ -75,6 +300,7 @@ describe("board config", () => {
     expect(config.status).toBe("invalid");
     expect(config.path).toBe(".fenrir/config.yaml");
     expect(config.error).toBeTruthy();
+    expect(config.host).toBeNull();
   });
 });
 

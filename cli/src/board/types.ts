@@ -89,6 +89,8 @@ export interface AgentLane {
   from_run_json: boolean;
   /** The model the stream named, else the configured one; null means the vendor default. */
   model: string | null;
+  /** The effort recorded for this attempt; null when none was recorded. */
+  effort: string | null;
   /** Where `model` came from. */
   model_source: "agent" | "config" | null;
   /** The attempt's latest cumulative usage; null until the vendor reports any. */
@@ -233,6 +235,8 @@ export interface ManagedHost {
   /** Why it is blocked, or was stopped. */
   note: string | null;
   turns: number;
+  model: string | null;
+  effort: string | null;
   /** The context as the last turn left it. */
   context_used: number | null;
   /** Tokens and cost added over all turns. */
@@ -271,6 +275,7 @@ export interface RunLaneSummary {
   role: string;
   kind: AgentKind;
   model: string | null;
+  effort: string | null;
   model_source: "agent" | "config" | null;
   status: LaneStatus;
   started_at: string | null;
@@ -324,6 +329,9 @@ export interface BoardRoleEntry {
   name: string;
   kind: AgentKind;
   model: string | null;
+  effort: string | null;
+  efforts: string[];
+  effort_locked_by_launch_args: boolean;
   /** `agents.<kind>.models` in config order. */
   candidates: string[];
   /** Models this project's runs used for this kind, newest first, minus the candidates. */
@@ -337,6 +345,7 @@ export interface BoardRoleConfig {
   legacy: boolean;
   revision: string | null;
   roles: BoardRoleEntry[];
+  host: BoardRoleEntry | null;
   error: string | null;
 }
 

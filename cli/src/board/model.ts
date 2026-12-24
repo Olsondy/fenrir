@@ -115,6 +115,7 @@ function eventLanes(
           activity_total: 0,
           from_run_json: false,
           model: event.model ?? null,
+          effort: event.effort ?? null,
           model_source: event.model === undefined ? null : "config",
           usage: null,
         });
@@ -210,6 +211,7 @@ function fallback(
         activity_total: 0,
         from_run_json: true,
         model: agent.model ?? null,
+        effort: agent.effort ?? null,
         model_source: agent.model ? "config" : null,
         usage: null,
       });
@@ -355,6 +357,7 @@ function latestLane(lanes: readonly AgentLane[]): RunLaneSummary | null {
     role: lane.role,
     kind: lane.kind,
     model: lane.model,
+    effort: lane.effort,
     model_source: lane.model_source,
     status: lane.status,
     started_at: lane.started_at,
@@ -568,6 +571,8 @@ function managedHost(events: readonly RunEvent[]): ManagedHost | null {
       state: "waiting",
       note: null,
       turns: 0,
+      model: null,
+      effort: null,
       context_used: null,
       usage: null,
       ...host,
@@ -580,11 +585,17 @@ function managedHost(events: readonly RunEvent[]): ManagedHost | null {
         next({ state: "waiting", note: null });
         break;
       case "host.turn_started":
-        next({ state: "working", turns: event.turn });
+        next({
+          state: "working",
+          turns: event.turn,
+          ...(event.model === undefined ? {} : { model: event.model }),
+          effort: event.effort ?? null,
+        });
         break;
       case "host.turn_ended":
         next({
           state: "waiting",
+          ...(event.model === undefined ? {} : { model: event.model }),
           ...(event.usage?.context_used === undefined
             ? {}
             : { context_used: event.usage.context_used }),

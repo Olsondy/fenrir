@@ -9,11 +9,15 @@ import {
 } from "../board-ui/lib/role-models.js";
 import { usedModels } from "../src/board/config.js";
 import type { BoardRoleConfig, BoardRoleEntry } from "../src/board/types.js";
+import { eventSchema } from "../src/events/schema.js";
 
 const entry = (over: Partial<BoardRoleEntry> = {}): BoardRoleEntry => ({
   name: "planner",
   kind: "agy",
   model: null,
+  effort: null,
+  efforts: [],
+  effort_locked_by_launch_args: false,
   candidates: [],
   used: [],
   locked_by_launch_args: false,
@@ -25,6 +29,7 @@ const config: BoardRoleConfig = {
   legacy: false,
   revision: "b".repeat(64),
   roles: [entry({ model: "model-b" })],
+  host: null,
   error: null,
 };
 const doc = (content: string | null) => ({
@@ -82,6 +87,49 @@ describe("role models", () => {
     ]);
     expect(used.get("agy")).toEqual(["new", "old"]);
     expect(used.get("codex")).toEqual(["cx"]);
+  });
+
+  it("merges host turn models under claude, newest first without repeats", () => {
+    const events = [
+      { type: "host.turn_started", turn: 1, model: "host-old" },
+      {
+        type: "host.turn_ended",
+        turn: 1,
+        status: "succeeded",
+        model: "shared",
+      },
+      { type: "host.turn_started", turn: 2, model: "host-new" },
+      {
+        type: "host.turn_ended",
+        turn: 2,
+        status: "succeeded",
+        model: "shared",
+      },
+      { type: "host.turn_started", turn: 3 },
+      { type: "host.turn_ended", turn: 3, status: "succeeded" },
+    ].map((event, index) =>
+      eventSchema.parse({
+        ...event,
+        source: "cli",
+        run: "example",
+        at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      }),
+    );
+    const lanes = [
+      {
+        kind: "claude" as const,
+        model: "shared",
+        started_at: null,
+        dispatched_at: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const original = structuredClone({ lanes, events });
+    expect(usedModels(lanes, events).get("claude")).toEqual([
+      "shared",
+      "host-new",
+      "host-old",
+    ]);
+    expect({ lanes, events }).toEqual(original);
   });
 
   it("shows a saved copy only until the overview carries the same file", () => {

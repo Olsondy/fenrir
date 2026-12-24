@@ -1,21 +1,44 @@
 import { relative } from "node:path";
 import { parseDocument } from "yaml";
 import { type AgentKind, configRevision, findConfig } from "../config/index.js";
-import { configSchema, setsModel } from "../config/schema.js";
+import {
+  configSchema,
+  configuredEffort,
+  configuredModel,
+  EFFORT_LEVELS,
+  effortInArgs,
+  effortInModel,
+  modelInArgs,
+  setsModel,
+} from "../config/schema.js";
+import type { RunEvent } from "../events/schema.js";
 import { readReplaced } from "../run/store.js";
-import type { AgentLane, BoardRoleConfig } from "./types.js";
+import type { AgentLane, BoardRoleConfig, BoardRoleEntry } from "./types.js";
 
-/** Models each vendor's attempts ran with, newest attempt first, without repeats. */
+/** Models each vendor's attempts and host turns ran with, newest first, without repeats. */
 export function usedModels(
   lanes: readonly Pick<
     AgentLane,
     "kind" | "model" | "started_at" | "dispatched_at"
   >[],
+  events: readonly RunEvent[] = [],
 ): Map<AgentKind, string[]> {
-  const at = (lane: (typeof lanes)[number]) =>
-    lane.started_at || lane.dispatched_at || "";
+  const models = lanes.map((lane) => ({
+    kind: lane.kind,
+    model: lane.model,
+    at: lane.started_at || lane.dispatched_at || "",
+  }));
+  for (const event of events) {
+    if (
+      (event.type === "host.turn_started" ||
+        event.type === "host.turn_ended") &&
+      event.model !== undefined
+    ) {
+      models.push({ kind: "claude", model: event.model, at: event.at });
+    }
+  }
   const used = new Map<AgentKind, string[]>();
-  for (const lane of [...lanes].sort((a, b) => at(b).localeCompare(at(a)))) {
+  for (const lane of models.sort((a, b) => b.at.localeCompare(a.at))) {
     if (!lane.model) continue;
     const list = used.get(lane.kind) ?? [];
     if (!list.includes(lane.model)) list.push(lane.model);
@@ -41,6 +64,7 @@ export async function readRoleConfig(
         legacy: false,
         revision: null,
         roles: [],
+        host: null,
         error: "Both config files exist.",
       };
     return {
@@ -49,6 +73,7 @@ export async function readRoleConfig(
       legacy: false,
       revision: null,
       roles: [],
+      host: null,
       error: null,
     };
   }
@@ -62,6 +87,7 @@ export async function readRoleConfig(
       legacy: found.legacy,
       revision: null,
       roles: [],
+      host: null,
       error: error instanceof Error ? error.message : "Cannot read config.",
     };
   }
@@ -73,6 +99,7 @@ export async function readRoleConfig(
       legacy: found.legacy,
       revision: configRevision(text),
       roles: [],
+      host: null,
       error: "Invalid YAML config.",
     };
   let input: unknown;
@@ -90,28 +117,55 @@ export async function readRoleConfig(
       legacy: found.legacy,
       revision: configRevision(text),
       roles: [],
+      host: null,
       error: parsed.error.issues[0]?.message ?? "Invalid config.",
     };
-  const roles = Object.entries(parsed.data.roles).map(([name, role]) => {
+  const entry = (
+    name: string,
+    role: {
+      kind: AgentKind;
+      model?: string | undefined;
+      effort?: string | undefined;
+      launch_args: string[];
+    },
+  ): BoardRoleEntry => {
     const candidates = [...new Set(parsed.data.agents[role.kind].models)];
     const used = [...new Set(usedModels.get(role.kind) ?? [])].filter(
       (model) => !candidates.includes(model),
     );
+    const modelEffort = effortInModel(
+      role.kind,
+      modelInArgs(role.kind, role.launch_args),
+    );
+    const settings = {
+      launch_args: role.launch_args,
+      ...(role.model === undefined ? {} : { model: role.model }),
+      ...(role.effort === undefined ? {} : { effort: role.effort }),
+    };
     return {
       name,
       kind: role.kind,
-      model: role.model ?? null,
+      model: configuredModel(role.kind, settings) ?? null,
+      effort:
+        configuredEffort(role.kind, settings) ?? modelEffort?.effort ?? null,
+      efforts: [...EFFORT_LEVELS[role.kind]],
+      effort_locked_by_launch_args:
+        effortInArgs(role.kind, role.launch_args) !== undefined ||
+        modelEffort !== null,
       candidates,
       used,
       locked_by_launch_args: setsModel(role.kind, role.launch_args),
     };
-  });
+  };
   return {
     status: "ok",
     path: relative(root, found.path).replaceAll("\\", "/"),
     legacy: found.legacy,
     revision: configRevision(text),
-    roles,
+    roles: Object.entries(parsed.data.roles).map(([name, role]) =>
+      entry(name, role),
+    ),
+    host: parsed.data.host ? entry("host", parsed.data.host) : null,
     error: null,
   };
 }

@@ -140,6 +140,7 @@ export class BoardState {
     legacy: false,
     revision: null,
     roles: [],
+    host: null,
     error: null,
   };
   private readonly specJson = new Map<number, string>();
@@ -194,7 +195,10 @@ export class BoardState {
     this.current = await currentRun(this.root).catch(() => null);
     this.rolesConfig = await readRoleConfig(
       this.root,
-      usedModels([...this.runs.values()].flatMap((run) => run.detail.lanes)),
+      usedModels(
+        [...this.runs.values()].flatMap((run) => run.detail.lanes),
+        [...this.runs.values()].flatMap((run) => run.snapshot.events),
+      ),
     );
     return { runs: changed, overview: this.refreshOverview() };
   }
