@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  levelChange,
+  levelChoice,
+  levelInModel,
   menuGroups,
+  modelAndEffort,
+  modelChange,
   parseModelInput,
   pickShown,
   readWriteToken,
@@ -9,6 +14,7 @@ import {
 } from "../board-ui/lib/role-models.js";
 import { usedModels } from "../src/board/config.js";
 import type { BoardRoleConfig, BoardRoleEntry } from "../src/board/types.js";
+import { EFFORT_LEVELS, effortInModel } from "../src/config/schema.js";
 import { eventSchema } from "../src/events/schema.js";
 
 const entry = (over: Partial<BoardRoleEntry> = {}): BoardRoleEntry => ({
@@ -55,10 +61,197 @@ describe("role models", () => {
     expect(parseModelInput("a\nb")).toEqual({ ok: false, error: "control" });
   });
 
-  it("groups configured candidates first and drops used ones already configured", () => {
+  it("groups configured, listed and used models in order without duplicates", () => {
     expect(
-      menuGroups(entry({ candidates: ["a", "b", "a"], used: ["b", "c", "c"] })),
-    ).toEqual({ configured: ["a", "b"], used: ["c"] });
+      menuGroups(
+        entry({
+          candidates: ["b", "a", "b"],
+          listed: ["a", "d", "c", "d"],
+          used: ["b", "c", "f", "e", "f"],
+        }),
+      ),
+    ).toEqual({ configured: ["b", "a"], listed: ["d", "c"], used: ["f", "e"] });
+    expect(menuGroups(entry())).toEqual({
+      configured: [],
+      listed: [],
+      used: [],
+    });
+  });
+
+  it("offers the CLI default before known efforts and selects the configured effort", () => {
+    for (const kind of ["claude", "codex", "agy"] as const) {
+      for (const effort of [null, "high"]) {
+        expect(
+          levelChoice(
+            entry({ kind, model: "model-x", efforts: ["low", "high"], effort }),
+          ),
+        ).toEqual({
+          current: effort,
+          options: [null, "low", "high"],
+          in_model: false,
+          locked: false,
+        });
+      }
+    }
+    expect(levelChoice(entry()).options).toEqual([null]);
+  });
+
+  it("appends an unknown configured effort only once", () => {
+    expect(
+      levelChoice(entry({ effort: "ultra", efforts: ["low", "high"] })),
+    ).toEqual({
+      current: "ultra",
+      options: [null, "low", "high", "ultra"],
+      in_model: false,
+      locked: false,
+    });
+    expect(
+      levelChoice(entry({ effort: "high", efforts: ["low", "high"] })).options,
+    ).toEqual([null, "low", "high"]);
+  });
+
+  it("offers known sibling levels in effort order and always keeps the current model", () => {
+    const role = entry({
+      model: "gemini-x-high",
+      effort: "ultra",
+      efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+      candidates: ["gemini-x-max", "gemini-x-low", "gemini-x-low"],
+      listed: ["gemini-x-xhigh", "other-none"],
+      used: ["gemini-x-medium", "gemini-x-ultra"],
+    });
+    const original = structuredClone(role);
+    expect(levelChoice(role)).toEqual({
+      current: "high",
+      options: ["low", "medium", "high", "xhigh", "max"],
+      in_model: true,
+      locked: false,
+    });
+    expect(role).toEqual(original);
+    expect(
+      levelChoice(entry({ model: "gemini-x-high", efforts: ["low", "high"] }))
+        .options,
+    ).toEqual(["high"]);
+  });
+
+  it("locks efforts from launch args and embedded levels from locked models", () => {
+    for (const embedded of [false, true]) {
+      for (const effortLocked of [false, true]) {
+        for (const modelLocked of [false, true]) {
+          const role = entry({
+            model: embedded ? "gemini-x-high" : "gemini-x",
+            efforts: ["low", "high"],
+            effort_locked_by_launch_args: effortLocked,
+            locked_by_launch_args: modelLocked,
+          });
+          const locked = effortLocked || (embedded && modelLocked);
+          expect(levelChoice(role).locked).toBe(locked);
+          expect(levelChange(role, "low")).toEqual(
+            locked
+              ? null
+              : embedded
+                ? { model: "gemini-x-low" }
+                : { effort: "low" },
+          );
+        }
+      }
+    }
+  });
+
+  it("clears a separate effort only when the chosen model embeds a level", () => {
+    const role = entry({
+      model: "gemini-x",
+      effort: "low",
+      efforts: ["low", "high"],
+    });
+    expect(modelChange(role, "gemini-x-high")).toEqual({
+      model: "gemini-x-high",
+      effort: null,
+    });
+    expect(modelChange({ ...role, effort: null }, "gemini-x-high")).toEqual({
+      model: "gemini-x-high",
+    });
+    expect(modelChange(role, "other")).toEqual({ model: "other" });
+    expect(modelChange(role, null)).toEqual({ model: null });
+    expect(modelChange({ ...role, kind: "codex" }, "gemini-x-high")).toEqual({
+      model: "gemini-x-high",
+    });
+  });
+
+  it("changes separate effort or the embedded model and ignores the current level", () => {
+    const role = entry({
+      model: "gemini-x",
+      effort: "high",
+      efforts: ["low", "high"],
+    });
+    expect(levelChange(role, "low")).toEqual({ effort: "low" });
+    expect(levelChange(role, null)).toEqual({ effort: null });
+    expect(levelChange(role, "high")).toBeNull();
+    expect(levelChange(entry(), null)).toBeNull();
+    const embedded = { ...role, model: "gemini-x-high", effort: null };
+    expect(levelChange(embedded, "low")).toEqual({ model: "gemini-x-low" });
+    expect(levelChange(embedded, "high")).toBeNull();
+    expect(levelChange(embedded, null)).toBeNull();
+  });
+
+  it("ignores the current model and models locked by launch args", () => {
+    const role = entry({ model: "model-x" });
+    expect(modelChange(role, "model-x")).toBeNull();
+    expect(modelChange(entry(), null)).toBeNull();
+    for (const model of [null, "other-high"]) {
+      expect(
+        modelChange({ ...role, locked_by_launch_args: true }, model),
+      ).toBeNull();
+    }
+    expect(
+      modelChange({ ...role, effort_locked_by_launch_args: true }, "other"),
+    ).toEqual({ model: "other" });
+  });
+
+  it("matches schema effort detection for the same kinds and model names", () => {
+    const names = [
+      null,
+      "",
+      "gemini-x",
+      "gemini-x-ultra",
+      "gemini-x-HIGH",
+      "gemini-x-high-extra",
+      "high",
+      "-high",
+      "gemini-x-",
+      "gemini-x--high",
+      ...EFFORT_LEVELS.agy.map((level) => `gemini-x-${level}`),
+    ];
+    for (const kind of ["claude", "codex", "agy"] as const) {
+      for (const model of names) {
+        const fromSchema = effortInModel(kind, model ?? undefined);
+        expect(
+          levelInModel({ kind, efforts: [...EFFORT_LEVELS[kind]] }, model),
+          `${kind}: ${model}`,
+        ).toEqual(
+          fromSchema && { family: fromSchema.family, level: fromSchema.effort },
+        );
+      }
+    }
+  });
+
+  it("requires a family before a known suffix and uses the entry's efforts", () => {
+    const role = entry({ efforts: ["high", "ultra"] });
+    expect(levelInModel(role, "gemini-x-ultra")).toEqual({
+      family: "gemini-x",
+      level: "ultra",
+    });
+    expect(levelInModel(role, "gemini-x-low")).toBeNull();
+    for (const model of ["high", "-high", "ultra", "-ultra"])
+      expect(levelInModel(role, model)).toBeNull();
+  });
+
+  it.each([
+    ["model-x", "high", "model-x · high"],
+    ["model-x", null, "model-x"],
+    [null, "high", "high"],
+    [null, null, null],
+  ])("combines model %j and effort %j as %j", (model, effort, label) => {
+    expect(modelAndEffort(model, effort)).toBe(label);
   });
 
   it("drops errors and conflicts when a newer file arrives, but keeps saves in flight", () => {
