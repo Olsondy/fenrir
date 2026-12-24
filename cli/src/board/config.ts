@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { relative } from "node:path";
 import { parseDocument } from "yaml";
 import { type AgentKind, configRevision, findConfig } from "../config/index.js";
 import { configSchema, setsModel } from "../config/schema.js";
+import { readReplaced } from "../run/store.js";
 import type { AgentLane, BoardRoleConfig } from "./types.js";
 
 /** Models each vendor's attempts ran with, newest attempt first, without repeats. */
@@ -54,7 +54,7 @@ export async function readRoleConfig(
   }
   let text: string;
   try {
-    text = await readFile(found.path, "utf8");
+    text = await readReplaced(found.path);
   } catch (error) {
     return {
       status: "invalid",
