@@ -113,10 +113,24 @@ describe("test hygiene rules", () => {
       code`project.cli(["status"])`,
       "project\n  .cli(['status'])",
       code`const { cli, root } = project`,
+      code`const run = project.cli;`,
+      code`const { cli } = setupDispatchProject()`,
+      code`const suite = setupDispatchProject(); suite.cli(["status"])`,
+      code`const suite = setupDispatchProject(); const { cli } = suite`,
+      code`import { type CliResult, cli } from "./helpers/cli.js"`,
+      code`import * as helper from "./helpers/cli.js"`,
+      code`import type { A } from "./a.js"
+import { cli } from "./helpers/cli.js"`,
     ])
       expect(cliProcess.find(source), source).toHaveLength(1);
     for (const source of [
       code`import type { CliResult } from "./helpers/cli.js"`,
+      code`import type {
+  CliResult,
+} from "./helpers/cli.js"`,
+      code`import { type CliResult } from "./helpers/cli.js"`,
+      code`import { type CliResult, type CliProcessError, } from "./helpers/cli.js"`,
+      code`suite.cli(["status"])`,
       code`project.dispatch({ run: "test" })`,
       code`const { root } = project`,
     ])
@@ -173,6 +187,18 @@ spawn(command, []);`,
 await run("git", ["status"]);
 await run("git", ["status"], { cwd, windowsHide: true });`,
       [2],
+    ],
+    [
+      "a promisified member of the module",
+      code`const run = promisify(childProcess.execFile);
+await run("git", ["status"]);`,
+      [2],
+    ],
+    [
+      "a promisified function that starts no process",
+      code`const gunzip = promisify(zlib.gunzip);
+await gunzip(input);`,
+      [],
     ],
     [
       "an imported exec and an alias",

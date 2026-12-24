@@ -127,6 +127,7 @@ function ownArguments(text: string, open: number): string {
 }
 
 const starters = "spawnSync|spawn|execFileSync|execFile|execSync|exec|fork";
+const childProcessModule = "(?:cp|child_?[pP]rocess)";
 
 /** Names that start a child process in this file, also as aliases or promisified. */
 function starterNames(source: string, text: string): string[] {
@@ -141,8 +142,11 @@ function starterNames(source: string, text: string): string[] {
       if (starters.split("|").includes(name)) names.add(alias);
     }
   }
-  for (const [, name = ""] of text.matchAll(/\b([\w$]+)\s*=\s*promisify\s*\(/g))
-    names.add(name);
+  const member = new RegExp(`^${childProcessModule}\\.(?:${starters})$`);
+  for (const [, name = "", promisified = ""] of text.matchAll(
+    /\b([\w$]+)\s*=\s*promisify\s*\(\s*([\w$.]+)/g,
+  ))
+    if (names.has(promisified) || member.test(promisified)) names.add(name);
   return [...names].map((name) => name.replaceAll("$", "\\$"));
 }
 
@@ -175,14 +179,36 @@ export const cliStart: HygieneRule = {
     matchLines(source, /\bsrc[\\/]+cli\.[jt]s\b|["'`]cli\.[jt]s["'`]/g),
 };
 
+/** `import type { A } from "x"` and `import { type A, type B } from "x"`. */
+const typeOnlyImport =
+  /\bimport\s+(?:type\b[^;"']*|\{\s*type\s[^,{}]*(?:,\s*(?:type\s[^,{}]*)?)*\}\s*)from\s*["'][^"']*["']/g;
+
 export const cliProcess: HygieneRule = {
   title: "only named files start the CLI as a process",
   fix: "call the command function, or name this file as one that needs a process",
-  find: (source) =>
-    matchLines(
-      source,
-      /\bhelpers\/cli\.[jt]s\b(?<!import type[^;]*)|\bproject\s*\.\s*cli\b|\{[^{}]*\bcli\b[^{}]*\}\s*=\s*(?:project|setupDispatchProject)\b/g,
-    ),
+  find(source) {
+    const text = blank(source, { strings: false }).replace(
+      typeOnlyImport,
+      (statement) => statement.replace(/[^\n]/g, " "),
+    );
+    const projects = ["project"];
+    for (const [, name = ""] of text.matchAll(
+      /([\w$]+)\s*=\s*setupDispatchProject\s*\(/g,
+    ))
+      projects.push(name.replaceAll("$", "\\$"));
+    const names = projects.join("|");
+    return matchLines(
+      text,
+      new RegExp(
+        [
+          `\\bhelpers/cli\\.[jt]s\\b`,
+          `(?<![\\w$])(?:${names})\\s*\\.\\s*cli\\b`,
+          `\\{[^{}]*\\bcli\\b[^{}]*\\}\\s*=\\s*(?:${names}|setupDispatchProject)\\b`,
+        ].join("|"),
+        "g",
+      ),
+    );
+  },
 };
 
 export const hiddenWindow: HygieneRule = {
@@ -193,7 +219,7 @@ export const hiddenWindow: HygieneRule = {
     const names = starterNames(source, text).join("|");
     // A name after a dot is a method, except on the child_process module.
     const call = new RegExp(
-      `(?:(?<![\\w$.]|\\bfunction\\s+)(?:${names})|\\b(?:cp|child_?[pP]rocess)\\s*\\.\\s*(?:${starters}))\\s*\\(`,
+      `(?:(?<![\\w$.]|\\bfunction\\s+)(?:${names})|\\b${childProcessModule}\\s*\\.\\s*(?:${starters}))\\s*\\(`,
       "g",
     );
     return [...text.matchAll(call)]
