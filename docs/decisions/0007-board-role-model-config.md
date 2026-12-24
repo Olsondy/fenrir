@@ -1,7 +1,7 @@
 # ADR 0007: The board may set a role's model
 
 - Status: accepted
-- Date: 2026-12-11
+- Date: 2026-12-11; amended 2026-12-24 (reasoning effort and the managed host, [#78](https://github.com/Olsondy/fenrir/issues/78), see [Amendment](#amendment-2026-12-24-effort-and-the-managed-host))
 - Amends: [ADR 0004](0004-lite-and-board-no-full-mode.md) ("a local, read-only view"), [ADR 0002](0002-observable-workflow-board.md) (the board serves GET only)
 
 ## Context
@@ -52,3 +52,23 @@ A writable local page is also a target. Any web page the user opens can send req
 - **Keep the board read-only and document the hand edit.** Rejected: the user asked for the control where the models are shown, and the edit is small, reversible and bounded.
 - **A form post without a token.** Rejected: cross-site requests from other pages could change the configuration.
 - **Let the board dispatch with a chosen model.** Rejected: that is the dispatcher ADR 0004 rules out.
+
+## Amendment 2026-12-24: effort and the managed host
+
+The user also wants to change the reasoning effort, and both settings for the managed host ([ADR 0009](0009-managed-host.md)), while a run is in progress. Where this section differs from the decision above, this section applies.
+
+- **What the board may write.** `model` and `effort` of `roles.<role>` and of `host`, in an existing section. Nothing else: it does not create a `host` section, change a vendor or touch `launch_args`.
+- **The routes.** `PATCH /api/config/roles/<role>` and `PATCH /api/config/host` replace the earlier route. One write carries `model`, `effort` or both, because choosing a model can make a separate effort invalid. Every request check stays as it is and applies to both routes.
+- **When it takes effect.** A role uses the new values at its next dispatch or resume, the managed host at its next turn. A running step is never touched. The configuration belongs to the project, so a change applies to all its runs.
+- **Levels are the vendor's own words.** The board offers a list per vendor; the configuration accepts any word of the same form. fenrir passes the level on and does not check it against the model.
+- **An effort is set in one place.**
+  - Set in `launch_args`, it is shown and locked. The model and the effort lock independently.
+  - Some agy models carry the level in their name. For these the board changes the level by choosing the sibling model, and a separate `effort` is a configuration error.
+- **An unknown effort is not shown.** Without a setting in fenrir the vendor's CLI uses its own configuration, which fenrir does not read.
+- **Listing models.** The live board runs `agy models` in the background, with a time limit, when a role uses agy. A failure only leaves the list shorter. A static export starts no vendor CLI.
+
+Alternatives considered:
+
+- **One set of levels for all vendors, mapped by fenrir.** Rejected: the log would name a level that the vendor did not run with.
+- **A table in fenrir of the levels each model supports.** Rejected: it goes stale with every new model.
+- **A confirmation before the managed host's model changes.** Rejected: the change is reversible. The likely extra cost of the next turn, which may have to read the conversation without its cache, is in a tooltip.
