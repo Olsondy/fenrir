@@ -17,7 +17,9 @@ import {
   arcGeometry,
   edgeGeometry,
   edgeState,
+  flowDots,
   GEO,
+  inProgress,
   judgedSince,
   layout,
   ticketLaneName,
@@ -26,6 +28,27 @@ import { computeGraphScale, findLiveScrollTarget } from "../flow/viewport.js";
 import { fit as fitTitle, ownerName, tidyPaths } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
 import { liveLanes } from "../lib/talk.js";
+
+/** Dots that travel along a line in a loop, so that work in progress shows where lines overlap. */
+function FlowDots({ d, cls = "" }: { d: string; cls?: string }) {
+  const { duration, delays } = flowDots(d);
+  return (
+    <>
+      {delays.map((delay) => (
+        <circle
+          key={delay}
+          class={`flow-dot ${cls}`}
+          r="5.5"
+          style={{
+            offsetPath: `path("${d}")`,
+            animationDuration: `${duration}s`,
+            animationDelay: `${delay}s`,
+          }}
+        />
+      ))}
+    </>
+  );
+}
 
 /** The node's accessible name: title, status, verdict and a failed last attempt, as the old page said. */
 function nodeName(task: BoardTask, failed: boolean, t: Translate): string {
@@ -327,6 +350,33 @@ export function Graph({
                 )}
                 d={arcGeometry(a, b)}
                 marker-end="url(#arrow-rw)"
+              />
+            ) : null;
+          })}
+          {/* After every line, so that no line covers a dot. */}
+          {tasks.filter(inProgress).flatMap((task) =>
+            task.after.map((id) => {
+              const a = l.pos.get(id),
+                b = l.pos.get(task.id),
+                source = byId.get(id);
+              return a && b && source?.status === "done" ? (
+                <FlowDots
+                  key={`${id}>${task.id}`}
+                  d={edgeGeometry(a, b).d}
+                  cls={edgeState(source, task, since)}
+                />
+              ) : null;
+            }),
+          )}
+          {detail.reworks.map((r) => {
+            const a = l.pos.get(r.from),
+              b = l.pos.get(r.to),
+              to = byId.get(r.to);
+            return a && b && to && inProgress(to) ? (
+              <FlowDots
+                key={`arc:${r.index}`}
+                d={arcGeometry(a, b)}
+                cls="returned"
               />
             ) : null;
           })}
