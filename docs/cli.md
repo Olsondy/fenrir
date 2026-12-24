@@ -1083,3 +1083,14 @@ From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm test` and
 `pnpm build`. CI runs these checks on Node 22, on Ubuntu and Windows, for every
 PR and push to main.
 For scoped tests, use `pnpm --dir cli exec vitest run test/config.test.ts`.
+
+To check that the suite also passes on a busy machine, run it beside one busy
+process per logical processor:
+
+```bash
+pnpm --dir cli exec vitest run --config vitest.busy.config.ts
+```
+
+This makes the computer slow until the suite ends; each busy process stops by
+itself after four minutes at the latest. Add `--mode idle` for the same run
+without the load, to compare durations. CI does not run either.
