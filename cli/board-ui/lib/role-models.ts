@@ -86,7 +86,9 @@ export function modelChange(
   model: string | null,
 ): ConfigChange | null {
   if (entry.locked_by_launch_args || model === entry.model) return null;
-  return levelInModel(entry, model) && entry.effort !== null
+  return levelInModel(entry, model) &&
+    entry.effort !== null &&
+    !entry.effort_locked_by_launch_args
     ? { model, effort: null }
     : { model };
 }

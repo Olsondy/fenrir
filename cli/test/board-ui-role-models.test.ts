@@ -178,6 +178,23 @@ describe("role models", () => {
     });
   });
 
+  it("preserves a launch-arg effort when choosing a model with an embedded level", () => {
+    const role = entry({
+      effort: "low",
+      efforts: ["low", "high"],
+      effort_locked_by_launch_args: true,
+    });
+    expect(modelChange(role, "gemini-x-high")).toEqual({
+      model: "gemini-x-high",
+    });
+    expect(
+      modelChange(
+        { ...role, effort_locked_by_launch_args: false },
+        "gemini-x-high",
+      ),
+    ).toEqual({ model: "gemini-x-high", effort: null });
+  });
+
   it("changes separate effort or the embedded model and ignores the current level", () => {
     const role = entry({
       model: "gemini-x",
