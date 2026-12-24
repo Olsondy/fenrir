@@ -214,6 +214,7 @@ export function RunView({
               status={runStatusKey(sum.status)}
               label={t(`run.${sum.status}`)}
             />
+            {sum.level && <span class="level">{t(`level.${sum.level}`)}</span>}
             {c.total > 0 && (
               <span class="progress">
                 {c.done} / {c.total}

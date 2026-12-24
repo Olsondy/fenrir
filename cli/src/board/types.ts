@@ -3,6 +3,7 @@ import type { AgentKind } from "../config/index.js";
 import type {
   Phase,
   RunEvent,
+  RunLevel,
   TaskStatus,
   TaskVerdict,
   TokenUsage,
@@ -245,6 +246,7 @@ export interface ManagedHost {
 
 export interface RunSummary {
   id: string;
+  level: RunLevel | null;
   status: RunStatus;
   phase: Phase | null;
   counts: TaskCounts;

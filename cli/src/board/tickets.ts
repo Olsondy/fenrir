@@ -280,6 +280,7 @@ export function buildSpecDetail(
     spec,
     summary: {
       id: `spec:${root.number}`,
+      level: null,
       status: spec.status,
       counts,
       waiting,

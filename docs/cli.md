@@ -232,7 +232,7 @@ Run state is always stored under the main checkout:
   runs/
     .current-run
     .dispatch.lock       # while a worktree is prepared
-    .state.lock/         # while state is read or written
+    .state.lock          # while state is read or written
     <run-id>/
       run.json
       events.jsonl
@@ -272,8 +272,7 @@ atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
 `readRun`, `withRunLock`, `writeRun` and `updateAgent` for command handlers.
 Call `writeRun` while holding the lock; `updateAgent` acquires it internally.
 The state lock is held only for short reads and writes, never while git runs.
-If a writer is forcibly killed while holding the lock, later writes fail
-after 10 seconds with instructions to remove the abandoned lock.
+A writer waits up to 10 seconds for a running owner.
 
 `dispatch` and `host start` prepare worktrees one at a time under a second lock,
 `.fenrir/runs/.dispatch.lock` (`withDispatchLock`). They check the state, release
@@ -283,11 +282,14 @@ record; a worktree it has created stays and is reused by the next attempt. The
 order is dispatch lock, then state lock; never take the dispatch lock while
 holding the state lock.
 
-`.dispatch.lock` is a file with its owner's process id. Another dispatch waits up
-to 5 minutes for a running owner. If the owner was killed, the next dispatch or
-host start fails at once and names the file. To recover from either abandoned
-lock, make sure that no fenrir command is using it, remove the path named in the
-message (`.state.lock` is a directory, `.dispatch.lock` a file) and retry.
+Another dispatch waits up to 5 minutes for a running owner of the dispatch lock.
+
+Both locks are files that hold their owner's process id from the moment they
+exist. If the owner was killed, the next command that needs the lock clears it and
+goes on; a small `.recovery-*` file next to the lock stays behind. A lock cannot be
+cleared this way when another process has got the owner's id since, or when an
+older fenrir version left it without an owner. Then the command fails and names the
+path: make sure that no fenrir command is using it, remove it and retry.
 
 `.fenrir/` is fenrir's working state, like an editor's or agent's own
 directory in a project. fenrir writes no Git ignore rules: whether `.fenrir/` is
@@ -387,7 +389,7 @@ state, agent state and the workflow phase are computed from it.
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
 | `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
-| `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?` | `fenrir mark` |
+| `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?`, `level?` | `fenrir mark` |
 
 Activity is the adapter's normalized view of the vendor stream (see
 [Agent adapters](#agent-adapters)): `kind` is `command`, `file_change`, `tool`
@@ -469,6 +471,12 @@ requirement's title, both for the tracking board; numbers are positive
 integers, deduplicated and sorted, and a blank title is exit 1. The latest
 mark that carries a title or issues replaces the earlier value.
 
+`--level light|full` records the level of the run
+([ADR 0010](decisions/0010-light-and-full-process.md)); a managed run gets it from
+`host start --level`. The latest record wins. `status` and the board show it. In a
+managed run, a different level than the recorded one is exit 1 until the user has
+answered a question after that record.
+
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and
 `--after <that review>` must be `done`.
@@ -530,8 +538,8 @@ inherits the context of the one before it
 ([ADR 0009](decisions/0009-managed-host.md)).
 
 ```sh
-fenrir host start --run example --branch feat/example --prompt-file requirement.md
-fenrir host start --run second --branch feat/second --prompt-file next.md --after-run example
+fenrir host start --run example --branch feat/example --prompt-file requirement.md --level light
+fenrir host start --run second --branch feat/second --prompt-file next.md --level full --after-run example
 fenrir host wait --run example --timeout 600
 fenrir host answer --run example --task signoff --file answer.md
 fenrir host check --run example
@@ -563,6 +571,30 @@ supervisor. The supervisor runs the host one turn at a time (`claude -p`, resume
 in the same session) and wakes it when an agent of the run exits, the user
 answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
+
+**Queued cards.** The host can queue work that follows on other work:
+
+```sh
+fenrir dispatch --role worker --branch feat/example --prompt-file card-1.md --run example --task card-1
+fenrir dispatch --role worker --branch feat/example --prompt-file card-2.md --run example --task card-2 --after card-1
+```
+
+`--after` names the last link so far: the task of the running agent, or the last
+queued task. The command checks what a dispatch checks and starts nothing; it is
+exit 1 in a run without an open managed host. `--resume` and `--attach-diff` work
+too. The prompt file is read when the entry starts.
+
+The supervisor starts the next entry when the agent before it succeeded and its
+final message starts with the line `STATUS: done`. The host is woken once, after the last
+one, with all results. If an agent fails, does not report `done` or cannot be
+started, the rest of the queue is dropped and the host is woken at once with the
+reason. The user's answers wait until then. After an interruption `resume`
+continues the chain; `stop` drops it.
+
+**New session after the sign-off.** In a run with a recorded level, the user's
+answer to the sign-off starts a new session of the host. It gets the rules, the
+requirement, the answer and the path of `plan.md` in the run directory; without that
+file the session stays the same. `host.turn_started` then has `fresh: true`.
 
 Each turn reads the configuration again, so a changed `model` or `effort` applies
 from the next turn. After a change of the model that turn probably has to read

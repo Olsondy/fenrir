@@ -1,3 +1,4 @@
+import { runLevel } from "../events/level.js";
 import { readEvents } from "../events/log.js";
 import type { TokenUsage } from "../events/schema.js";
 import { reduceTasks, type Task } from "../events/tasks.js";
@@ -9,6 +10,7 @@ import {
 } from "../events/usage.js";
 import { type HostRecord, readHost } from "../host/state.js";
 import {
+  agentSummary,
   currentRun,
   isMissingRun,
   projectPaths,
@@ -86,6 +88,7 @@ export async function status(
       : "No runs yet. Start one with fenrir dispatch.";
   }
   const events = await readEvents(root, id);
+  const level = runLevel(events);
   // Host records may exist before the first dispatch creates run.json.
   const run: RunRecord = await readRun(root, id).catch((error: unknown) => {
     if (isMissingRun(error) && events.length > 0) return { id, agents: [] };
@@ -106,7 +109,7 @@ export async function status(
       attemptKey(agent.name, agent.attempt ?? 1),
     );
     return {
-      ...agent,
+      ...agentSummary(agent),
       model: reported?.model ?? agent.model ?? null,
       effort: agent.effort ?? null,
       usage: reported?.usage ?? null,
@@ -121,6 +124,7 @@ export async function status(
   if (options.json) {
     return JSON.stringify({
       run: id,
+      ...(level === null ? {} : { level }),
       agents,
       ...(total ? { usage: total } : {}),
       ...(host
@@ -149,6 +153,7 @@ export async function status(
   ];
   return [
     `Run: ${id}`,
+    ...(level === null ? [] : [`Level: ${level}`]),
     ...hostLine(host),
     columns.map(([title]) => title).join("\t"),
     ...agents.map((agent) => columns.map(([, cell]) => cell(agent)).join("\t")),

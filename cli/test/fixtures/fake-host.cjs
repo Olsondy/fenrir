@@ -16,6 +16,9 @@ const branch = JSON.parse(
 ).branch;
 const filename = `change-${run}.txt`;
 const resumed = args.includes("--resume");
+const session = resumed
+  ? args[args.indexOf("--resume") + 1]
+  : `host-session-${JSON.parse(fs.readFileSync(path.join(directory, "host.json"), "utf8")).turns}`;
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const git = (...rest) =>
   execFileSync("git", rest, { cwd: root, windowsHide: true });
@@ -53,7 +56,7 @@ const shell = (command, failed) => {
 emit({
   type: "system",
   subtype: "init",
-  session_id: "host-session",
+  session_id: session,
   model: "fake-host",
   permissionMode: "default",
   tools: ["Bash", "Read"],
@@ -92,7 +95,171 @@ if (prompt.startsWith("This turn only checks")) {
         .replace("effort: low", "effort: high"),
     );
   }
+} else if (
+  script.startsWith("queue") &&
+  prompt.includes("<fenrir-skill>") &&
+  !prompt.includes("Agent agent-")
+) {
+  for (const task of ["card1", "card2", "card3"]) add(task, "worker");
+  const mode = script.slice("queue-".length).split("-")[0];
+  for (let number = 1; number <= 3; number++) {
+    const suffix =
+      number === 2 && ["failed", "blocked", "missing"].includes(mode)
+        ? `:${mode}`
+        : "";
+    fs.writeFileSync(
+      path.join(directory, `card${number}.md`),
+      `[chain-card:${number}${suffix}]`,
+    );
+  }
+  for (let number = 1; number <= 3; number++) {
+    fenrir(
+      "dispatch",
+      "--run",
+      run,
+      "--role",
+      "worker",
+      "--branch",
+      "feat/chain",
+      "--prompt-file",
+      path.join(directory, `card${number}.md`),
+      "--task",
+      `card${number}`,
+      ...(number === 1 ? [] : ["--after", `card${number - 1}`]),
+    );
+  }
+  if (mode === "deleted") fs.unlinkSync(path.join(directory, "card2.md"));
+  if (mode === "answer") {
+    add("during", "user");
+    ask("during", "Continue after the chain?");
+  }
+  if (mode === "fresh") {
+    fs.writeFileSync(path.join(directory, "plan.md"), "The approved plan.\n");
+    event({ type: "phase.marked", phase: "signoff" });
+    add("signoff", "user");
+    ask("signoff", "Plan?");
+  }
+} else if (
+  script.startsWith("queue") &&
+  script.includes("corrections") &&
+  prompt.includes("Agent agent-") &&
+  !fs.existsSync(path.join(directory, "corrections-started"))
+) {
+  if (
+    script.endsWith("-resume") &&
+    !fs.existsSync(path.join(directory, "failed-once"))
+  ) {
+    fs.writeFileSync(path.join(directory, "failed-once"), "");
+    process.exit(1);
+  }
+  const agents = JSON.parse(
+    fs.readFileSync(path.join(directory, "run.json"), "utf8"),
+  ).agents;
+  const host = JSON.parse(
+    fs.readFileSync(path.join(directory, "host.json"), "utf8"),
+  );
+  fs.writeFileSync(
+    path.join(directory, "corrections-started"),
+    JSON.stringify({
+      turn: host.turns,
+      news: host.turn_news,
+      delivered: host.delivered,
+      queue_break: host.queue_break,
+    }),
+  );
+  for (let number = 1; number <= 3; number++) {
+    const task = `card${number}`;
+    const agent = agents.find((entry) => entry.task === task);
+    fs.writeFileSync(
+      path.join(directory, `${task}.md`),
+      `[chain-card:${number}]`,
+    );
+    set(task, "ready");
+    fenrir(
+      "dispatch",
+      "--run",
+      run,
+      "--role",
+      "worker",
+      "--branch",
+      "feat/chain",
+      "--prompt-file",
+      path.join(directory, `${task}.md`),
+      "--task",
+      task,
+      ...(agent ? ["--resume", agent.name] : []),
+      ...(number === 1 ? [] : ["--after", `card${number - 1}`]),
+    );
+  }
+  if (script.endsWith("-fail")) process.exit(1);
+  if (script.endsWith("-interrupt")) {
+    fs.writeFileSync(path.join(directory, "interrupt-ready"), "");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
+} else if (
+  script.includes("corrections") &&
+  prompt.includes("Agent agent-") &&
+  JSON.parse(fs.readFileSync(path.join(directory, "host.json"), "utf8")).queue
+    .length > 0
+) {
+  const host = JSON.parse(
+    fs.readFileSync(path.join(directory, "host.json"), "utf8"),
+  );
+  fs.writeFileSync(
+    path.join(directory, "corrections-retried"),
+    JSON.stringify({
+      queue: host.queue.map((entry) => entry.id),
+      news: host.turn_news,
+      delivered: host.delivered,
+    }),
+  );
+} else if (script.startsWith("queue") && prompt.includes("Agent agent-")) {
+  if (
+    script.endsWith("-retry") &&
+    !fs.existsSync(path.join(directory, "failed-once"))
+  ) {
+    fs.writeFileSync(path.join(directory, "failed-once"), "");
+    process.exit(1);
+  }
+  for (const task of ["card1", "card2", "card3"]) set(task, "done");
+  add("merge", "user");
+  ask(
+    "merge",
+    fs.existsSync(path.join(directory, "corrections-started"))
+      ? "Inspect corrected chain results?"
+      : "Inspect chain results?",
+  );
+} else if (
+  script.startsWith("fresh") &&
+  prompt.includes("continues the run after")
+) {
+  if (
+    script === "fresh-fail" &&
+    !fs.existsSync(path.join(directory, "failed-once"))
+  ) {
+    fs.writeFileSync(path.join(directory, "failed-once"), "");
+    process.exit(1);
+  }
+  if (
+    script === "fresh-change" &&
+    !fs.existsSync(path.join(directory, "revised"))
+  ) {
+    fs.writeFileSync(path.join(directory, "revised"), "");
+    event({ type: "phase.marked", phase: "signoff" });
+    ask("signoff", "Revised plan?");
+  } else {
+    fenrir("mark", "build", "--run", run);
+    set("signoff", "done");
+    add("merge", "user");
+    ask("merge", "Continue?");
+  }
 } else if (prompt.includes("<fenrir-skill>")) {
+  if (script.startsWith("fresh")) {
+    fs.writeFileSync(path.join(directory, "plan.md"), "The approved plan.\n");
+    event({ type: "phase.marked", phase: "signoff" });
+    add("signoff", "user");
+    ask("signoff", "Plan?");
+  }
   if (script === "denied") deny("pnpm test");
   if (script === "work" || script === "lost") {
     event({ type: "phase.marked", phase: "signoff" });
@@ -150,7 +317,7 @@ emit({
   type: "result",
   subtype: "success",
   is_error: false,
-  session_id: "host-session",
+  session_id: session,
   result: "end of turn",
   permission_denials: denied,
   usage: { input_tokens: 10, output_tokens: 2 },

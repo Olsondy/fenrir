@@ -371,6 +371,7 @@ describe("buildSpecDetail", () => {
     });
     expect(detail.summary).toEqual({
       id: "spec:10",
+      level: null,
       status: detail.spec.status,
       counts: detail.spec.counts,
       waiting: detail.spec.waiting,

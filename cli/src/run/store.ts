@@ -1,9 +1,9 @@
 import { type ExecFileOptions, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  type FileHandle,
+  link,
+  lstat,
   mkdir,
-  open,
   readdir,
   readFile,
   rename,
@@ -16,6 +16,7 @@ import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { agentKindSchema } from "../config/schema.js";
+import { tokenUsageSchema } from "../events/schema.js";
 import { isInside, nativePath } from "./paths.js";
 import { processExists } from "./process.js";
 
@@ -37,7 +38,7 @@ export function git(
   });
 }
 
-const agentSchema = z.object({
+export const agentSchema = z.object({
   name: z.string(),
   role: z.string(),
   kind: agentKindSchema,
@@ -60,6 +61,24 @@ const agentSchema = z.object({
   model: z.string().nullable().optional(),
   /** The configured effort; null when unknown, absent in older records. */
   effort: z.string().nullable().optional(),
+  /** Durable queue identity and launch data for a supervisor interrupted before monitor startup. */
+  queue_id: z.string().optional(),
+  pending_dispatch: z
+    .object({
+      command: z.array(z.string()),
+      stdin: z.string().optional(),
+      usageBaseline: tokenUsageSchema.optional(),
+      branch: z.string(),
+      resumed: z.boolean(),
+      sent: z.object({
+        file: z.string(),
+        excerpt: z.string(),
+        chars: z.number(),
+        start: z.number(),
+        end: z.number(),
+      }),
+    })
+    .optional(),
 });
 
 export const runSchema = z.object({
@@ -69,6 +88,19 @@ export const runSchema = z.object({
 
 export type AgentRecord = z.infer<typeof agentSchema>;
 export type RunRecord = z.infer<typeof runSchema>;
+
+/** Observable attempt details, excluding the private launch journal. */
+export const agentSummarySchema = agentSchema.omit({
+  queue_id: true,
+  pending_dispatch: true,
+});
+
+export function agentSummary(
+  agent: AgentRecord,
+): z.infer<typeof agentSummarySchema> {
+  const { queue_id: _queue, pending_dispatch: _pending, ...summary } = agent;
+  return summary;
+}
 
 export function validateId(id: string, label = "run or agent"): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) {
@@ -191,7 +223,7 @@ export async function atomicWrite(
     await retryTransient(() => rename(temporary, file));
   } catch (error) {
     // Only a failed write leaves the temporary file behind.
-    await rm(temporary, { force: true });
+    await retryTransient(() => rm(temporary, { force: true }));
     throw error;
   }
 }
@@ -230,71 +262,165 @@ export async function withRunLock<T>(
   for (;;) {
     if (!firstAttempt) checkDeadline();
     firstAttempt = false;
-    try {
-      await mkdir(lock);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      checkDeadline();
-      await setTimeout(
-        Math.min(
-          20,
-          Math.min(deadline, options.deadline ?? Infinity) - performance.now(),
-        ),
-      );
-    }
+    if (await createLock(lock)) break;
+    await recoverDeadLock(lock);
+    checkDeadline();
+    await setTimeout(
+      Math.min(
+        20,
+        Math.min(deadline, options.deadline ?? Infinity) - performance.now(),
+      ),
+    );
   }
   try {
     return await operation();
   } finally {
-    await rm(lock, { recursive: true, force: true });
+    await retryTransient(() => rm(lock, { force: true }));
   }
 }
 
 /** Far above any normal checkout: the owner may be creating a large worktree. */
 const dispatchLockWaitMs = 5 * 60_000;
 
-async function createLock(lock: string): Promise<boolean> {
-  let file: FileHandle;
+/**
+ * Publishes a complete owner in one no-replace operation; false when the lock
+ * is taken. Both NTFS and POSIX support hard links; rename would replace a
+ * competing file lock.
+ */
+async function publishOwner(
+  temporary: string,
+  lock: string,
+  token: string,
+): Promise<boolean> {
+  await writeFile(temporary, `${process.pid}\n${token}\n`, { mode: 0o600 });
   try {
-    file = await retryTransient(() => open(lock, "wx", 0o600));
+    await retryTransient(() => link(temporary, lock));
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
   }
-  try {
-    try {
-      await file.writeFile(`${process.pid}\n`);
-    } finally {
-      await file.close();
-    }
-  } catch (error) {
-    // Without its owner's id the lock would hold up every later caller.
-    try {
-      await retryTransient(() => rm(lock, { force: true }));
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        `Cannot write the lock ${lock}: ${error instanceof Error ? error.message : String(error)}. Remove that file, then retry.`,
-      );
-    }
-    throw error;
-  }
-  return true;
 }
 
-/** The recorded owner if its process is gone; null while it may still work. */
-async function deadOwner(lock: string): Promise<number | null> {
+async function createLock(
+  lock: string,
+  options: { immutable?: boolean } = {},
+): Promise<boolean> {
+  const token = randomUUID();
+  const temporary = `${lock}.${token}.tmp`;
+  const [published] = await Promise.allSettled([
+    publishOwner(temporary, lock, token),
+  ]);
   try {
-    const content = await retryTransient(() => readFile(lock, "utf8"));
-    // The owner writes its id just after it creates the file.
-    if (!/^[1-9]\d*\n$/.test(content)) return null;
-    const pid = Number(content);
-    return processExists(pid) ? null : pid;
+    await retryTransient(() => rm(temporary, { force: true }));
+  } catch (cleanupError) {
+    // A caller that never received the lock must not strand its own live PID.
+    // Recovery claims stay immutable even on failure: another reclaimer may
+    // already have read this claim and be preparing to succeed it after death.
+    if (
+      published.status === "fulfilled" &&
+      published.value &&
+      !options.immutable
+    ) {
+      try {
+        await retryTransient(() => rm(lock, { force: true }));
+      } catch (releaseError) {
+        throw new AggregateError(
+          [cleanupError, releaseError],
+          `Cannot clean up the unpublished lock ${lock}.`,
+        );
+      }
+    }
+    throw cleanupError;
+  }
+  if (published.status === "rejected") throw published.reason;
+  return published.value;
+}
+
+interface LockOwner {
+  pid: number;
+  token: string;
+  directory: boolean;
+}
+
+async function lockOwner(lock: string): Promise<LockOwner | null> {
+  try {
+    const info = await retryTransient(() => lstat(lock, { bigint: true }));
+    const directory = info.isDirectory();
+    const content = await retryTransient(() =>
+      readFile(directory ? join(lock, "owner") : lock, "utf8"),
+    );
+    const match = /^([1-9]\d*)\n(?:([a-f0-9-]{36})\n)?$/.exec(content);
+    if (!match) return null;
+    const pid = Number(match[1]);
+    if (!Number.isSafeInteger(pid)) return null;
+    return {
+      pid,
+      token:
+        match[2] ?? `legacy-${pid}-${info.dev}-${info.ino}-${info.birthtimeNs}`,
+      directory,
+    };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (
+      ["ENOENT", "ENOTDIR"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      return null;
     throw error;
   }
+}
+
+/**
+ * Elect one reclaimer per dead owner. Claims are immutable: deleting a claim
+ * would let a delayed reclaimer unlink a subsequent live owner's lock after
+ * its final owner check. A killed reclaimer is succeeded through its own token,
+ * so it cannot strand recovery. Only recovery leaves these small records.
+ */
+async function recoverDeadLock(lock: string, pid?: number): Promise<void> {
+  const owner = await lockOwner(lock);
+  if (
+    !owner ||
+    (pid !== undefined && owner.pid !== pid) ||
+    processExists(owner.pid)
+  )
+    return;
+  let token = owner.token;
+  for (;;) {
+    if ((await lockOwner(lock))?.token !== owner.token) return;
+    const claim = `${lock}.recovery-${token}`;
+    if (await createLock(claim, { immutable: true })) {
+      if (
+        (await lockOwner(lock))?.token === owner.token &&
+        !processExists(owner.pid)
+      ) {
+        if (owner.directory) {
+          // Retire a legacy directory atomically before recursive cleanup;
+          // killing recovery must not leave its public path without an owner.
+          const retired = `${lock}.retired-${owner.token}`;
+          await retryTransient(() => rename(lock, retired));
+          await retryTransient(() =>
+            rm(retired, { recursive: true, force: true }),
+          );
+        } else await retryTransient(() => rm(lock, { force: true }));
+      }
+      return;
+    }
+    const reclaimer = await lockOwner(claim);
+    if (!reclaimer || processExists(reclaimer.pid)) return;
+    token = reclaimer.token;
+  }
+}
+
+/** A resumed supervisor may reclaim locks left by that same, dead supervisor. */
+export async function recoverSupervisorLocks(
+  root: string,
+  pid: number,
+): Promise<void> {
+  if (processExists(pid)) return;
+  const directory = join(root, ".fenrir", "runs");
+  for (const name of [".state.lock", ".dispatch.lock"])
+    await recoverDeadLock(join(directory, name), pid);
 }
 
 /**
@@ -312,12 +438,7 @@ export async function withDispatchLock<T>(
   const lock = join(directory, ".dispatch.lock");
   const deadline = performance.now() + (options.waitMs ?? dispatchLockWaitMs);
   while (!(await createLock(lock))) {
-    const pid = await deadOwner(lock);
-    // Read twice: the first owner may have released the lock and then exited.
-    if (pid !== null && (await deadOwner(lock)) === pid)
-      throw new Error(
-        `Worktree preparation is locked at ${lock}, but its owner (process ${pid}) has stopped. Remove that file, then retry.`,
-      );
+    await recoverDeadLock(lock);
     if (performance.now() >= deadline)
       throw new Error(
         `Worktree preparation is locked at ${lock} by another dispatch or host start. Retry, or remove that file if its owner has stopped.`,
@@ -393,9 +514,16 @@ export async function readRunOrEmpty(
 export async function writeRun(root: string, run: RunRecord): Promise<void> {
   const directory = runDirectory(root, run.id);
   await mkdir(directory, { recursive: true });
+  // The launch journal exists only until a monitor claims it or the attempt ends.
+  // Enforce this in every writer, including failed starts and watch recovery.
+  const agents = run.agents.map((agent) => {
+    if (agent.status === "running" && !agent.monitor_pid) return agent;
+    const { pending_dispatch: _pending, ...record } = agent;
+    return record;
+  });
   await atomicWrite(
     join(directory, "run.json"),
-    `${JSON.stringify(runSchema.parse(run), null, 2)}\n`,
+    `${JSON.stringify(runSchema.parse({ ...run, agents }), null, 2)}\n`,
   );
 }
 
@@ -411,6 +539,34 @@ export async function updateAgent(
     if (!agent) throw new Error(`Unknown agent "${name}" in run "${runId}".`);
     Object.assign(agent, changes);
     await writeRun(root, run);
+  });
+}
+
+/** Check attempt ownership under the same lock as its events and state write. */
+export async function updateOwnedAttempt(
+  root: string,
+  runId: string,
+  expected: Pick<AgentRecord, "name" | "attempt">,
+  monitorPid: number | null,
+  changes: Partial<AgentRecord>,
+  beforeWrite?: () => Promise<void>,
+): Promise<boolean> {
+  return withRunLock(root, async () => {
+    const run = await readRun(root, runId);
+    const agent = run.agents.find((entry) => entry.name === expected.name);
+    if (
+      agent?.status !== "running" ||
+      (agent.attempt ?? 1) !== (expected.attempt ?? 1) ||
+      (agent.monitor_pid != null && agent.monitor_pid !== monitorPid)
+    )
+      return false;
+    try {
+      await beforeWrite?.();
+    } finally {
+      Object.assign(agent, changes);
+      await writeRun(root, run);
+    }
+    return true;
   });
 }
 

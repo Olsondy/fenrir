@@ -22,6 +22,51 @@ function at(second: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 }
 
+describe("board run level", () => {
+  it("uses only the events included in replay and preserves levels across omitted values", () => {
+    const source = snapshot([
+      event(0, {
+        source: "cli",
+        type: "host.started",
+        branch: "feat/example",
+        resumed: false,
+      }),
+      event(1, {
+        source: "host",
+        type: "phase.marked",
+        phase: "plan",
+        level: "light",
+      }),
+      event(2, {
+        source: "host",
+        type: "phase.marked",
+        phase: "review",
+        level: "full",
+      }),
+      event(3, {
+        source: "cli",
+        type: "host.started",
+        branch: "feat/example",
+        resumed: true,
+      }),
+    ]);
+    expect(buildRunDetail(snapshot()).summary.level).toBeNull();
+    expect(buildRunDetail(source).summary.level).toBe("full");
+    for (const [until, level] of [
+      null,
+      null,
+      "light",
+      "full",
+      "full",
+    ].entries()) {
+      expect(buildRunDetail(source, { until }).summary.level).toBe(level);
+      expect(buildRunDetail(replayLog(source), { until }).summary.level).toBe(
+        level,
+      );
+    }
+  });
+});
+
 function event(second: number, value: NewEvent): RunEvent {
   return eventSchema.parse({ ...value, run: "example", at: at(second) });
 }

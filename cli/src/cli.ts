@@ -44,6 +44,10 @@ program
   .requiredOption("--prompt-file <file>", "Task prompt file")
   .requiredOption("--run <id>", "Run id")
   .option("--resume <agent>", "Resume a finished agent in this run")
+  .option(
+    "--after <task>",
+    "Queue after the last task of this managed run's chain",
+  )
   .option("--task <id>", "Task this attempt works on (see fenrir task add)")
   .option(
     "--attach-diff <base>",
@@ -92,6 +96,7 @@ host
   .requiredOption("--branch <branch>", "Feature branch of the run")
   .requiredOption("--prompt-file <file>", "The requirement")
   .option("--after-run <id>", "Finished run whose summary the host reads")
+  .option("--level <light|full>", "Run level")
   .action(async (options) => console.log(await hostStart(options)));
 
 host

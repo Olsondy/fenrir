@@ -7,14 +7,15 @@ You are the conversation the user has open. A managed host does the work of each
 1. `fenrir doctor`: `fail` lines stop you; report `warn` lines.
 2. Settle the requirement with the user. The host sees nothing of this conversation, so discuss what is unclear now, not through the host.
 3. Write the requirement to a file outside `.fenrir/runs/`: goal, scope, out of scope, constraints, decisions the user has made and their reasons, issue numbers, files and links that matter. Use the user's words where they are precise. Name the language the user reads.
-4. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
+4. Recommend a level, `light` or `full`, by the rules in §1 of [SKILL.md](SKILL.md), with the reason in one sentence. The user decides. Pass the choice with `--level`; never start a run without it.
+5. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
 
-One run is one lite-sized requirement. Split a larger one, or an ADR that needs several, into runs.
+One run is one requirement that one host can hold in context. Split a larger one, or an ADR that needs several, into runs.
 
 `host.max_open` in `.fenrir/config.yaml` says how many hosts may be open at once (default 1). The user picks which runs work side by side; never start one that they did not name. If two of them will change the same files, or one builds on the other, say so before you start the second.
 
 ```bash
-fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> [--after-run <finished run>]
+fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> --level <light|full> [--after-run <finished run>]
 ```
 
 `--after-run` gives the host the summary of a finished run it builds on.

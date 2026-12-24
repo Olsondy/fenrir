@@ -1,0 +1,728 @@
+import { fork } from "node:child_process";
+import { readFile, utimes, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { describe, expect, it } from "vitest";
+import { getAdapter } from "../src/adapters/index.js";
+import { dispatch } from "../src/commands/dispatch.js";
+import { hostResume, hostStop } from "../src/commands/host.js";
+import { status } from "../src/commands/status.js";
+import { loadConfig } from "../src/config/index.js";
+import { appendEvent, readEvents } from "../src/events/log.js";
+import { beat, readHost, writeHost } from "../src/host/state.js";
+import { processExists } from "../src/run/process.js";
+import {
+  type AgentRecord,
+  readRunOrEmpty,
+  withDispatchLock,
+  withRunLock,
+  writeRun,
+} from "../src/run/store.js";
+import type { WorkerTask } from "../src/run/worker.js";
+import { setupHostProject } from "./helpers/host-project.js";
+import { within } from "./helpers/timing.js";
+
+describe("a managed queue of cards", () => {
+  const project = setupHostProject();
+  const directory = () => join(project.root, ".fenrir/runs/garden");
+  const starts = async () =>
+    (await readFile(join(project.root, "starts"), "utf8")).trim().split("\n");
+  const run = () => readRunOrEmpty(project.root, "garden");
+  const gated = async () => {
+    project.launchArgs = [
+      `--fake-card-gates=${join(project.root, "gate")}`,
+      `--fake-chain-log=${join(project.root, "starts")}`,
+    ];
+    await project.configure();
+  };
+  const release = async (...cards: number[]) => {
+    for (const card of cards)
+      await writeFile(join(project.root, `gate-${card}`), "");
+  };
+  const until = async (predicate: () => Promise<boolean>) => {
+    const deadline = Date.now() + within(0.6);
+    while (!(await predicate())) {
+      if (Date.now() >= deadline)
+        throw new Error("The queue did not reach the expected state.");
+      await setTimeout(20);
+    }
+  };
+  const ready = async (state = "waiting-agent") =>
+    until(async () => {
+      const host = await readHost(project.root, "garden");
+      return host?.state === state && host.queue.length === 2;
+    });
+
+  it("runs three cards in order, holds an answer, and wakes once with all results", async () => {
+    await gated();
+    await project.start("queue-answer");
+    await ready("waiting-user");
+    expect(await project.wait()).toMatchObject({
+      state: "waiting-user",
+      questions: [{ task: "during" }],
+    });
+    expect(await starts()).toEqual(["1"]);
+    const host = await readHost(project.root, "garden");
+    expect(host?.supervisor).not.toBeNull();
+    expect(host?.queue.map((card) => card.task)).toEqual(["card2", "card3"]);
+    expect(host?.queue.every((card) => isAbsolute(card.promptFile))).toBe(true);
+    await project.answer("during");
+    await until(
+      async () =>
+        (await readHost(project.root, "garden"))?.state === "waiting-agent",
+    );
+    expect(await readHost(project.root, "garden")).toMatchObject({
+      supervisor: host?.supervisor,
+      answers: [{ task: "during" }],
+    });
+    expect(await project.prompts()).toHaveLength(2);
+    await release(1);
+    await until(async () => (await starts()).includes("2"));
+    expect(await starts()).toEqual(["1", "2"]);
+    expect(await project.prompts()).toHaveLength(2);
+    await release(2);
+    await until(async () => (await starts()).includes("3"));
+    expect(await project.prompts()).toHaveLength(2);
+    await release(3);
+    expect((await project.wait()).state).toBe("waiting-user");
+    const prompts = await project.prompts();
+    expect(prompts).toHaveLength(3);
+    expect(prompts[2]?.prompt.match(/Agent agent-/g)).toHaveLength(3);
+    expect(prompts[2]?.prompt).toContain("answered task during");
+    expect(await starts()).toEqual(["1", "2", "3"]);
+    expect(
+      (await run()).agents.every((agent) => agent.reported_at !== null),
+    ).toBe(true);
+  });
+
+  it.each(["queue-corrections", "queue-deleted-corrections"])(
+    "queues corrections in the very turn given the results or break: %s",
+    async (script) => {
+      await gated();
+      await release(1, 2, 3);
+      await project.start(script);
+      const broken = script.includes("deleted");
+      expect((await project.wait()).questions[0]?.text).toBe(
+        "Inspect corrected chain results?",
+      );
+      const seen = JSON.parse(
+        await readFile(join(directory(), "corrections-started"), "utf8"),
+      );
+      expect(seen).toMatchObject({ turn: 3, delivered: [], news: { turn: 3 } });
+      expect(seen.news.agents).toHaveLength(broken ? 1 : 3);
+      expect(seen.queue_break !== null).toBe(broken);
+      expect(await starts()).toEqual(
+        broken ? ["1", "1", "2", "3"] : ["1", "2", "3", "1", "2", "3"],
+      );
+      expect(
+        (await run()).agents.map((agent) => [agent.task, agent.attempt]),
+      ).toEqual(
+        broken
+          ? [
+              ["card1", 2],
+              ["card2", 1],
+              ["card3", 1],
+            ]
+          : [
+              ["card1", 2],
+              ["card2", 2],
+              ["card3", 2],
+            ],
+      );
+      const events = (await readEvents(project.root, "garden")).filter(
+        (event) => event.type === "agent.dispatched",
+      );
+      expect(events).toHaveLength(broken ? 4 : 6);
+      expect(
+        new Set(events.map((event) => `${event.agent}#${event.attempt}`)).size,
+      ).toBe(events.length);
+      const prompts = await project.prompts();
+      expect(prompts).toHaveLength(4);
+      expect(prompts[2]?.prompt.match(/Agent agent-/g)).toHaveLength(
+        broken ? 1 : 3,
+      );
+      expect(prompts[3]?.prompt.match(/Agent agent-/g)).toHaveLength(3);
+    },
+  );
+
+  it.each([false, true])(
+    "uses news without a turn pid only while its supervisor is active (interrupted: %s)",
+    async (interrupted) => {
+      await gated();
+      await release(1, 2, 3);
+      await project.start("queue");
+      await project.wait();
+      const agents = (await run()).agents;
+      const first = agents.find((agent) => agent.task === "card1");
+      const second = agents.find((agent) => agent.task === "card2");
+      if (!first || !second) throw new Error("Missing chain results.");
+      await dispatch(
+        {
+          run: "garden",
+          role: "worker",
+          branch: "feat/chain",
+          promptFile: "requirement.txt",
+          resume: first.name,
+        },
+        project.root,
+      );
+      await withRunLock(project.root, async () => {
+        const host = await readHost(project.root, "garden");
+        if (!host) throw new Error("Missing host.");
+        host.state = "running";
+        host.supervisor = "active-turn";
+        host.turns += 1;
+        host.turn = null;
+        host.delivered = [];
+        host.turn_news = {
+          turn: host.turns,
+          agents: agents.map((agent) => `${agent.name}#${agent.attempt}`),
+          queue_break: null,
+        };
+        await writeHost(project.root, host);
+        await beat(project.root, "garden");
+      });
+      if (interrupted) await utimes(join(directory(), "host.beat"), 0, 0);
+      try {
+        const queued = dispatch(
+          {
+            run: "garden",
+            role: "worker",
+            branch: "feat/chain",
+            promptFile: "requirement.txt",
+            resume: second.name,
+            after: "card1",
+          },
+          project.root,
+        );
+        if (interrupted) await expect(queued).rejects.toThrow("already");
+        else {
+          await expect(queued).resolves.toBe("Queued card2 after card1.");
+          const host = await readHost(project.root, "garden");
+          expect(host?.turn).toBeNull();
+          expect(host?.turn_news?.agents).toContain(`${second.name}#1`);
+          expect(host?.delivered).toEqual([]);
+        }
+      } finally {
+        await withRunLock(project.root, async () => {
+          const host = await readHost(project.root, "garden");
+          if (!host) throw new Error("Missing host.");
+          host.supervisor = null;
+          host.state = "waiting-user";
+          await writeHost(project.root, host);
+        });
+      }
+    },
+  );
+
+  it.each([
+    "queue-corrections-fail",
+    "queue-deleted-corrections-fail",
+    "queue-corrections-interrupt",
+  ])(
+    "replays uncommitted news and preserves queued attempts after a turn fails or is interrupted: %s",
+    async (script) => {
+      await gated();
+      await release(1, 2, 3);
+      await project.start(script);
+      const interrupted = script.endsWith("-interrupt");
+      if (interrupted) {
+        await until(async () =>
+          readFile(join(directory(), "interrupt-ready"), "utf8").then(
+            () => true,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return false;
+              throw error;
+            },
+          ),
+        );
+        const host = await readHost(project.root, "garden");
+        if (!host?.turn) throw new Error("Missing interrupted turn.");
+        const beat = join(directory(), "host.beat");
+        const supervisor = Number(await readFile(beat, "utf8"));
+        const turnPid = host.turn.pid;
+        process.kill(supervisor, "SIGKILL");
+        process.kill(turnPid, "SIGKILL");
+        await until(
+          async () => !processExists(supervisor) && !processExists(turnPid),
+        );
+        await utimes(beat, 0, 0);
+        const { recoverSupervisorLocks } = await import("../src/run/store.js");
+        await recoverSupervisorLocks(project.root, supervisor);
+      } else expect((await project.wait()).reason).toBe("turn-failed");
+      const seen = JSON.parse(
+        await readFile(join(directory(), "corrections-started"), "utf8"),
+      );
+      const before = await readHost(project.root, "garden");
+      expect(before?.delivered).toEqual([]);
+      if (!interrupted) expect(before?.turn_news).toBeNull();
+      expect(before?.queue.map((entry) => entry.task)).toEqual([
+        "card2",
+        "card3",
+      ]);
+      expect(before?.queue_break !== null).toBe(script.includes("deleted"));
+      await hostResume({ run: "garden" }, project.root);
+      expect((await project.wait()).questions[0]?.text).toBe(
+        "Inspect corrected chain results?",
+      );
+      const retried = JSON.parse(
+        await readFile(join(directory(), "corrections-retried"), "utf8"),
+      );
+      expect(retried.queue).toEqual(before?.queue.map((entry) => entry.id));
+      for (const key of seen.news.agents)
+        expect(retried.news.agents).toContain(key);
+      expect(retried.delivered).toEqual([]);
+      const prompts = await project.prompts();
+      expect(prompts).toHaveLength(5);
+      for (const key of seen.news.agents)
+        expect(prompts[3]?.prompt).toContain(`Agent ${key} exited:`);
+      if (script.includes("deleted"))
+        expect(prompts[3]?.prompt).toContain("Tasks not started: card2, card3");
+      expect(await starts()).toEqual(
+        script.includes("deleted")
+          ? ["1", "1", "2", "3"]
+          : ["1", "2", "3", "1", "2", "3"],
+      );
+      const attempts = (await readEvents(project.root, "garden"))
+        .filter((event) => event.type === "agent.dispatched")
+        .map((event) => `${event.agent}#${event.attempt}`);
+      expect(attempts).toHaveLength(script.includes("deleted") ? 4 : 6);
+      expect(new Set(attempts).size).toBe(attempts.length);
+      expect((await readHost(project.root, "garden"))?.delivered).toEqual(
+        expect.arrayContaining(attempts),
+      );
+    },
+  );
+
+  it("queues corrections in the resumed turn receiving the break again", async () => {
+    await gated();
+    await release(1, 2, 3);
+    await project.start("queue-deleted-corrections-resume");
+    expect((await project.wait()).reason).toBe("turn-failed");
+    expect((await readHost(project.root, "garden"))?.delivered).toEqual([]);
+    await hostResume({ run: "garden" }, project.root);
+    expect((await project.wait()).questions[0]?.text).toBe(
+      "Inspect corrected chain results?",
+    );
+    const seen = JSON.parse(
+      await readFile(join(directory(), "corrections-started"), "utf8"),
+    );
+    expect(seen).toMatchObject({
+      turn: 4,
+      delivered: [],
+      news: { turn: 4, queue_break: { tasks: ["card2", "card3"] } },
+    });
+    expect(await starts()).toEqual(["1", "1", "2", "3"]);
+    expect((await project.prompts())[3]?.prompt).toContain(
+      "The run was interrupted",
+    );
+  });
+
+  it("queues corrections in the first fresh session's turn receiving the results", async () => {
+    await gated();
+    await project.start("queue-fresh-corrections", "light");
+    await ready("waiting-user");
+    await project.signOff();
+    await release(1, 2, 3);
+    expect((await project.wait()).questions[0]?.text).toBe(
+      "Inspect corrected chain results?",
+    );
+    expect(await starts()).toEqual(["1", "2", "3", "1", "2", "3"]);
+    const prompts = await project.prompts();
+    expect(prompts.map((entry) => entry.resumed)).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+    expect(prompts[2]?.prompt.match(/Agent agent-/g)).toHaveLength(3);
+    expect(prompts[2]?.prompt).toContain(".fenrir/runs/garden/plan.md");
+    expect(
+      (await readEvents(project.root, "garden")).filter(
+        (event) => event.type === "host.turn_started" && event.fresh,
+      ),
+    ).toMatchObject([{ turn: 3 }]);
+  });
+
+  it("drops a claimed launch's large prompt from run, host snapshots and status", async () => {
+    await gated();
+    await project.start("queue");
+    await ready();
+    const marker = "large-private-launch-content";
+    await writeFile(
+      join(directory(), "card2.md"),
+      `[chain-card:2]\n${marker.repeat(40_000)}`,
+    );
+    await release(1);
+    await until(async () => (await starts()).includes("2"));
+    const check = async () => {
+      const record = await readFile(join(directory(), "run.json"), "utf8");
+      const host = await readFile(join(directory(), "host.json"), "utf8");
+      const view = await status({ run: "garden", json: true }, project.root);
+      for (const value of [record, host, view]) {
+        expect(value).not.toContain(marker);
+        expect(value).not.toContain("pending_dispatch");
+      }
+      expect(view).not.toContain("queue_id");
+      expect(host).not.toContain("queue_id");
+    };
+    await check();
+    await release(2);
+    await until(async () => (await starts()).includes("3"));
+    expect(
+      (await readHost(project.root, "garden"))?.chain_results.some(
+        (agent) => agent.task === "card2",
+      ),
+    ).toBe(true);
+    await check();
+    await release(3);
+    await project.wait();
+    await check();
+  });
+
+  it.each(["failed", "blocked", "missing", "deleted"])(
+    "breaks the chain on %s, naming the reason and unstarted cards",
+    async (mode) => {
+      await gated();
+      await release(1, 2, 3);
+      await project.start(`queue-${mode}`);
+      expect((await project.wait()).state).toBe("waiting-user");
+      const prompts = await project.prompts();
+      expect(prompts).toHaveLength(3);
+      const news = prompts[2]?.prompt ?? "";
+      expect(news).toContain("The card chain broke:");
+      expect(news).toContain(
+        mode === "deleted"
+          ? "Could not start task card2"
+          : mode === "failed"
+            ? "Task card2 failed"
+            : "did not report STATUS: done",
+      );
+      expect(news).toContain(
+        mode === "deleted"
+          ? "Tasks not started: card2, card3"
+          : "Tasks not started: card3",
+      );
+      expect(news.match(/Agent agent-/g)).toHaveLength(
+        mode === "deleted" ? 1 : 2,
+      );
+      expect(await starts()).toEqual(mode === "deleted" ? ["1"] : ["1", "2"]);
+      expect((await readHost(project.root, "garden"))?.queue).toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "continues the chain before waking after its supervisor is killed or blocked without an interrupted turn: %s",
+    async (blocked) => {
+      await gated();
+      await release(1);
+      await project.start("queue");
+      await until(async () =>
+        (await run()).agents.some(
+          (agent) =>
+            agent.task === "card2" &&
+            typeof agent.monitor_pid === "number" &&
+            typeof agent.pid === "number",
+        ),
+      );
+      await withDispatchLock(project.root, async () => {});
+      const beat = join(directory(), "host.beat");
+      const pid = Number(await readFile(beat, "utf8"));
+      process.kill(pid, "SIGKILL");
+      await until(async () => !processExists(pid));
+      await utimes(beat, 0, 0);
+      if (blocked) {
+        const { recoverSupervisorLocks } = await import("../src/run/store.js");
+        await recoverSupervisorLocks(project.root, pid);
+        await withRunLock(project.root, async () => {
+          const host = await readHost(project.root, "garden");
+          if (!host) throw new Error("Missing host.");
+          host.state = "blocked";
+          host.reason = "error";
+          host.supervisor = null;
+          await writeHost(project.root, host);
+        });
+      }
+      await hostResume({ run: "garden" }, project.root);
+      await release(2, 3);
+      expect((await project.wait()).state).toBe("waiting-user");
+      expect(await starts()).toEqual(["1", "2", "3"]);
+      expect(await project.prompts()).toHaveLength(3);
+      expect(
+        (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
+      ).toHaveLength(3);
+      expect(
+        (await readEvents(project.root, "garden")).filter(
+          (event) => event.type === "agent.dispatched",
+        ),
+      ).toHaveLength(3);
+    },
+  );
+
+  it("clears the queue on stop and starts no successor", async () => {
+    await gated();
+    await project.start("queue");
+    await ready();
+    await hostStop({ run: "garden", reason: "cancelled" }, project.root);
+    await release(1, 2, 3);
+    await until(async () =>
+      (await run()).agents.every((agent) => agent.status !== "running"),
+    );
+    expect(await starts()).toEqual(["1"]);
+    expect((await readHost(project.root, "garden"))?.queue).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "recovers a committed queued launch, including a monitor whose supervisor disconnected: %s",
+    async (disconnected) => {
+      await gated();
+      await project.start("queue");
+      await ready();
+      // The supervisor may still be delivering card1 to its monitor when the
+      // queue becomes visible. Killing it then can prevent card1 from starting,
+      // making the later wait for success impossible. This test interrupts the
+      // card2 commit boundary; first make card1's independent ownership certain.
+      await until(async () =>
+        (await run()).agents.some(
+          (agent) =>
+            agent.task === "card1" &&
+            typeof agent.monitor_pid === "number" &&
+            typeof agent.pid === "number",
+        ),
+      );
+      const beat = join(directory(), "host.beat");
+      const pid = Number(await readFile(beat, "utf8"));
+      process.kill(pid, "SIGKILL");
+      await until(async () => !processExists(pid));
+      // host resume reclaims only locks owned by the killed supervisor.
+      const { recoverSupervisorLocks } = await import("../src/run/store.js");
+      await recoverSupervisorLocks(project.root, pid);
+      await release(1);
+      await until(async () => (await run()).agents[0]?.status === "succeeded");
+      const config = await loadConfig(project.root);
+      let launch: WorkerTask | undefined;
+      await withRunLock(project.root, async () => {
+        const host = await readHost(project.root, "garden");
+        const record = await run();
+        const previous = record.agents[0];
+        const card = host?.queue[0];
+        if (!host || !previous || !card)
+          throw new Error("Missing queued launch.");
+        previous.reported_at = new Date().toISOString();
+        const agent: AgentRecord = {
+          ...previous,
+          name: "agent-recovered",
+          task: card.task,
+          pid: null,
+          monitor_pid: null,
+          session_id: null,
+          status: "running",
+          exit_code: null,
+          ended_at: null,
+          reported_at: null,
+          started_at: new Date().toISOString(),
+          queue_id: card.id,
+          log: join(directory(), "logs/recovered.log"),
+          final_message_file: join(directory(), "messages/recovered.txt"),
+        };
+        const invocation = getAdapter("codex", config).buildInvocation(
+          "[chain-card:2]",
+          {
+            launchArgs: project.launchArgs,
+            outputFile: agent.final_message_file,
+          },
+        );
+        agent.pending_dispatch = {
+          command: invocation.argv,
+          stdin: invocation.stdin,
+          branch: card.branch,
+          resumed: false,
+          sent: {
+            file: "recovered.sent.txt",
+            excerpt: "card2",
+            chars: 5,
+            start: 0,
+            end: 5,
+          },
+        };
+        launch = {
+          root: project.root,
+          run: "garden",
+          agent,
+          command: invocation.argv,
+          stdin: invocation.stdin,
+        };
+        await writeFile(
+          join(directory(), "messages/recovered.sent.txt"),
+          invocation.stdin,
+        );
+        record.agents.push(agent);
+        await writeRun(project.root, record);
+        // This is the crash boundary: run.json is committed; host.json still has card2.
+      });
+      await utimes(beat, 0, 0);
+      if (disconnected) {
+        if (!launch) throw new Error("Missing launch data.");
+        const task = launch;
+        const monitor = fork(
+          new URL("../src/run/worker.ts", import.meta.url),
+          [],
+          {
+            cwd: project.root,
+            execArgv: ["--import", import.meta.resolve("tsx")],
+            stdio: ["ignore", "ignore", "ignore", "ipc"],
+            windowsHide: true,
+          },
+        );
+        await new Promise<void>((resolve, reject) => {
+          monitor.once("error", reject);
+          monitor.send(task, (error) => {
+            if (error) reject(error);
+            else {
+              monitor.disconnect();
+              resolve();
+            }
+          });
+        });
+        monitor.unref();
+        await release(2);
+        // A disconnect can arrive before the child receives its task. Resume
+        // must replay that launch, or leave its surviving monitor in charge.
+      }
+      await hostResume({ run: "garden" }, project.root);
+      await release(2, 3);
+      expect((await project.wait()).state).toBe("waiting-user");
+      expect(await starts()).toEqual(["1", "2", "3"]);
+      expect((await run()).agents).toHaveLength(3);
+      expect(
+        (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
+      ).toHaveLength(3);
+    },
+  );
+
+  it("keeps the break reason and unstarted tasks until a successful host turn", async () => {
+    await gated();
+    await release(1, 2, 3);
+    await project.start("queue-blocked-retry");
+    expect((await project.wait()).reason).toBe("turn-failed");
+    expect((await readHost(project.root, "garden"))?.queue_break).toMatchObject(
+      { reason: expect.stringContaining("card2"), tasks: ["card3"] },
+    );
+    await hostResume({ run: "garden" }, project.root);
+    expect((await project.wait()).state).toBe("waiting-user");
+    const prompt = (await project.prompts()).at(-1)?.prompt;
+    expect(prompt).toContain("Tasks not started: card3");
+    expect(prompt?.match(/Agent agent-/g)).toHaveLength(2);
+    expect(await starts()).toEqual(["1", "2"]);
+  });
+
+  it("queues a resume with an inherited task and attaches the current diff at launch", async () => {
+    await gated();
+    await project.start("queue");
+    await ready();
+    await withRunLock(project.root, async () => {
+      const record = await run();
+      const previous = record.agents[0];
+      const host = await readHost(project.root, "garden");
+      if (!previous || !host) throw new Error("Missing host.");
+      record.agents.push({
+        ...previous,
+        name: "agent-old",
+        task: "old",
+        status: "succeeded",
+        session_id: "fake-session",
+        pid: null,
+        monitor_pid: null,
+      });
+      host.delivered.push("agent-old#1");
+      await appendEvent(project.root, "garden", {
+        source: "host",
+        type: "task.added",
+        task: "old",
+        title: "Earlier work",
+        owner: "worker",
+        after: [],
+      });
+      await writeRun(project.root, record);
+      await writeHost(project.root, host);
+    });
+    const options = {
+      run: "garden",
+      role: "worker",
+      branch: "feat/chain",
+      promptFile: "requirement.txt",
+      resume: "agent-old",
+      after: "card3",
+      attachDiff: "HEAD",
+    };
+    expect(await dispatch(options, project.root)).toBe(
+      "Queued old after card3.",
+    );
+    await expect(dispatch(options, project.root)).rejects.toThrow("already");
+    await release(1, 2, 3);
+    expect((await project.wait()).state).toBe("waiting-user");
+    const resumed = (await run()).agents.find(
+      (agent) => agent.name === "agent-old",
+    );
+    expect(resumed).toMatchObject({
+      task: "old",
+      attempt: 2,
+      status: "succeeded",
+    });
+    expect(
+      (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
+    ).toHaveLength(4);
+    const event = (await readEvents(project.root, "garden")).find(
+      (event) =>
+        event.type === "agent.dispatched" && event.agent === "agent-old",
+    );
+    expect(event).toMatchObject({ resumed: true, task: "old" });
+  });
+
+  it("validates a queued dispatch immediately and refuses duplicate or non-tail links", async () => {
+    await gated();
+    await project.start("queue");
+    await ready();
+    const options = {
+      run: "garden",
+      role: "worker",
+      branch: "feat/chain",
+      promptFile: "requirement.txt",
+      task: "card3",
+      after: "card1",
+    };
+    await expect(dispatch(options, project.root)).rejects.toThrow("already");
+    const { task: _task, ...withoutTask } = options;
+    await expect(dispatch(withoutTask, project.root)).rejects.toThrow(
+      "--task is required",
+    );
+    const running = (await run()).agents[0];
+    if (!running) throw new Error("The first card did not start.");
+    await expect(
+      dispatch({ ...withoutTask, resume: running.name }, project.root),
+    ).rejects.toThrow("still running");
+    await expect(
+      dispatch({ ...options, task: "unknown" }, project.root),
+    ).rejects.toThrow("Unknown task");
+    await expect(
+      dispatch({ ...options, task: "card1" }, project.root),
+    ).rejects.toThrow("already");
+    await expect(
+      dispatch(
+        { ...options, task: "card3", promptFile: "absent.md" },
+        project.root,
+      ),
+    ).rejects.toThrow("ENOENT");
+    await expect(
+      dispatch({ ...options, attachDiff: "missing-base" }, project.root),
+    ).rejects.toThrow();
+    await expect(
+      dispatch({ ...options, role: "unknown" }, project.root),
+    ).rejects.toThrow("Unknown role");
+    await expect(
+      dispatch({ ...options, run: "unmanaged" }, project.root),
+    ).rejects.toThrow("Dispatch after the previous agent has exited");
+    await release(1, 2, 3);
+    await project.wait();
+  });
+});

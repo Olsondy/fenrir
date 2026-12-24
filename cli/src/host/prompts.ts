@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { RunLevel } from "../events/schema.js";
 import type { AgentRecord } from "../run/store.js";
 import { bundledSkillDir } from "../skills/paths.js";
 import { attemptKeyOf, probeCommands, type Wake } from "./rules.js";
@@ -23,7 +24,11 @@ function probe(host: HostRecord): string {
 }
 
 /** The host's rules and the requirement, in one message so that no file outside the project is read. */
-async function brief(host: HostRecord, requirement: string): Promise<string> {
+async function brief(
+  host: HostRecord,
+  requirement: string,
+  level: RunLevel | null,
+): Promise<string> {
   const skill = bundledSkillDir("fenrir");
   const read = (path: string) => readFile(join(skill, path), "utf8");
   const [managed, rules, card] = await Promise.all([
@@ -33,6 +38,7 @@ async function brief(host: HostRecord, requirement: string): Promise<string> {
   ]);
   const facts = [
     `- Run id: ${host.run}`,
+    ...(level === null ? [] : [`- Level: ${level}`]),
     `- Feature branch: ${host.branch} (worktree .worktree/${host.branch})`,
     `- Main checkout's branch: ${host.base}`,
     `- Requirement: ${requirementFile(host.run)}, repeated below`,
@@ -77,19 +83,37 @@ function answerNews(host: HostRecord): string[] {
   );
 }
 
+function queueNews(host: HostRecord): string[] {
+  return host.queue_break
+    ? [
+        `The card chain broke: ${host.queue_break.reason}\nTasks not started: ${host.queue_break.tasks.join(", ") || "none"}.`,
+      ]
+    : [];
+}
+
 export async function wakePrompt(
   host: HostRecord,
   wake: Wake,
   requirement: string,
+  level: RunLevel | null = null,
 ): Promise<string> {
   switch (wake.why) {
     case "probe":
       return probe(host);
     case "brief":
-      return brief(host, requirement);
+      return brief(host, requirement, level);
+    case "fresh":
+      return [
+        await brief(host, requirement, level),
+        `This session continues the run after the user's answer to the sign-off. Read .fenrir/runs/${host.run}/plan.md. Look at fenrir status --run ${host.run} before repeating anything. If the user asked for changes, revise the plan and ask for sign-off again.`,
+        ...agentNews(host.run, wake.agents),
+        ...queueNews(host),
+        ...answerNews(host),
+      ].join("\n\n");
     case "news":
       return [
         ...agentNews(host.run, wake.agents),
+        ...queueNews(host),
         ...answerNews(host),
         "Continue.",
       ].join("\n\n");
@@ -97,6 +121,7 @@ export async function wakePrompt(
       return [
         `The run was interrupted and continues now. Your last turn may have stopped halfway, and permissions may have changed. Check fenrir status --run ${host.run} and the worktree before you repeat anything.`,
         ...agentNews(host.run, wake.agents),
+        ...queueNews(host),
         ...answerNews(host),
         "Continue.",
       ].join("\n\n");

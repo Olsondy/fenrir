@@ -22,4 +22,4 @@ Every sibling place that must change in the same step: other callers, variants, 
 Exact commands the worker must run before it hands over and report with their exit codes, for example the project's lint, type-check, scoped tests and build.
 
 ## Context
-Neighbouring modules and tests to read first. Project rules that apply.
+Neighbouring modules and tests to read first. Project rules that apply. For a card that follows another one: what the earlier cards add to the worktree, uncommitted, and that this card must not undo it.

@@ -1,5 +1,7 @@
-import type { BlockReason, RunEvent } from "../events/schema.js";
-import type { Task } from "../events/tasks.js";
+import { runLevel } from "../events/level.js";
+import type { BlockReason, RunEvent, RunLevel } from "../events/schema.js";
+import { reduceTasks, type Task } from "../events/tasks.js";
+import { samePath } from "../run/paths.js";
 import type { AgentRecord } from "../run/store.js";
 import type { MergeFacts } from "./merge.js";
 import type { HostRecord, HostState } from "./state.js";
@@ -12,6 +14,7 @@ const reminderLimit = 2;
 export type Wake =
   | { why: "probe" }
   | { why: "brief" }
+  | { why: "fresh"; agents: AgentRecord[] }
   | { why: "news"; agents: AgentRecord[] }
   | { why: "resumed"; agents: AgentRecord[] }
   | { why: "checks"; facts: MergeFacts }
@@ -47,23 +50,38 @@ export function stepFromRun(
   tasks: readonly Task[],
   agents: readonly AgentRecord[],
 ): Step | null {
-  const finished = agents.filter(
+  const results = new Map(
+    [...host.chain_results, ...agents].map((agent) => [
+      attemptKeyOf(agent),
+      agent,
+    ]),
+  );
+  const finished = [...results.values()].filter(
     (agent) =>
       agent.status !== "running" &&
       !host.delivered.includes(attemptKeyOf(agent)),
   );
   const questions = openQuestions(tasks);
   const news =
-    finished.length > 0 || (host.answers.length > 0 && questions.length === 0);
+    finished.length > 0 ||
+    host.queue_break !== null ||
+    (host.answers.length > 0 && questions.length === 0);
+  if ((host.chain !== null || host.queue.length > 0) && !host.resumed)
+    return {
+      do: "wait",
+      state: questions.length > 0 ? "waiting-user" : "waiting-agent",
+    };
   const wake: Wake | null = !host.probed
     ? { why: "probe" }
     : !host.briefed
       ? { why: "brief" }
-      : host.resumed
-        ? { why: "resumed", agents: finished }
-        : news
-          ? { why: "news", agents: finished }
-          : null;
+      : host.fresh
+        ? { why: "fresh", agents: finished }
+        : host.resumed
+          ? { why: "resumed", agents: finished }
+          : news
+            ? { why: "news", agents: finished }
+            : null;
   if (wake) {
     return host.turns >= host.turn_limit
       ? tooManyTurns(host)
@@ -82,6 +100,113 @@ export function stepFromRun(
     return { do: "ask" };
   }
   return busy ? { do: "wait", state: "waiting-agent" } : null;
+}
+
+/** Only the latest attempt of a task can release its successor. */
+export function latestLink(
+  agents: readonly AgentRecord[],
+  task: string,
+): AgentRecord | undefined {
+  return agents
+    .filter((agent) => agent.task === task)
+    .sort((a, b) => a.started_at.localeCompare(b.started_at))
+    .at(-1);
+}
+
+export function queueAfterReason(
+  host: HostRecord,
+  agents: readonly AgentRecord[],
+  card: { after: string; task: string; branch: string; resume?: string },
+  worktree: string,
+): string | undefined {
+  if (host.stop !== null) return "The host is stopping.";
+  const news =
+    host.state === "running" && host.turn_news?.turn === host.turns
+      ? host.turn_news
+      : null;
+  if (
+    host.queue_break &&
+    JSON.stringify(host.queue_break) !== JSON.stringify(news?.queue_break)
+  )
+    return "The previous chain broke; wait for the host to receive its results.";
+  const received = [...host.delivered, ...(news?.agents ?? [])];
+  if (
+    card.task === card.after ||
+    host.queue.some((entry) => entry.task === card.task) ||
+    host.chain === card.task ||
+    [...agents, ...host.chain_results].some(
+      (agent) =>
+        agent.task === card.task &&
+        (agent.status === "running" || !received.includes(attemptKeyOf(agent))),
+    )
+  )
+    return `Task "${card.task}" is already in the chain or awaiting delivery.`;
+  if (card.resume && host.queue.some((entry) => entry.resume === card.resume))
+    return `Agent "${card.resume}" is already queued earlier in the chain.`;
+  const tail = host.queue.at(-1);
+  if (tail)
+    return tail.task === card.after
+      ? undefined
+      : `Task "${card.after}" is not the last queued task "${tail.task}".`;
+  const previous = latestLink(agents, card.after);
+  if (
+    !previous ||
+    !samePath(previous.worktree, worktree) ||
+    (previous.status !== "running" &&
+      received.includes(attemptKeyOf(previous))) ||
+    (host.chain !== null && host.chain !== card.after)
+  )
+    return `Task "${card.after}" is not this run's running or undelivered last agent on branch "${card.branch}".`;
+  return undefined;
+}
+
+export type ChainStep =
+  | { do: "wait" }
+  | { do: "start" }
+  | { do: "end" }
+  | { do: "break"; reason: string };
+
+export function stepFromChain(
+  host: HostRecord,
+  agent: AgentRecord | undefined,
+  message: string,
+): ChainStep {
+  if (!agent)
+    return { do: "break", reason: `No agent found for task ${host.chain}.` };
+  if (agent.status === "running") return { do: "wait" };
+  if (agent.status === "failed")
+    return {
+      do: "break",
+      reason: `Task ${host.chain} failed (${attemptKeyOf(agent)}).`,
+    };
+  if (host.queue.length === 0) return { do: "end" };
+  if (
+    message
+      .split(/\r?\n/)
+      .find((line) => line.trim())
+      ?.trim() !== "STATUS: done"
+  )
+    return {
+      do: "break",
+      reason: `Task ${host.chain} did not report STATUS: done as its first non-empty line (${attemptKeyOf(agent)}).`,
+    };
+  return { do: "start" };
+}
+
+export function needsFreshSession(
+  host: HostRecord,
+  events: readonly RunEvent[],
+  planLength: number,
+): boolean {
+  return (
+    host.answers.length > 0 &&
+    openQuestions(reduceTasks(events)).length === 0 &&
+    events.filter((event) => event.type === "phase.marked").at(-1)?.phase ===
+      "signoff" &&
+    missingSignoff(host, events) === undefined &&
+    runLevel(events) !== null &&
+    planLength > 0
+  );
 }
 
 function tooManyTurns(host: HostRecord): Step {
@@ -115,6 +240,25 @@ export function missingSignoff(
   if (asked && host.user_answers.some((answer) => answer.at >= asked))
     return undefined;
   return "The user has not signed off the plan. Mark the phase signoff, set a task owned by the user to waiting-user with the plan summary in --note, and end your turn. This holds also when no decision is open.";
+}
+
+/** A new level needs a user answer after the last event that recorded one. */
+export function missingLevelAgreement(
+  host: Pick<HostRecord, "user_answers">,
+  events: readonly RunEvent[],
+  level: RunLevel,
+): string | undefined {
+  if (level === runLevel(events)) return undefined;
+  const recorded = events
+    .filter(
+      (event) =>
+        (event.type === "host.started" || event.type === "phase.marked") &&
+        event.level !== undefined,
+    )
+    .at(-1);
+  if (host.user_answers.some((answer) => !recorded || answer.at > recorded.at))
+    return undefined;
+  return "The level changes only with the user's agreement. Ask in a task set to waiting-user, and wait for the user's answer.";
 }
 
 /** What keeps the run from closing; empty when the host can be closed. */

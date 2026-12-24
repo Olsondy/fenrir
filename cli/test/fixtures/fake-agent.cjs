@@ -21,6 +21,9 @@ try {
   stdin = "";
 }
 const receipt = { args, kind, cwd: process.cwd(), stdin };
+const card = /\[chain-card:(\d)(?::(\w+))?\]/.exec(stdin);
+const chainLog = option("--fake-chain-log");
+if (card && chainLog) fs.appendFileSync(chainLog, `${card[1]}\n`);
 const resumed =
   args.includes("resume") ||
   args.includes("--resume") ||
@@ -99,7 +102,9 @@ if (kind === "claude") {
     },
   });
 }
-const gate = option("--fake-gate");
+const cardGates = option("--fake-card-gates");
+const gate =
+  card && cardGates ? `${cardGates}-${card[1]}` : option("--fake-gate");
 const started = Date.now();
 const interval = setInterval(() => {
   if (gate && !fs.existsSync(gate) && Date.now() - started < 60_000) return;
@@ -112,7 +117,15 @@ const interval = setInterval(() => {
     process.stdout.write("not a terminal success record\n");
     return;
   }
-  const message = resumed ? "resumed" : "completed";
+  const message = card
+    ? card[2] === "missing"
+      ? "No status line."
+      : card[2] === "blocked"
+        ? "STATUS: blocked\nBlocked."
+        : "\nSTATUS: done\nFinished."
+    : resumed
+      ? "resumed"
+      : "completed";
   if (kind === "codex") {
     fs.writeFileSync(args[args.indexOf("-o") + 1], message);
     emit({
@@ -147,5 +160,6 @@ const interval = setInterval(() => {
       },
     });
   }
-  process.exitCode = args.includes("--fake-fail") ? 7 : 0;
+  process.exitCode =
+    args.includes("--fake-fail") || card?.[2] === "failed" ? 7 : 0;
 }, 10);

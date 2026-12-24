@@ -358,6 +358,13 @@ html[data-motion="live"] .phases li.now::before {
   color: var(--text-3);
   margin-right: 6px;
 }
+.level {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
 .progress {
   display: inline-flex;
   align-items: center;

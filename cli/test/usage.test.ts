@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { eventSchema, type RunEvent } from "../src/events/schema.js";
-import { sumUsage, usageBaseline } from "../src/events/usage.js";
+import {
+  hostSessionUsage,
+  hostUsage,
+  sumUsage,
+  usageBaseline,
+} from "../src/events/usage.js";
 
 function usageEvent(
   agent: string,
@@ -53,6 +58,32 @@ describe("usage totals", () => {
 });
 
 describe("resume baseline", () => {
+  it("resets only the host session baseline at fresh starts and preserves run totals", () => {
+    const envelope = {
+      source: "cli" as const,
+      run: "example",
+      at: "2026-01-01T00:00:00.000Z",
+    };
+    const ended = (turn: number, cost: number): RunEvent => ({
+      ...envelope,
+      type: "host.turn_ended",
+      turn,
+      status: "succeeded",
+      usage: { cost: { amount: cost, currency: "USD" } },
+    });
+    const old = ended(1, 1);
+    const fresh: RunEvent = {
+      ...envelope,
+      type: "host.turn_started",
+      turn: 2,
+      fresh: true,
+    };
+    expect(hostSessionUsage([old])?.cost?.amount).toBe(1);
+    expect(hostSessionUsage([old, fresh])).toBeUndefined();
+    const events = [old, fresh, ended(2, 2), ended(3, 3)];
+    expect(hostSessionUsage(events)?.cost?.amount).toBe(5);
+    expect(hostUsage(events)?.cost?.amount).toBe(6);
+  });
   const events = [
     usageEvent("a", 1, { input_tokens: 1 }),
     usageEvent("a", 1, {
