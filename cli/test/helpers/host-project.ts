@@ -172,37 +172,59 @@ export function setupHostProject() {
   });
   afterEach(async () => {
     const root = project.root;
-    const runs = (
-      await readdir(join(root, ".fenrir/runs"), { withFileTypes: true }).catch(
-        (error: NodeJS.ErrnoException) => {
+    if (!root) return;
+    project.root = "";
+    vi.stubEnv(RUN_ENV, undefined);
+    vi.stubEnv(PROJECT_ENV, undefined);
+    try {
+      const runs = (
+        await readdir(join(root, ".fenrir/runs"), {
+          withFileTypes: true,
+        }).catch((error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") return [];
           throw error;
-        },
+        })
       )
-    )
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map((entry) => entry.name);
-    for (const run of runs) {
-      const host = await readHost(root, run);
-      if (host && !isFinished(host.state))
-        await hostStop({ run, reason: "test over" }, root);
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+        .map((entry) => entry.name);
+      let firstError: unknown;
+      const remember = (error: unknown) => {
+        if (firstError === undefined) firstError = error;
+      };
+      for (const run of runs) {
+        try {
+          const host = await readHost(root, run);
+          if (host && !isFinished(host.state))
+            await hostStop({ run, reason: "test over" }, root);
+        } catch (error) {
+          remember(error);
+        }
+      }
+      try {
+        const deadline = Date.now() + within(0.3);
+        while (
+          Date.now() < deadline &&
+          (
+            await Promise.all(runs.map((run) => readRunOrEmpty(root, run)))
+          ).some((run) =>
+            run.agents.some((agent) => agent.status === "running"),
+          )
+        )
+          await setTimeout(50);
+      } catch (error) {
+        remember(error);
+      }
+      if (firstError !== undefined) throw firstError;
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      await rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 20,
+        retryDelay: 100,
+      });
     }
-    const deadline = Date.now() + within(0.3);
-    while (
-      Date.now() < deadline &&
-      (await Promise.all(runs.map((run) => readRunOrEmpty(root, run)))).some(
-        (run) => run.agents.some((agent) => agent.status === "running"),
-      )
-    )
-      await setTimeout(50);
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
-    await rm(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 20,
-      retryDelay: 100,
-    });
   });
   afterAll(async () => {
     await template?.dispose();
