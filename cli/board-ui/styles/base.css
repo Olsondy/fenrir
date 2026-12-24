@@ -845,10 +845,10 @@ html[data-motion="still"] .flow-dot {
 }
 @keyframes flow-dot {
   from {
-    offset-distance: 0%;
+    offset-distance: var(--from);
   }
   to {
-    offset-distance: 100%;
+    offset-distance: var(--to);
   }
 }
 .arc {

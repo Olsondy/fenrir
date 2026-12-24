@@ -8,9 +8,8 @@ import {
 } from "../board-ui/flow/effects.js";
 import {
   arcGeometry,
-  edgeGeometry,
   edgeState,
-  flowDots,
+  flowRings,
   GEO,
   layout,
 } from "../board-ui/flow/layout.js";
@@ -49,14 +48,21 @@ const detail = (tasks: BoardTask[]): RunDetail =>
     },
   }) as unknown as RunDetail;
 describe("board flow", () => {
-  it("moves dots at one speed along short and long lines", () => {
-    const short = flowDots(edgeGeometry({ x: 0, y: 0 }, { x: 260, y: 0 }).d),
-      long = flowDots("M0,0 L300,0 Q310,0 310,10 L310,300");
-    expect(short.duration).toBeCloseTo((260 - 2 - GEO.W) / 45);
-    expect(short.delays).toHaveLength(1);
-    expect(long.duration).toBeCloseTo(610 / 45);
-    expect(long.delays).toHaveLength(2);
-    expect(Math.min(...long.delays)).toBeGreaterThan(-long.duration);
+  it("moves one ring per line, and lets the rings of joining lines arrive together", () => {
+    const to = { x: 900, y: 300 },
+      [far, near] = flowRings(
+        [
+          { x: 0, y: 0 },
+          { x: 600, y: 0 },
+        ],
+        to,
+      );
+    if (!far || !near) throw new Error("a line has no ring");
+    expect(far.from).toBe(0);
+    expect(near.from).toBeCloseTo(near.length - far.length);
+    expect(near.from).toBeLessThan(0);
+    expect(near.duration).toBe(far.duration);
+    expect(flowRings([], to)).toEqual([]);
   });
   it("keeps positions stable and places dependencies by depth", () => {
     const a = task("a", "host", [], 0),
