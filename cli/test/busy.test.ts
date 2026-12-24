@@ -31,7 +31,7 @@ function isAlive(pid: number): boolean {
 describe("busy loops", () => {
   it("ends by itself at its deadline", async () => {
     const started = Date.now();
-    expect(await exitCode([String(within(0.02))])).toBe(0);
+    expect(await exitCode([String(within(0.02)), String(process.pid)])).toBe(0);
     expect(Date.now() - started).toBeGreaterThanOrEqual(within(0.015));
     expect(Date.now() - started).toBeLessThan(within(0.1));
   });

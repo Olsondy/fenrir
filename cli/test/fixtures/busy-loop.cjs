@@ -9,14 +9,27 @@ if (!Number.isSafeInteger(durationMs) || durationMs <= 0) {
   process.exit(1);
 }
 
-const parentPid = process.ppid;
-const deadline = Date.now() + durationMs;
-let nextParentCheck = Date.now() + 1000;
+const rawParentPid = process.argv[3];
+if (!/^\d+$/.test(rawParentPid ?? "")) {
+  process.stderr.write("parentPid must be a positive integer\n");
+  process.exit(1);
+}
+const parentPid = Number(rawParentPid);
+if (!Number.isSafeInteger(parentPid) || parentPid <= 0) {
+  process.stderr.write("parentPid must be a positive integer\n");
+  process.exit(1);
+}
+
+const deadline = performance.now() + durationMs;
+let nextParentCheck = performance.now() + 1000;
 while (true) {
-  const now = Date.now();
+  const now = performance.now();
   if (now >= deadline) process.exit(0);
   if (now < nextParentCheck) continue;
   nextParentCheck = now + 1000;
+  if (process.platform === "linux" && process.ppid !== parentPid) {
+    process.exit(0);
+  }
   try {
     process.kill(parentPid, 0);
   } catch {

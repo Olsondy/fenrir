@@ -48,11 +48,15 @@ export function startBusyLoops(
   for (let index = 0; index < count; index += 1) {
     let child: ChildProcess;
     try {
-      child = spawn(executable, [fixture, String(durationMs)], {
-        detached: false,
-        stdio: "ignore",
-        windowsHide: true,
-      });
+      child = spawn(
+        executable,
+        [fixture, String(durationMs), String(process.pid)],
+        {
+          detached: false,
+          stdio: "ignore",
+          windowsHide: true,
+        },
+      );
     } catch (error) {
       void stop();
       throw new Error(
