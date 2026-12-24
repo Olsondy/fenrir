@@ -136,6 +136,8 @@ function ModelMenu({
         aria-label={t("roleModels.otherAria")}
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;
+          // Choosing moves the focus to the model button; the same Enter would click it.
+          event.preventDefault();
           const parsed = parseModelInput(event.currentTarget.value);
           if (!parsed.ok) setHint(t(`roleModels.bad.${parsed.error}`));
           else if (parsed.model !== null) onChoose(parsed.model);
