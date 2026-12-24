@@ -5,9 +5,13 @@ import { readReplaced } from "../run/store.js";
 import { configSchema, type FenrirConfig } from "./schema.js";
 
 export {
+  type ConfigChange,
   ConfigEditError,
+  type ConfigTarget,
   configRevision,
+  editConfig,
   editRoleModel,
+  setConfigFields,
   setRoleModel,
 } from "./edit.js";
 export {

@@ -6,10 +6,31 @@ import { readReplaced, retryTransient } from "../run/store.js";
 import { findConfig } from "./index.js";
 import {
   configSchema,
+  effortInArgs,
+  effortInModel,
+  effortSchema,
   type FenrirConfig,
+  modelInArgs,
   modelNameSchema,
   setsModel,
 } from "./schema.js";
+
+export type ConfigTarget = { kind: "role"; role: string } | { kind: "host" };
+/** An absent key is left as it is; null removes it. */
+export interface ConfigChange {
+  model?: string | null;
+  effort?: string | null;
+}
+
+function targetPath(target: ConfigTarget): string[] {
+  return target.kind === "host" ? ["host"] : ["roles", target.role];
+}
+
+function missingTarget(target: ConfigTarget): ConfigEditError {
+  return target.kind === "host"
+    ? new ConfigEditError("hostMissing", 404, "Managed host is not configured.")
+    : new ConfigEditError("unknownRole", 404, `Unknown role "${target.role}".`);
+}
 
 export function configRevision(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -22,8 +43,12 @@ export class ConfigEditError extends Error {
       | "configInvalid"
       | "configConflict"
       | "unknownRole"
+      | "hostMissing"
       | "invalidModel"
-      | "modelInLaunchArgs",
+      | "invalidEffort"
+      | "modelInLaunchArgs"
+      | "effortInLaunchArgs"
+      | "effortInModel",
     readonly status: 404 | 409 | 422,
     message: string,
   ) {
@@ -32,16 +57,19 @@ export class ConfigEditError extends Error {
   }
 }
 
-/** The text with every key the same except roles.<role>.model, edited through the Document API. */
-function rewriteRoleModel(
+/** Edit both fields together through the Document API as a fallback. */
+function rewriteConfigFields(
   text: string,
-  role: string,
-  model: string | null,
+  target: ConfigTarget,
+  change: ConfigChange,
 ): string {
   const document = parseDocument(text);
-  const path = ["roles", role, "model"];
-  if (model === null) document.deleteIn(path);
-  else document.setIn(path, model);
+  for (const key of ["model", "effort"] as const) {
+    const value = change[key];
+    const path = [...targetPath(target), key];
+    if (value === null) document.deleteIn(path);
+    else if (value !== undefined) document.setIn(path, value);
+  }
   return document.toString();
 }
 
@@ -56,28 +84,29 @@ function lineStart(text: string, offset: number): number {
 }
 
 /**
- * Changes only the text of roles.<role>.model: the value is replaced, the line
- * removed, or a line inserted above the role's first key. Every other byte of
+ * Changes only one field: the value is replaced, the line removed, or a line
+ * inserted in the target section. Every other byte of
  * the file stays as written. Layouts this cannot splice safely (a flow mapping,
  * a multi-line value) fall back to the Document API, which may re-format.
  */
-function spliceRoleModel(
+function spliceConfigField(
   text: string,
-  role: string,
-  model: string | null,
+  target: ConfigTarget,
+  key: "model" | "effort",
+  field: string | null,
 ): string | null {
   const document = parseDocument(text);
-  const map = document.getIn(["roles", role], true);
+  const map = document.getIn(targetPath(target), true);
   if (!isMap(map) || map.flow) return null;
   const pair = map.items.find(
-    (item) => isScalar(item.key) && item.key.value === "model",
+    (item) => isScalar(item.key) && item.key.value === key,
   );
   const value = pair?.value;
   if (pair && isScalar(value) && value.range && isScalar(pair.key)) {
     const [from, to] = value.range;
     if (text.slice(from, to).includes("\n")) return null;
-    if (model !== null)
-      return `${text.slice(0, from)}${scalarText(model)}${text.slice(to)}`;
+    if (field !== null)
+      return `${text.slice(0, from)}${scalarText(field)}${text.slice(to)}`;
     const keyStart = pair.key.range?.[0];
     if (keyStart === undefined) return null;
     const begin = lineStart(text, keyStart);
@@ -87,30 +116,52 @@ function spliceRoleModel(
     if (text.slice(begin, keyStart).trim()) return null;
     return text.slice(0, begin) + text.slice(finish);
   }
-  if (pair || model === null) return pair ? null : text;
+  if (pair || field === null) return pair ? null : text;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const model = map.items.find(
+    (item) => isScalar(item.key) && item.key.value === "model",
+  );
+  if (key === "effort" && model) {
+    if (!isScalar(model.key) || !isScalar(model.value)) return null;
+    const keyStart = model.key.range?.[0];
+    const range = model.value.range;
+    if (keyStart === undefined || !range) return null;
+    if (text.slice(range[0], range[1]).includes("\n")) return null;
+    const indent = text.slice(lineStart(text, keyStart), keyStart);
+    if (indent.trim()) return null;
+    const newline = text.indexOf("\n", range[1]);
+    if (newline === -1)
+      return `${text}${eol}${indent}effort: ${scalarText(field)}`;
+    const begin = newline + 1;
+    return `${text.slice(0, begin)}${indent}effort: ${scalarText(field)}${eol}${text.slice(begin)}`;
+  }
   const first = map.items[0]?.key;
   const firstStart = isScalar(first) ? first.range?.[0] : undefined;
   if (firstStart === undefined) return null;
   const begin = lineStart(text, firstStart);
   const indent = text.slice(begin, firstStart);
   if (indent.trim()) return null;
-  return `${text.slice(0, begin)}${indent}model: ${scalarText(model)}\n${text.slice(begin)}`;
+  return `${text.slice(0, begin)}${indent}${key}: ${scalarText(field)}${eol}${text.slice(begin)}`;
 }
 
 /** The alias expansions a config may use, as in loadConfig. */
 const ALIAS_LIMIT = 100;
 
-/** The new file text with only roles.<role>.model set (a string) or removed (null). */
-export function setRoleModel(
+/** Set or remove the requested fields, preserving unrelated text when splicing is safe. */
+export function setConfigFields(
   text: string,
-  role: string,
-  model: string | null,
+  target: ConfigTarget,
+  change: ConfigChange,
 ): string {
   const document = parseDocument(text);
-  if (!document.hasIn(["roles", role]))
-    throw new ConfigEditError("unknownRole", 404, `Unknown role "${role}".`);
-  const rewritten = rewriteRoleModel(text, role, model);
-  const spliced = spliceRoleModel(text, role, model);
+  if (!document.hasIn(targetPath(target))) throw missingTarget(target);
+  if (change.model === undefined && change.effort === undefined) return text;
+  const rewritten = rewriteConfigFields(text, target, change);
+  let spliced: string | null = text;
+  for (const key of ["model", "effort"] as const) {
+    if (spliced !== null && change[key] !== undefined)
+      spliced = spliceConfigField(spliced, target, key, change[key]);
+  }
   // The splice must mean exactly what the Document edit means; otherwise use the latter.
   if (spliced !== null) {
     const meaning = (yaml: string) =>
@@ -123,6 +174,14 @@ export function setRoleModel(
     }
   }
   return rewritten;
+}
+
+export function setRoleModel(
+  text: string,
+  role: string,
+  model: string | null,
+): string {
+  return setConfigFields(text, { kind: "role", role }, { model });
 }
 
 /** The validated config in `text`, or null for invalid YAML, aliases past the limit or schema errors. */
@@ -139,10 +198,10 @@ function validate(text: string): FenrirConfig | null {
   return result.success ? (result.data as FenrirConfig) : null;
 }
 
-export async function editRoleModel(
+export async function editConfig(
   root: string,
-  role: string,
-  model: string | null,
+  target: ConfigTarget,
+  change: ConfigChange,
   options: { expectedRevision: string },
 ): Promise<{ path: string; legacy: boolean; revision: string; text: string }> {
   let found: { path: string; legacy: boolean };
@@ -180,32 +239,75 @@ export async function editRoleModel(
   const valid = validate(text);
   if (!valid)
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
-  const roleConfig = Object.hasOwn(valid.roles, role)
-    ? valid.roles[role]
-    : undefined;
-  if (!roleConfig)
-    throw new ConfigEditError("unknownRole", 404, `Unknown role "${role}".`);
-  // A role whose model is in launch_args is not the board's to change, also not to clear.
-  if (setsModel(roleConfig.kind, roleConfig.launch_args))
+  const current =
+    target.kind === "host"
+      ? valid.host
+      : Object.hasOwn(valid.roles, target.role)
+        ? valid.roles[target.role]
+        : undefined;
+  if (!current) throw missingTarget(target);
+  if (change.model === undefined && change.effort === undefined)
+    return { ...found, revision: configRevision(text), text };
+  // Each field owned by launch_args is locked, including removal of that field.
+  if (
+    change.model !== undefined &&
+    setsModel(current.kind, current.launch_args)
+  )
     throw new ConfigEditError(
       "modelInLaunchArgs",
       422,
-      "This role sets its model in launch_args.",
+      `This ${target.kind} sets its model in launch_args.`,
     );
-  let name: string | null = null;
-  if (model !== null) {
-    const checked = modelNameSchema.safeParse(model);
+  if (
+    change.effort !== undefined &&
+    effortInArgs(current.kind, current.launch_args) !== undefined
+  )
+    throw new ConfigEditError(
+      "effortInLaunchArgs",
+      422,
+      `This ${target.kind} sets its effort in launch_args.`,
+    );
+  const checkedChange: ConfigChange = { ...change };
+  if (change.model !== undefined && change.model !== null) {
+    const checked = modelNameSchema.safeParse(change.model);
     if (!checked.success)
       throw new ConfigEditError(
         "invalidModel",
         422,
         checked.error.issues[0]?.message ?? "Invalid model.",
       );
-    name = checked.data;
+    checkedChange.model = checked.data;
   }
+  if (change.effort !== undefined && change.effort !== null) {
+    const checked = effortSchema.safeParse(change.effort);
+    if (!checked.success)
+      throw new ConfigEditError(
+        "invalidEffort",
+        422,
+        checked.error.issues[0]?.message ?? "Invalid effort.",
+      );
+    checkedChange.effort = checked.data;
+  }
+  const model =
+    checkedChange.model === undefined ? current.model : checkedChange.model;
+  const effort =
+    checkedChange.effort === undefined ? current.effort : checkedChange.effort;
+  if (
+    effort != null &&
+    (effortInModel(current.kind, model ?? undefined) ||
+      effortInModel(
+        current.kind,
+        modelInArgs(current.kind, current.launch_args),
+      ))
+  )
+    throw new ConfigEditError(
+      "effortInModel",
+      422,
+      "The model's name already sets the effort level. Remove effort or choose a model without an effort suffix.",
+    );
   let next: string;
   try {
-    next = setRoleModel(text, role, name);
+    next = setConfigFields(text, target, checkedChange);
   } catch (error) {
     if (error instanceof ConfigEditError) throw error;
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
@@ -226,4 +328,13 @@ export async function editRoleModel(
     throw error;
   }
   return { ...found, revision: configRevision(next), text: next };
+}
+
+export function editRoleModel(
+  root: string,
+  role: string,
+  model: string | null,
+  options: { expectedRevision: string },
+): Promise<{ path: string; legacy: boolean; revision: string; text: string }> {
+  return editConfig(root, { kind: "role", role }, { model }, options);
 }
