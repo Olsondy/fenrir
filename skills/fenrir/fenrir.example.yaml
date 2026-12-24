@@ -13,6 +13,7 @@ roles:
     packet: worker
     kind: codex
     # model: example-model     # optional; omit to use the vendor's default model
+    # effort: high             # optional reasoning effort, in the vendor's words; the board can change both
     launch_args: [--sandbox, workspace-write]
   reviewer:                    # read-only; prefer a vendor other than the worker's
     packet: reviewer
