@@ -183,8 +183,15 @@ export function arcGeometry(a: Point, b: Point): string {
     10,
   );
 }
-/** Loop time and start offsets (seconds) of the dots that travel along a path at one speed, evenly spaced. */
-export function flowDots(d: string): { duration: number; delays: number[] } {
+/** A line's path for its moving ring: it comes out from under one node and goes in under the next. */
+function underNodes(
+  d: string,
+  start: [number, number],
+  end: [number, number],
+): string {
+  return `M${start[0]},${start[1]} L${d.slice(1)} L${end[0]},${end[1]}`;
+}
+function pathLength(d: string): number {
   let length = 0,
     x = 0,
     y = 0;
@@ -197,16 +204,54 @@ export function flowDots(d: string): { duration: number; delays: number[] } {
     x = nx;
     y = ny;
   }
-  const duration = length / 80,
-    count = Math.max(1, Math.round(length / 120));
-  return {
-    duration,
-    delays: Array.from({ length: count }, (_, i) => -(i * duration) / count),
-  };
+  return length;
 }
-/** Whether an agent works on the task now; one that waits for the user stands still. */
+export interface FlowRing {
+  d: string;
+  /** Distance on the path at the start of a loop; below 0 the ring still waits under its node. */
+  from: number;
+  length: number;
+  /** Seconds. */
+  duration: number;
+}
+/**
+ * One ring per line into a task. All arrive together at the same speed, so on a stretch that the
+ * lines share they are one ring.
+ */
+export function flowRings(from: Point[], to: Point): FlowRing[] {
+  const { W, H } = GEO,
+    inside = 14,
+    lines = from.map((a) => {
+      const d = underNodes(
+        edgeGeometry(a, to).d,
+        [a.x + W - inside, a.y + H / 2],
+        [to.x + inside, to.y + H / 2],
+      );
+      return { d, length: pathLength(d) };
+    });
+  return alignRings(lines);
+}
+export function arcRing(a: Point, b: Point): FlowRing[] {
+  const { W, H } = GEO,
+    d = underNodes(
+      arcGeometry(a, b),
+      [a.x + 14, a.y + H / 2],
+      [b.x + W / 2, b.y + H - 14],
+    );
+  return alignRings([{ d, length: pathLength(d) }]);
+}
+function alignRings(lines: { d: string; length: number }[]): FlowRing[] {
+  const longest = Math.max(0, ...lines.map((line) => line.length)),
+    duration = Math.min(4, Math.max(1.6, longest / 140));
+  return lines.map((line) => ({
+    ...line,
+    from: line.length - longest,
+    duration,
+  }));
+}
+/** Whether the run is at this task now: someone works on it, or it waits for the user. */
 export function inProgress(t: BoardTask): boolean {
-  return ["running", "checking", "rework"].includes(t.status);
+  return ["running", "waiting-user", "checking", "rework"].includes(t.status);
 }
 export function lastFailed(t: BoardTask): boolean {
   return t.attempts.at(-1)?.status === "failed" && t.status === "checking";
@@ -232,11 +277,7 @@ export function edgeState(
     dst.created_at >= from
   )
     return src.verdict === "needs_changes" ? "returned" : "passed";
-  if (
-    src.status === "done" &&
-    ["running", "waiting-user", "checking", "rework"].includes(dst.status)
-  )
-    return "live";
+  if (src.status === "done" && inProgress(dst)) return "live";
   if (dst.status === "planned" || dst.status === "ready") return "future";
   return "done";
 }
