@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-22; amended 2026-12-23 (several open hosts, [#70](https://github.com/Olsondy/fenrir/issues/70))
+- Amended by: [ADR 0010](0010-light-and-full-process.md) (queued cards, a new session after the sign-off)
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (the host is the user's own session)
 
 ## Context

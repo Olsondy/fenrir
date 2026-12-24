@@ -1,8 +1,8 @@
 ---
 name: fenrir
 description: >-
-  Run a requirement through fenrir lite mode as the host: independent plans from
-  two vendors, merged and signed off by the user, host-written code plus task cards for a headless worker, cross-vendor review, CI, merge. Agents run headless through the
+  Run a requirement through fenrir lite mode as the host, at a light or full level: a plan (at full level two independent ones, merged)
+  signed off by the user, host-written code plus task cards for a headless worker, cross-vendor review, CI, merge. Agents run headless through the
   `fenrir` CLI. Use only when the user asks to run fenrir, fenrir lite, or to act as
   the fenrir host.
 ---
@@ -37,12 +37,32 @@ fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 - Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), verification commands and ADRs. They override defaults here.
 - For each optional skill `doctor` reports as `using built-in fallback`, use the fallback text and say so in the plan.
 
-## 1. Mode
+## 1. Size and level
 
-- **lite**: one or two non-blocking changes that one host can hold in context. Run it here.
-- There is no full mode (ticket workflow with parallel role agents) on the new runtime. If the requirement is too large for lite, say so in the plan and ask the user whether to split it into lite-sized requirements or run it with the first-version ticket workflow.
+One run is one requirement that one host can hold in context. If it is larger, say so in the plan and ask the user whether to split it or run it with the first-version ticket workflow; the new runtime has no ticket workflow with parallel role agents.
 
-The plan states the chosen mode and the reason. The user may override it.
+Every run has a level. Recommend **full** when any of these holds, **light** otherwise:
+
+1. permissions, login, secrets, accounts or money are involved;
+2. data is deleted or migrated, or the change is hard to take back;
+3. a configuration format, command or interface that others already use changes;
+4. the requirement is unclear, or there are several ways to do it that the user should choose between;
+5. it spans several modules and does not fit on one task card.
+
+| | Light | Full |
+|---|---|---|
+| Plan (§3) | one short plan by the host | two independent plans, merged |
+| Task cards (§4) | one | four at most, checked together |
+| Review (§5) | one cycle; a second only after a `high` finding | at most two cycles |
+
+Both levels keep the user's sign-off, tests, CI, the question before the merge, and a prototype for new UI.
+
+- Name the recommended level and the reason to the user in one sentence. The user decides.
+- Record the choice with the first phase: `fenrir mark --run <id> plan --level <light|full>`. In a managed run the front has recorded it.
+- A run without a recorded level works like full.
+- Never change the level without the user's agreement, in either direction. When a light run needs more, stop, say why, and ask in a task set to `waiting-user`. After the user agrees, record it with `--level full` on the current phase and continue in the same run; finished work stays:
+  - before the sign-off, add an independent plan (§3.1);
+  - after it, update `plan.md` and ask for a new sign-off. More cards and a second review cycle are then allowed.
 
 ## 2. Run layout
 
@@ -132,6 +152,8 @@ Verification is the host's own check that the code works: the project's tests (s
 
 ## 3. Plan
 
+Light: write `plan.md` yourself (§3.2) without a partner, an adoption record or the tasks for them, then get the sign-off. Full: start with §3.1.
+
 ### 3.1 Independent plans
 
 1. Write the **partner prompt** first, to a file outside the run dir's plan files: the requirement in the user's words, the relevant code paths, constraints from project rules and ADRs, and the output format in `roles/plan-partner.md`. It must not contain your draft, leanings or preferred option.
@@ -148,8 +170,8 @@ Verification is the host's own check that the code works: the project's tests (s
 
 Write `plan.md`:
 
-- **Plan**: goal, scope, out of scope, mode, interfaces, acceptance criteria, the files and sibling places each change touches, the split of work (§4.1): the task cards in their order, and what the host writes; verification commands. A plan without a card gives the reason; a small change alone is not one.
-- **Adoption record**: points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
+- **Plan**: goal, scope, out of scope, level, interfaces, acceptance criteria, the files and sibling places each change touches, the split of work (§4.1): the task cards in their order, and what the host writes; verification commands. A plan without a card gives the reason; a small change alone is not one.
+- **Adoption record** (full): points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
 - **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
 
 Show the user the plan summary and open decisions in one message, with the prototype when 3.3 applies. Sign-off is the only routine human step in lite mode. Record it under `## Sign-off` in `plan.md` (who, when, decisions taken, prototype changes the user asked for). Do not start work before sign-off.
@@ -179,7 +201,7 @@ Whoever writes the code tests it and fixes it.
   - the visible user interface: layout, styling, interaction. It follows the signed-off prototype; record any deliberate deviation and its reason in `plan.md`;
   - text for the user and rule texts;
   - what the worker's sandbox cannot do: installing dependencies, commits, merges, pushes, checks that need the network.
-- **Several cards:** split the plan into more than one card when it divides into parts with a fixed interface between them. They run one after another on the feature branch. Dispatch the next card after the previous one is checked and committed.
+- **Several cards** (full only, four at most): split the plan when it divides into parts with a fixed interface between them. They run one after another on the feature branch, each in a worker session of its own, and are checked once, together, after the last one. Dispatch the next card when the previous agent succeeded and its receipt starts with `STATUS: done`; do not check or commit in between. Otherwise deal with that card first.
 - While a worker runs, work on the host's own parts.
 
 ### 4.2 Task card
@@ -195,10 +217,10 @@ fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prom
 
 ### 4.3 Receipt
 
-On the worker's `watch` event:
+When the last card has ended, for all cards together:
 
-1. Copy its final message to `receipts/<n>-<slug>.md`; after a resume, to `receipts/<n>-<slug>-<attempt>.md`. It must name every command of the card's verification with its exit code, or the reason why it did not run.
-2. Read the worktree diff and check it against the card's acceptance criteria and sibling list.
+1. Copy each final message to `receipts/<n>-<slug>.md`; after a resume, to `receipts/<n>-<slug>-<attempt>.md`. It must name every command of the card's verification with its exit code, or the reason why it did not run.
+2. Read the worktree diff and check it against each card's acceptance criteria and sibling list.
 3. Verify the worktree (§2.3). The worker's claims are not evidence.
 4. A gap, a failure or a missing verification goes back to the worker (§4.4).
 5. Install dependencies, commit and push yourself. Workers stay inside their sandbox: they edit files in the worktree and run its checks.
@@ -207,7 +229,7 @@ On the worker's `watch` event:
 
 A finding in work that a card owns goes back to the worker that wrote it, whoever finds it: the receipt check, your own verification, an update from the base branch, a review, CI or the user. Do not fix it yourself, and do not give it to a subagent.
 
-1. Collect every open finding for that card first, so that one resume carries them all.
+1. Collect every open finding first and sort them by the card that owns the file or behavior, so that one resume per card carries them all. A finding between two cards goes to the card whose interface is not met. Resume the workers one after the other, each in its own session.
 2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Leave `--by` out when no registered task found it. An open receipt check of that card stays open until the card passes. When the receipt check is already `done`, register a new one (`--after <card-task>`).
 3. Write the correction to a file: each finding with its evidence (location, failing command, error text), the expected behavior, the guard it needs (§5), the verification to run, and what changed in the worktree since the worker's last receipt. Do not prescribe the code.
 4. Resume the worker, then check its receipt (§4.3):
@@ -223,7 +245,11 @@ A finding in work that a card owns goes back to the worker that wrote it, whoeve
 
 ## 5. Review
 
-Review is by config `review.role`, at most `review.max_cycles` cycles. Prefer a reviewer whose vendor differs from the one that wrote most of the diff: a second vendor catches what the author's vendor misses. A user may run only two vendors, or one; then same-vendor review is allowed. Say so in the review prompt's context and record it in `reviews/cycle-<c>.md` and the PR.
+Review is by config `review.role`, at most `review.max_cycles` cycles, and never more than two.
+
+Light: tell the reviewer in the prompt that only a `high` finding makes the verdict `needs_changes`. `medium` and `low` findings of a passed review are still fixed (§4.4) and verified (§2.3), without another review.
+
+Prefer a reviewer whose vendor differs from the one that wrote most of the diff: a second vendor catches what the author's vendor misses. A user may run only two vendors, or one; then same-vendor review is allowed. Say so in the review prompt's context and record it in `reviews/cycle-<c>.md` and the PR.
 
 Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
 

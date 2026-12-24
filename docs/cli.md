@@ -387,7 +387,7 @@ state, agent state and the workflow phase are computed from it.
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
 | `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
 | `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
-| `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?` | `fenrir mark` |
+| `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?`, `level?` | `fenrir mark` |
 
 Activity is the adapter's normalized view of the vendor stream (see
 [Agent adapters](#agent-adapters)): `kind` is `command`, `file_change`, `tool`
@@ -469,6 +469,12 @@ requirement's title, both for the tracking board; numbers are positive
 integers, deduplicated and sorted, and a blank title is exit 1. The latest
 mark that carries a title or issues replaces the earlier value.
 
+`--level light|full` records the level of the run
+([ADR 0010](decisions/0010-light-and-full-process.md)); a managed run gets it from
+`host start --level`. The latest record wins. `status` and the board show it. In a
+managed run, a different level than the recorded one is exit 1 until the user has
+answered a question after that record.
+
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and
 `--after <that review>` must be `done`.
@@ -530,8 +536,8 @@ inherits the context of the one before it
 ([ADR 0009](decisions/0009-managed-host.md)).
 
 ```sh
-fenrir host start --run example --branch feat/example --prompt-file requirement.md
-fenrir host start --run second --branch feat/second --prompt-file next.md --after-run example
+fenrir host start --run example --branch feat/example --prompt-file requirement.md --level light
+fenrir host start --run second --branch feat/second --prompt-file next.md --level full --after-run example
 fenrir host wait --run example --timeout 600
 fenrir host answer --run example --task signoff --file answer.md
 fenrir host check --run example
@@ -563,6 +569,30 @@ supervisor. The supervisor runs the host one turn at a time (`claude -p`, resume
 in the same session) and wakes it when an agent of the run exits, the user
 answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
+
+**Queued cards.** The host can queue work that follows on other work:
+
+```sh
+fenrir dispatch --role worker --branch feat/example --prompt-file card-1.md --run example --task card-1
+fenrir dispatch --role worker --branch feat/example --prompt-file card-2.md --run example --task card-2 --after card-1
+```
+
+`--after` names the last link so far: the task of the running agent, or the last
+queued task. The command checks what a dispatch checks and starts nothing; it is
+exit 1 in a run without an open managed host. `--resume` and `--attach-diff` work
+too. The prompt file is read when the entry starts.
+
+The supervisor starts the next entry when the agent before it succeeded and its
+final message starts with the line `STATUS: done`. The host is woken once, after the last
+one, with all results. If an agent fails, does not report `done` or cannot be
+started, the rest of the queue is dropped and the host is woken at once with the
+reason. The user's answers wait until then. After an interruption `resume`
+continues the chain; `stop` drops it.
+
+**New session after the sign-off.** In a run with a recorded level, the user's
+answer to the sign-off starts a new session of the host. It gets the rules, the
+requirement, the answer and the path of `plan.md` in the run directory; without that
+file the session stays the same. `host.turn_started` then has `fresh: true`.
 
 Each turn reads the configuration again, so a changed `model` or `effort` applies
 from the next turn. After a change of the model that turn probably has to read

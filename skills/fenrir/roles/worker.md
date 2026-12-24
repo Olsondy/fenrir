@@ -19,9 +19,10 @@ You implement one task card in its worktree. The card is the whole task: interfa
 
 ## Output
 
-Your final message is the receipt:
+Your final message is the receipt. It starts with exactly one status line: `done` when every acceptance criterion is met and every verification command that could run has passed, otherwise `blocked`. A command that your sandbox does not allow does not make it `blocked`; report it as "not run".
 
 ```markdown
+STATUS: done | blocked
 ## Result
 Each acceptance criterion: met / not met, and where.
 ## Changes
@@ -32,4 +33,4 @@ Each command of the card: the exact command, its exit code and its summary line,
 What you could not do and why, or "none".
 ```
 
-On a resumed session, first answer each finding of the correction: fixed and where, or not fixed and why. Then give a full receipt for the current state.
+On a resumed session, after the status line, first answer each finding of the correction: fixed and where, or not fixed and why. Then give a full receipt for the current state.
