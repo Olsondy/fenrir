@@ -1,0 +1,26 @@
+# The worker's share of a run
+
+Why the fenrir skill gives implementation to the worker by default and sends findings back to it (§4.1 and §4.4). This changes step 2 of lite mode in [ADR 0001](../decisions/0001-headless-multi-vendor-lite-mode.md), which left the frontend and small changes to the host.
+
+## The problem
+
+From [issue #62](https://github.com/Olsondy/fenrir/issues/62), over nine lite runs in a real project:
+
+- at most one task card per run, and none in two runs;
+- the worker ran 0 to 15 minutes, in runs of up to several hours;
+- the files it touched held at most about half of the changed lines of each pull request;
+- it was never resumed: the host made every fix after a review.
+
+The skill asked for this. It gave the host the frontend, small changes and every fix from review, and spoke of one card per dispatch. One reason was real: the Codex worker could not run most tests in its Windows sandbox. Since [issue #61](https://github.com/Olsondy/fenrir/issues/61) it runs the full test suite, type-check and build there ([docs/cli.md](../cli.md)).
+
+## What was decided
+
+- **Whoever writes the code tests it and fixes it.** The worker's session still holds the context of its code; the host would have to read it again.
+- **The host edits a card's files only where behavior does not change.** A limit in lines was rejected: three lines can be the critical logic. No limit at all was rejected too: a typo would cost a whole resume.
+- **The host takes over after two resumes for the same finding.** Asking the user every time would stop the run for something that the host can settle. A fresh worker would have to read everything again.
+- **The visible interface stays with the host.** It is adjusted against screenshots of the prototype, which a headless worker may not be able to see. The logic behind it goes to the worker.
+- **Cards run one after another.** Two agents cannot work in one worktree, so cards side by side need a branch, a worktree and a dependency install each, and the host has to join them. The checks before the merge and at the end of a run know only the run's own branch: a card branch that nobody joined would go unnoticed. That needs a change to the CLI first.
+
+## Why the CLI did not change
+
+A finished task can be set to `rework`, and `fenrir dispatch --resume` continues its agent. A resume must stay on its task, so a fix by the worker reopens the card's task instead of getting one of its own. A test in `cli/test/dispatch.test.ts` covers the whole sequence up to `fenrir mark merge`.

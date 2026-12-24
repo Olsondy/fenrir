@@ -1,6 +1,6 @@
 # ADR 0001: Vendor-neutral fenrir, starting with a headless "lite" mode
 
-- Status: accepted; run directory tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md); full mode dropped by [ADR 0004](0004-lite-and-board-no-full-mode.md)
+- Status: accepted; run directory tracking amended by [ADR 0003](0003-project-owns-run-directory-tracking.md); full mode dropped by [ADR 0004](0004-lite-and-board-no-full-mode.md); split of work between host and worker changed, see [note 0006](../notes/0006-worker-share.md)
 - Date: 2026-11-24
 
 ## Context
