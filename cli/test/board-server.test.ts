@@ -19,17 +19,20 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import { parse, stringify } from "yaml";
+import * as agy from "../src/adapters/agy.js";
+import * as boardConfig from "../src/board/config.js";
 import { readRoleConfig } from "../src/board/config.js";
 import { collectBoardSnapshot } from "../src/board/export.js";
 import type { TrackerSnapshot } from "../src/board/github.js";
 import { boardCsp } from "../src/board/page.js";
 import {
   type BoardServer,
+  type BoardServerOptions,
   BoardState,
   startBoardServer,
-  type TrackerSource,
 } from "../src/board/server.js";
 import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { BoardOverview, RunDetail } from "../src/board/types.js";
@@ -123,6 +126,7 @@ describe("board config", () => {
       effort: "high",
       efforts: EFFORT_LEVELS.claude,
       candidates: [],
+      listed: [],
       used: ["host-used"],
       locked_by_launch_args: false,
       effort_locked_by_launch_args: false,
@@ -339,30 +343,284 @@ describe("message route", () => {
 afterEach(async () => {
   await board?.close();
   board = undefined;
+  vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
 
 afterAll(async () => template.dispose());
 
-async function start(
-  extra: {
-    port?: number;
-    strictPort?: boolean;
-    keepaliveMs?: number;
-    tracker?: TrackerSource | null;
-    trackerPollMs?: number;
-    pollMs?: number;
-  } = {},
-) {
+async function start(extra: Partial<BoardServerOptions> = {}) {
   board = await startBoardServer({
     root,
     port: 0,
     strictPort: true,
     pollMs: within(0.005),
+    listModels: null,
     ...extra,
   });
   return board;
 }
+
+describe("board vendor model lists", () => {
+  async function configure(command = "agy") {
+    await writeFile(
+      join(root, ".fenrir/config.yaml"),
+      stringify({
+        agents: {
+          agy: { command, models: ["configured", "configured"] },
+          codex: { command: "unused-codex" },
+          claude: { command: "unused-claude" },
+        },
+        roles: {
+          planner: { kind: "agy", packet: "plan-partner" },
+          designer: { kind: "agy", packet: "worker" },
+          worker: { kind: "codex", packet: "worker" },
+          reviewer: { kind: "claude", packet: "reviewer" },
+        },
+        plan_partner: "planner",
+        review: { role: "reviewer", max_cycles: 1 },
+      }),
+    );
+  }
+
+  const overview = async (): Promise<BoardOverview> =>
+    JSON.parse((await get("/api/overview")).body);
+
+  it("keeps candidate, listed and used groups disjoint in their original order", async () => {
+    await configure();
+    const config = await readRoleConfig(
+      root,
+      new Map([
+        ["agy", ["listed-b", "used-b", "configured", "used-a", "used-b"]],
+      ]),
+      (kind) =>
+        kind === "agy"
+          ? ["listed-b", "configured", "listed-a", "listed-b"]
+          : [],
+    );
+    expect(config.roles[0]).toMatchObject({
+      candidates: ["configured"],
+      listed: ["listed-b", "listed-a"],
+      used: ["used-b", "used-a"],
+    });
+    expect(config.roles.find((role) => role.kind === "codex")?.listed).toEqual(
+      [],
+    );
+  });
+
+  it("answers overview and starts while a vendor never finishes", async () => {
+    await configure();
+    const listModels = vi.fn(() => new Promise<string[]>(() => {}));
+    await start({ listModels });
+    expect((await get("/api/overview")).status).toBe(200);
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    expect(listModels).toHaveBeenCalledExactlyOnceWith("agy", "agy");
+  });
+
+  it("pushes the completed list to an open page without waiting for a poll", async () => {
+    await configure();
+    let finish: (models: string[]) => void = () => {};
+    await start({
+      pollMs: within(0.9),
+      listModels: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const seen = await events("/api/events", (name, data) => {
+      if (name !== "overview") return false;
+      const config = (JSON.parse(data) as BoardOverview).roles_config;
+      if (config.roles[0]?.listed.length === 0) {
+        finish(["listed-b", "configured", "listed-a", "listed-b"]);
+        return false;
+      }
+      return config.roles[0]?.listed.join(",") === "listed-b,listed-a";
+    });
+    expect(seen.filter((entry) => entry.name === "overview")).toHaveLength(2);
+    expect((await overview()).roles_config.roles[1]?.listed).toEqual([
+      "listed-b",
+      "listed-a",
+    ]);
+  });
+
+  it("lists once per kind and command, resolves relative paths and ignores stale completions", async () => {
+    const firstCommand = join(".", "bin", "first");
+    const secondCommand = join(".", "bin", "second");
+    await configure(firstCommand);
+    let finishFirst: (models: string[]) => void = () => {};
+    const listModels = vi.fn((_kind, command: string) =>
+      command === join(root, "bin", "first")
+        ? new Promise<string[]>((resolve) => {
+            finishFirst = resolve;
+          })
+        : Promise.resolve(["second-model"]),
+    );
+    await start({ listModels, pollMs: within(0.001) });
+    expect(listModels).toHaveBeenCalledExactlyOnceWith(
+      "agy",
+      join(root, "bin", "first"),
+    );
+    await sleep(within(0.004));
+    expect(listModels).toHaveBeenCalledTimes(1);
+    await configure(secondCommand);
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "second-model",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    finishFirst(["stale-model"]);
+    await sleep(within(0.004));
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+      "second-model",
+    ]);
+    expect(listModels.mock.calls).toEqual([
+      ["agy", join(root, "bin", "first")],
+      ["agy", join(root, "bin", "second")],
+    ]);
+  });
+
+  it("uses the adapter by default with the project cwd", async () => {
+    await configure("./bin/vendor");
+    const listModels = vi.fn(async () => ["adapter-model"]);
+    const actual = agy.createAgyAdapter;
+    const factory = vi
+      .spyOn(agy, "createAgyAdapter")
+      .mockImplementation((command) => ({
+        ...actual(command),
+        listModels,
+      }));
+    const { listModels: _disabled, ...options } = {
+      root,
+      port: 0,
+      tracker: null,
+      listModels: null,
+    };
+    board = await startBoardServer(options);
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "adapter-model",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    expect(factory).toHaveBeenCalledWith(join(root, "bin", "vendor"));
+    expect(listModels).toHaveBeenCalledExactlyOnceWith(root);
+  });
+
+  it.each(["unused", "missing", "invalid", "disabled"])(
+    "does not list for %s configuration",
+    async (mode) => {
+      await configure();
+      if (mode === "missing") await rm(join(root, ".fenrir/config.yaml"));
+      if (mode === "invalid")
+        await writeFile(join(root, ".fenrir/config.yaml"), "roles: [");
+      if (mode === "unused") {
+        const path = join(root, ".fenrir/config.yaml");
+        const config = parse(await readFile(path, "utf8"));
+        delete config.roles.planner;
+        delete config.roles.designer;
+        config.plan_partner = "worker";
+        await writeFile(path, stringify(config));
+      }
+      const listModels = vi.fn(async () => ["unexpected"]);
+      await start({ listModels: mode === "disabled" ? null : listModels });
+      expect((await get("/api/overview")).status).toBe(200);
+      expect(listModels).not.toHaveBeenCalled();
+    },
+  );
+
+  it("warns once on failure and retries no earlier than ten minutes later", async () => {
+    await configure();
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const onWarning = vi.fn();
+    const listModels = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("listing unavailable"))
+      .mockResolvedValue(["recovered"]);
+    await start({ listModels, onWarning, pollMs: within(0.001) });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(1), {
+      timeout: within(0.3),
+    });
+    expect(onWarning.mock.calls[0]?.[0]).toContain("listing unavailable");
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    now += 10 * 60_000 - 1;
+    await sleep(within(0.004));
+    expect(listModels).toHaveBeenCalledTimes(1);
+    now += 1;
+    await vi.waitFor(
+      async () => {
+        expect((await overview()).roles_config.roles[0]?.listed).toEqual([
+          "recovered",
+        ]);
+      },
+      { timeout: within(0.3) },
+    );
+    expect(listModels).toHaveBeenCalledTimes(2);
+    expect(onWarning).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches synchronous listing errors and rejects invalid vendor output", async () => {
+    await configure();
+    const onWarning = vi.fn();
+    await start({
+      listModels: () => {
+        throw new Error("sync failure");
+      },
+      onWarning,
+    });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(1), {
+      timeout: within(0.3),
+    });
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+    await board?.close();
+    await start({ listModels: async () => ["-invalid"], onWarning });
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalledTimes(2), {
+      timeout: within(0.3),
+    });
+    expect((await overview()).roles_config.roles[0]?.listed).toEqual([]);
+  });
+
+  it("starts no vendor CLI for a static export", async () => {
+    await configure();
+    const factory = vi.spyOn(agy, "createAgyAdapter").mockImplementation(() => {
+      throw new Error("Static exports must not start a vendor CLI.");
+    });
+    const snapshot = await collectBoardSnapshot({ root, tracker: null });
+    expect(snapshot.overview.roles_config.roles[0]?.listed).toEqual([]);
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it.each(["resolve", "reject"])(
+    "ignores a listing that %ss after close",
+    async (outcome) => {
+      await configure();
+      let finish: () => void = () => {};
+      const onWarning = vi.fn();
+      await start({
+        onWarning,
+        listModels: () =>
+          new Promise<string[]>((resolve, reject) => {
+            finish = () =>
+              outcome === "resolve"
+                ? resolve(["late"])
+                : reject(new Error("late"));
+          }),
+      });
+      await board?.close();
+      board = undefined;
+      const reads = vi.spyOn(boardConfig, "readRoleConfig");
+      finish();
+      await sleep(within(0.001));
+      expect(reads).not.toHaveBeenCalled();
+      expect(onWarning).not.toHaveBeenCalled();
+    },
+  );
+});
 
 function get(path: string, options: { method?: string; host?: string } = {}) {
   const server = board as BoardServer;

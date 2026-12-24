@@ -334,7 +334,9 @@ export interface BoardRoleEntry {
   effort_locked_by_launch_args: boolean;
   /** `agents.<kind>.models` in config order. */
   candidates: string[];
-  /** Models this project's runs used for this kind, newest first, minus the candidates. */
+  /** Vendor-listed models in CLI order, minus the candidates. */
+  listed: string[];
+  /** Models this project's runs used for this kind, newest first, minus candidates and listed. */
   used: string[];
   /** The role sets its model in launch_args, so the board does not change it. */
   locked_by_launch_args: boolean;

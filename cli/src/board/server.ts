@@ -6,12 +6,17 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
+import { z } from "zod";
+import { createAgyAdapter, getAdapter } from "../adapters/index.js";
 import {
+  type AgentKind,
   ConfigEditError,
   type ConfigTarget,
   editConfig,
 } from "../config/index.js";
+import { modelNameSchema } from "../config/schema.js";
+import { isRelativeCommandPath } from "../run/paths.js";
 import { currentRun, isValidId, validateId } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
@@ -72,6 +77,8 @@ export interface BoardServerOptions {
   tracker?: TrackerSource | null;
   /** Interval between tracker polls while a page is connected; default 30 s. */
   trackerPollMs?: number;
+  /** Vendor model source; default: the adapter. `null` disables listing. */
+  listModels?: ((kind: AgentKind, command: string) => Promise<string[]>) | null;
 }
 
 export interface BoardServer {
@@ -152,6 +159,10 @@ export class BoardState {
   constructor(
     private readonly root: string,
     private readonly warn: (message: string) => void,
+    private readonly listedModels?: (
+      kind: AgentKind,
+      command: string,
+    ) => readonly string[],
   ) {}
 
   /** Refresh every run; returns the ids whose detail changed and whether the overview did. */
@@ -203,6 +214,7 @@ export class BoardState {
         [...this.runs.values()].flatMap((run) => run.detail.lanes),
         [...this.runs.values()].flatMap((run) => run.snapshot.events),
       ),
+      this.listedModels,
     );
     return { runs: changed, overview: this.refreshOverview() };
   }
@@ -344,11 +356,70 @@ export async function startBoardServer(
     warned.add(message);
     options.onWarning?.(message);
   };
-  const state = new BoardState(options.root, warn);
-  await state.poll();
+  let stopped = false;
+  const listings = new Map<
+    string,
+    { models: string[]; pending: boolean; retryAt: number }
+  >();
+  const listModels =
+    options.listModels === undefined
+      ? (_kind: AgentKind, command: string) =>
+          createAgyAdapter(command).listModels?.(options.root) ??
+          Promise.resolve([])
+      : options.listModels;
+  const listedModels = (
+    kind: AgentKind,
+    configuredCommand: string,
+  ): string[] => {
+    if (stopped || !listModels || !getAdapter(kind).listModels) return [];
+    const command = isRelativeCommandPath(configuredCommand)
+      ? resolve(options.root, configuredCommand)
+      : configuredCommand;
+    const key = JSON.stringify([kind, command]);
+    let listing = listings.get(key);
+    if (!listing) {
+      listing = { models: [], pending: false, retryAt: 0 };
+      listings.set(key, listing);
+    }
+    if (!listing.pending && Date.now() >= listing.retryAt) {
+      listing.pending = true;
+      const current = listing;
+      // Do not await the vendor: neither startup nor a board poll depends on it.
+      void Promise.resolve()
+        .then(() => (stopped ? [] : listModels(kind, command)))
+        .then((models) => z.array(modelNameSchema).parse(models))
+        .then(
+          (models) => {
+            if (stopped) return;
+            current.models = [...new Set(models)];
+            current.pending = false;
+            current.retryAt = Infinity;
+          },
+          (cause: unknown) => {
+            if (stopped) return;
+            current.models = [];
+            current.pending = false;
+            current.retryAt = Date.now() + 10 * 60_000;
+            warn(
+              `Cannot list models for ${kind} (${command}): ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+          },
+        )
+        .then(() => {
+          if (!stopped) return refresh();
+        })
+        .catch((cause: unknown) => {
+          if (!stopped)
+            warn(
+              `Model list refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+        });
+    }
+    return listing.models;
+  };
+  const state = new BoardState(options.root, warn, listedModels);
   const clients = new Set<Client>();
   let writeChain: Promise<void> = Promise.resolve();
-  let stopped = false;
   const writeToken = randomBytes(32).toString("hex");
   const page = renderBoardPage({ writeToken });
   let port = 0;
@@ -451,7 +522,9 @@ export async function startBoardServer(
 
   /** Re-read the project and push what changed to every open page. */
   const refresh = async (): Promise<void> => {
+    if (stopped) return;
     const changed = await state.poll();
+    if (stopped) return;
     for (const client of clients) {
       if (changed.overview)
         event(client, "overview", JSON.stringify(state.overview));
@@ -681,6 +754,7 @@ export async function startBoardServer(
     trackerTimer = setTimeout(trackerTick, 0);
   };
 
+  await state.poll();
   const server = createServer(handle);
   try {
     port = await listen(server, options.port ?? defaultBoardPort);

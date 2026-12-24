@@ -1,3 +1,4 @@
+import { modelNameSchema } from "../config/schema.js";
 import type { TokenUsage } from "../events/schema.js";
 import { sumUsage } from "../events/usage.js";
 import {
@@ -12,6 +13,7 @@ import {
   nonEmpty,
   parseJsonRecord,
   type RecordValue,
+  readModelList,
   readVersion,
   record,
   requireSessionId,
@@ -27,6 +29,17 @@ import type {
   AgentInvocation,
   StreamParserOptions,
 } from "./types.js";
+
+export function parseAgyModels(output: string): string[] {
+  const models = new Set<string>();
+  for (const line of output.split(/\r?\n/)) {
+    const tab = line.indexOf("\t");
+    if (tab < 0) continue;
+    const parsed = modelNameSchema.safeParse(line.slice(0, tab));
+    if (parsed.success) models.add(parsed.data);
+  }
+  return [...models];
+}
 
 /** agy's input excludes cache reads; fenrir's input includes them. */
 function agyCounts(raw: RecordValue): TokenUsage {
@@ -225,6 +238,8 @@ export function createAgyAdapter(command = "agy"): Adapter {
       };
     },
     version: () => readVersion(command),
+    listModels: async (cwd) =>
+      parseAgyModels(await readModelList(command, cwd)),
   };
   return adapter;
 }

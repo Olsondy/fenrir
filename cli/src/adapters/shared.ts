@@ -102,6 +102,26 @@ export async function readVersion(command: string): Promise<string> {
   return version;
 }
 
+/** A bounded, non-interactive vendor model listing. */
+export async function readModelList(
+  command: string,
+  cwd: string,
+): Promise<string> {
+  const [file = command, ...args] = await resolveCommand([command, "models"]);
+  const execution = execute(file, args, {
+    cwd,
+    timeout: 15_000,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
+    encoding: "utf8",
+    shell: false,
+  });
+  execution.child.stdin?.end();
+  const { stdout } = await execution;
+  return stdout;
+}
+
 export function requireSessionId(sessionId: string): void {
   if (!sessionId.trim() || sessionId.startsWith("-")) {
     throw new Error(

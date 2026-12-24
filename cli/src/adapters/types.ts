@@ -79,4 +79,6 @@ export interface Adapter {
   /** A fresh parser per agent attempt; parsers may buffer across lines. */
   createActivityParser(): ActivityParser;
   version(): Promise<string>;
+  /** Models offered by the vendor CLI; rejects when the command fails. */
+  listModels?(cwd: string): Promise<string[]>;
 }

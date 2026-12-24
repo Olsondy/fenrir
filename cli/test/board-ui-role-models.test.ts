@@ -19,6 +19,7 @@ const entry = (over: Partial<BoardRoleEntry> = {}): BoardRoleEntry => ({
   efforts: [],
   effort_locked_by_launch_args: false,
   candidates: [],
+  listed: [],
   used: [],
   locked_by_launch_args: false,
   ...over,

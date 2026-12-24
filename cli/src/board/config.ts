@@ -50,6 +50,10 @@ export function usedModels(
 export async function readRoleConfig(
   root: string,
   usedModels: ReadonlyMap<AgentKind, readonly string[]>,
+  listedModels: (
+    kind: AgentKind,
+    command: string,
+  ) => readonly string[] = () => [],
 ): Promise<BoardRoleConfig> {
   let found: { path: string; legacy: boolean };
   try {
@@ -130,8 +134,13 @@ export async function readRoleConfig(
     },
   ): BoardRoleEntry => {
     const candidates = [...new Set(parsed.data.agents[role.kind].models)];
+    const listed = [
+      ...new Set(
+        listedModels(role.kind, parsed.data.agents[role.kind].command),
+      ),
+    ].filter((model) => !candidates.includes(model));
     const used = [...new Set(usedModels.get(role.kind) ?? [])].filter(
-      (model) => !candidates.includes(model),
+      (model) => !candidates.includes(model) && !listed.includes(model),
     );
     const modelEffort = effortInModel(
       role.kind,
@@ -153,6 +162,7 @@ export async function readRoleConfig(
         effortInArgs(role.kind, role.launch_args) !== undefined ||
         modelEffort !== null,
       candidates,
+      listed,
       used,
       locked_by_launch_args: setsModel(role.kind, role.launch_args),
     };
