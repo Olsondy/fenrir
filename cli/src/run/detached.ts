@@ -13,7 +13,7 @@ export interface StartReport {
 export async function startDetached(
   module: URL,
   message: object,
-  options: { cwd: string; label: string },
+  options: { cwd: string; label: string; timeoutMs?: number },
 ): Promise<void> {
   const source = module.pathname.endsWith(".ts");
   const child = fork(module, [], {
@@ -28,9 +28,11 @@ export async function startDetached(
       const timer = setTimeout(
         () =>
           reject(
-            new Error(`${options.label} did not start within 10 seconds.`),
+            new Error(
+              `${options.label} did not start within ${(options.timeoutMs ?? 10_000) / 1000} seconds.`,
+            ),
           ),
-        10_000,
+        options.timeoutMs ?? 10_000,
       );
       const cleanup = () => clearTimeout(timer);
       child.once("error", (error) => {
@@ -57,7 +59,7 @@ export async function startDetached(
       });
     });
   } catch (error) {
-    child.kill();
+    child.kill("SIGKILL");
     throw error;
   } finally {
     if (child.connected) child.disconnect();

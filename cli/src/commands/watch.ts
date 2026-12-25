@@ -4,7 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { appendEvent } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { isManaged } from "../host/state.js";
-import { processExists } from "../run/process.js";
+import { AgentLiveness } from "../run/process.js";
 import { selectRun } from "../run/select.js";
 import {
   projectPaths,
@@ -58,9 +58,7 @@ export async function watchRun(
   }
   const deadline =
     seconds === undefined ? Infinity : performance.now() + seconds * 1000;
-  // Older run records have no monitor pid. Give their monitor time to commit
-  // completion after the vendor process disappears before recovering the record.
-  const missingSince = new Map<string, number>();
+  const liveness = new AgentLiveness();
   // The event log is for observation; run.json stays authoritative, so a
   // failed event write is reported but never changes the watch result.
   const failures: string[] = [];
@@ -95,21 +93,7 @@ export async function watchRun(
         checkDeadline();
         for (const agent of run.agents) {
           if (agent.status !== "running") continue;
-          if (agent.pid !== null && processExists(agent.pid)) {
-            missingSince.delete(agent.name);
-            continue;
-          }
-          if (agent.monitor_pid && processExists(agent.monitor_pid)) continue;
-          if (!agent.monitor_pid) {
-            if (
-              agent.pid === null &&
-              Date.now() - Date.parse(agent.started_at) < 10_000
-            )
-              continue;
-            const since = missingSince.get(agent.name) ?? performance.now();
-            missingSince.set(agent.name, since);
-            if (performance.now() - since < 1000) continue;
-          }
+          if (liveness.isRunning(agent)) continue;
           // A non-parent watcher cannot recover the actual exit code. Fail closed
           // rather than inferring success from a partial or interleaved log.
           await writeFile(

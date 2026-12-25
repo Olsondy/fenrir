@@ -572,6 +572,9 @@ in the same session) and wakes it when an agent of the run exits, the user
 answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
 
+`start` and `resume` also make sure that the project has a running
+[board](#automatic-start) and print its address.
+
 **Queued cards.** The host can queue work that follows on other work:
 
 ```sh
@@ -683,13 +686,51 @@ fenrir board --run example --port 4400
 fenrir board --spec 42
 fenrir board --out board.html
 fenrir board --out board.html --run example
+fenrir board --stop
 ```
 
 `board` serves a page of this project's runs on `127.0.0.1` and
 prints its URL (with `#run=<id>` when `--run` is given). It runs until
-interrupted (Ctrl+C) and needs no configuration: it works in any Git
-repository, from the main checkout, a linked worktree or a subdirectory, and
-shows an empty state when there are no runs.
+interrupted (Ctrl+C) or ended with `--stop`, and needs no configuration: it
+works in any Git repository, from the main checkout, a linked worktree or a
+subdirectory, and shows an empty state when there are no runs.
+
+A project has one board. When it already runs, `board` prints its address and
+exits; `--port` with another port is then exit 1. `--stop` ends the project's
+board, however it was started, and is exit 0 also when none runs.
+
+### Automatic start
+
+`fenrir host start` and `fenrir host resume` start the project's board in the
+background when none runs, open it once in the browser, and print its address.
+When a board already runs, also one started by hand or on another port, they only
+print the address. To turn this off:
+
+```yaml
+board:
+  auto_start: false
+```
+
+- **Port:** 4317, or a free one when it is taken.
+- **End:** a board started this way ends after 30 minutes in which no board page
+  is open and the project has no open run. A run with a managed host is open
+  until the host is closed or stopped, also while it waits for the user. Any
+  other run is open while an agent of it runs and for 30 minutes after its last
+  event. A board started by hand runs until it is ended.
+- **After an update of fenrir:** a board keeps the code it was started with. The
+  next `host start`, `host resume` or `fenrir board` replaces an automatically
+  started board of another version. For one started by hand they only say that it
+  should be restarted.
+- **Failure:** a board that cannot start does not affect the run; the command
+  prints one line with the reason.
+- **Not started:** when `CI` is set (other than `0` or `false`), in an SSH
+  session, on Linux without a graphical session, or with
+  `FENRIR_BOARD_AUTO_START=0`.
+- **Files:** `fenrir-board.json` (process and port) and `fenrir-board.log`
+  (warnings of the last automatically started board) are in the repository's Git
+  directory, not in the working tree.
+- **Older boards:** a board started by a fenrir without this feature is not
+  recognized. End it by hand; until then a second board runs on another port.
 
 The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state, and its cost once reported. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
 
@@ -870,7 +911,8 @@ A run or spec named by `--run`, `--spec` or the page address (`#run=<id>`,
 disappeared is replaced. The language selector lists the languages the page
 ships; the server sends messages as codes, so they follow it.
 
-HTTP API (JSON unless noted): `GET /api/overview` (runs, specs, unfiled
+HTTP API (JSON unless noted): `GET /api/board` (which board this is: `app`, `id`,
+`pid`, `root`, `build`, and `started_by`, `auto` or `user`); `GET /api/overview` (runs, specs, unfiled
 issues, tracker state, and `tracking`: requirement cards in the columns
 `todo`, `plan`, `build`, `review`, `ship` and `done` with counts; a run's
 issues are those it recorded, else the issues whose closing PR comes from one
@@ -952,6 +994,8 @@ agents:
   - **Codex** has `--effort` in 0.180.0; whether older versions have it was not
     checked.
 - `host` is optional and turns on the [managed host](#managed-host).
+- `board.auto_start` is `true` by default, also without a `board` section. `false`
+  turns off the [automatic start](#automatic-start) of the board.
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
   be an integer from 1 to 2, as specified for lite mode in ADR 0001.
 - `verification` maps command names to non-empty shell command strings or

@@ -179,6 +179,7 @@ program.addCommand(
 
 program
   .command("board")
+  .option("--stop", "Stop this project's board")
   .description(
     "Serve a local board of runs and tickets, or write it to a static file; can set the model and effort of roles and the managed host",
   )
@@ -193,13 +194,24 @@ program
     "Write the board with its data to one static HTML file instead of serving it",
   )
   .action(async (options) => {
+    if (options.stop) {
+      const result = await board(options);
+      if ("message" in result) console.log(result.message);
+      return;
+    }
     if (options.out !== undefined) {
       const { path } = await exportBoard(options);
       console.log(path);
       return;
     }
-    const { server, url } = await board(options);
+    const result = await board(options);
+    if ("message" in result) {
+      console.log(result.message);
+      return;
+    }
+    const { server, url } = result;
     console.log(url);
+    if (!server) return;
     const stop = () => {
       void server.close().then(() => process.exit(0));
     };

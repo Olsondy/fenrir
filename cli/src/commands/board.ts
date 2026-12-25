@@ -2,6 +2,12 @@ import { stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { collectBoardSnapshot, writeBoardExport } from "../board/export.js";
 import { GitHubTracker } from "../board/github.js";
+import {
+  boardBuild,
+  endBoard,
+  findBoard,
+  withBoardLock,
+} from "../board/identity.js";
 import { renderBoardPage } from "../board/page.js";
 import {
   type BoardServer,
@@ -12,6 +18,7 @@ import type { BoardStart } from "../board/types.js";
 import { projectPaths, validateId } from "../run/store.js";
 
 export interface BoardOptions {
+  stop?: boolean;
   run?: string;
   /** GitHub issue number of a spec to open first. */
   spec?: string;
@@ -52,24 +59,67 @@ export async function board(
   options: BoardOptions,
   cwd = process.cwd(),
   onWarning: (message: string) => void = (message) => console.error(message),
-): Promise<{ server: BoardServer; url: string }> {
+): Promise<{ server?: BoardServer; url: string } | { message: string }> {
+  if (
+    options.stop &&
+    [options.run, options.spec, options.port, options.out].some(
+      (value) => value !== undefined,
+    )
+  ) {
+    throw new Error(
+      "--stop cannot be combined with --run, --spec, --port or --out.",
+    );
+  }
   if (options.out !== undefined) {
     throw new Error("--out writes a file; use exportBoard for it.");
   }
   startOf(options);
   const port = options.port === undefined ? undefined : parsePort(options.port);
-  const { root } = await projectPaths(cwd);
-  const server = await startBoardServer({
-    root,
-    ...(port === undefined ? {} : { port, strictPort: true }),
-    onWarning,
+  const { root, commonDir } = await projectPaths(cwd);
+  return withBoardLock(commonDir, async () => {
+    const running = await findBoard(root, commonDir);
+    if (options.stop) {
+      if (!running) return { message: "No board is running for this project." };
+      await endBoard(root, commonDir, running);
+      return { message: `Stopped the board at ${running.url}.` };
+    }
+    const build = await boardBuild();
+    if (running && port !== undefined && port !== 0 && port !== running.port) {
+      throw new Error(
+        `The board is already running at ${running.url}. Use fenrir board --stop before choosing another port.`,
+      );
+    }
+    let server: BoardServer | undefined;
+    let address = running?.url;
+    if (
+      !running ||
+      (running.build !== build && running.started_by === "auto")
+    ) {
+      if (running) await endBoard(root, commonDir, running);
+      server = await startBoardServer({
+        root,
+        build,
+        ...(port === undefined
+          ? running
+            ? { port: running.port }
+            : {}
+          : { port, strictPort: true }),
+        onWarning,
+      });
+      address = server.url;
+    } else if (running.build !== build) {
+      onWarning(
+        "The board runs another version of fenrir and should be restarted.",
+      );
+    }
+    if (!address) throw new Error("The board has no listening address.");
+    const url = options.run
+      ? `${address}#run=${encodeURIComponent(options.run)}`
+      : options.spec
+        ? `${address}#spec=${options.spec}`
+        : address;
+    return { ...(server ? { server } : {}), url };
   });
-  const url = options.run
-    ? `${server.url}#run=${encodeURIComponent(options.run)}`
-    : options.spec
-      ? `${server.url}#spec=${options.spec}`
-      : server.url;
-  return { server, url };
 }
 
 /** What a path names: a directory, something else, or nothing. */
@@ -93,6 +143,7 @@ export async function exportBoard(
   onWarning: (message: string) => void = (message) => console.error(message),
   deps: { tracker?: TrackerSource | null } = {},
 ): Promise<{ path: string }> {
+  if (options.stop) throw new Error("--stop cannot be combined with --out.");
   if (options.out !== undefined && options.port !== undefined) {
     throw new Error("Pass --out or --port, not both.");
   }

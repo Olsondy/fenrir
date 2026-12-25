@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createServer,
   type IncomingMessage,
@@ -17,9 +17,17 @@ import {
 } from "../config/index.js";
 import { modelNameSchema } from "../config/schema.js";
 import { isRelativeCommandPath } from "../run/paths.js";
-import { currentRun, isValidId, validateId } from "../run/store.js";
+import {
+  atomicWrite,
+  currentRun,
+  isValidId,
+  projectPaths,
+  validateId,
+} from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
+import { boardBuild, boardRecordPath, removeBoardRecord } from "./identity.js";
+import { BoardIdle } from "./idle.js";
 import { readMessage } from "./message.js";
 import { buildRunDetail, replayLog, sortRunSummaries } from "./model.js";
 import { boardCsp, renderBoardPage } from "./page.js";
@@ -63,6 +71,10 @@ const loadingTracker: TrackerStatus = {
 export const defaultBoardPort = 4317;
 
 export interface BoardServerOptions {
+  startedBy?: "auto" | "user";
+  build?: string;
+  idleMs?: number;
+  onIdle?: () => void;
   /** Main checkout. */
   root: string;
   /** Preferred port; default 4317. */
@@ -348,6 +360,16 @@ function listen(server: Server, port: number): Promise<number> {
 export async function startBoardServer(
   options: BoardServerOptions,
 ): Promise<BoardServer> {
+  const { root, commonDir } = await projectPaths(options.root);
+  const identity = {
+    app: "fenrir-board",
+    id: randomUUID(),
+    pid: process.pid,
+    root,
+    build: options.build ?? (await boardBuild()),
+    started_by: options.startedBy ?? "user",
+  };
+  const idle = new BoardIdle(options.root, options.idleMs);
   const pollMs = options.pollMs ?? 1000;
   const keepaliveMs = options.keepaliveMs ?? 15_000;
   const warned = new Set<string>();
@@ -485,6 +507,9 @@ export async function startBoardServer(
     }
     if (url.pathname === "/api/overview") {
       return send(res, 200, JSON.stringify(state.overview), head);
+    }
+    if (url.pathname === "/api/board") {
+      return send(res, 200, JSON.stringify(identity), head);
     }
     if (url.pathname === "/api/events") {
       return stream(
@@ -695,6 +720,7 @@ export async function startBoardServer(
     if (head) return res.end();
     const client: Client = { res, run: selected, spec: specSelected };
     clients.add(client);
+    idle.pageConnected();
     wakeTracker();
     const drop = () => clients.delete(client);
     req.on("close", drop);
@@ -768,6 +794,18 @@ export async function startBoardServer(
     port = await listen(server, 0);
   }
 
+  try {
+    await atomicWrite(
+      boardRecordPath(commonDir),
+      JSON.stringify({ id: identity.id, pid: identity.pid, port }),
+    );
+  } catch (cause) {
+    stopped = true;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw cause;
+  }
+
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     try {
@@ -777,6 +815,19 @@ export async function startBoardServer(
         `Board refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }
+    try {
+      if (
+        identity.started_by === "auto" &&
+        (await idle.expired(clients.size))
+      ) {
+        await close();
+        options.onIdle?.();
+      }
+    } catch (cause) {
+      warn(
+        `Board idle check failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
     if (!stopped) timer = setTimeout(tick, pollMs);
   };
   timer = setTimeout(tick, pollMs);
@@ -784,18 +835,29 @@ export async function startBoardServer(
     for (const client of clients) write(client, ": keepalive\n\n");
   }, keepaliveMs);
 
-  return {
-    url: `http://127.0.0.1:${port}/`,
-    port,
-    close: async () => {
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closing ??= (async () => {
       stopped = true;
       clearTimeout(timer);
       clearTimeout(trackerTimer);
       clearInterval(keepalive);
       for (const client of clients) client.res.end();
       clients.clear();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
+      try {
+        // Keep answering identity requests until record cleanup finishes. A
+        // starter can only replace us once no delayed removal can delete it.
+        await removeBoardRecord(commonDir, identity.id);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    })();
+    return closing;
+  };
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    port,
+    close,
   };
 }
