@@ -534,17 +534,20 @@ existing data, configuration or commands change. After the host's check,
 docs, text, style and test changes go straight to CI. Other code changes get one
 review alongside CI. Code changed to resolve a merge conflict is reviewed again.
 
-The host can send back one correction automatically across its checks and
-review. A finding needs a user scenario that shows a wrong result in normal
-use, data loss, a hang, a security problem or a missed acceptance criterion.
-A failing required check also goes back.
-List other findings in the PR with their scenario or note that they have none.
-
 At `full` and without a recorded level, the host and a partner write
-independent plans, the user signs off and the host can use up to four cards.
+independent plans. The partner reviews the merged plan once, the user signs off
+with its findings at hand, and the host can use up to four cards.
+
+At both levels, a new or changed user interface that needs sign-off gets two
+prototypes, one from the host and one from the partner. The user picks one or
+asks for parts of both. One rule, in §4.4 of the skill, decides which findings
+go back to the worker; the PR lists the others. At `lite`, the host can send
+back one correction automatically across its checks and review.
+
 Both levels run affected tests locally and the full suite in CI. Without CI
 the host runs the suite before merge. The user agrees to every merge. See the
-[skill](../skills/fenrir/SKILL.md) and [ADR 0012](decisions/0012-lite-and-full.md).
+[skill](../skills/fenrir/SKILL.md), [ADR 0012](decisions/0012-lite-and-full.md)
+and [ADR 0013](decisions/0013-more-work-for-the-plan-partner.md).
 
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and

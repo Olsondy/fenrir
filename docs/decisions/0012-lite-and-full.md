@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-25
+- Amended by: [ADR 0013](0013-more-work-for-the-plan-partner.md) (prototypes by the plan partner, findings at `full`)
 - Amends: [ADR 0010](0010-light-and-full-process.md) (level names and lite process)
 - Issues: [#99](https://github.com/Olsondy/fenrir/issues/99), [#92](https://github.com/Olsondy/fenrir/issues/92)
 

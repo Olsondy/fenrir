@@ -50,12 +50,12 @@ Every run has a level. Recommend **full** when any of these holds, **lite** othe
 
 | | Lite | Full |
 |---|---|---|
-| Plan (§3) | short host plan and sign-off only when §3 requires them | two independent plans, merged and signed off |
+| Plan (§3) | short host plan and sign-off only when §3 requires them | two independent plans, merged, reviewed by the plan partner and signed off |
 | Task cards (§4) | one, checked once after handover | four at most, checked together |
 | Review (§5) | one alongside CI for code changes beyond docs, text, styles or tests | at most two cycles before CI |
 | Ship (§6) | pull request, CI, user agrees to merge | pull request, CI, user agrees to merge |
 
-New UI gets a prototype (§3.3). Get the user's agreement before every merge.
+New UI gets two prototypes, one from you and one from the plan partner (§3.3). Get the user's agreement before every merge.
 
 - Name the recommended level and the reason to the user in one sentence. The user decides.
 - Record the choice with the first phase using `--level <lite|full>`. In a managed run the front has recorded it.
@@ -75,7 +75,8 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
   plan-host.md                   # 3.1
   plan-partner.md                # 3.1 (copied from the partner's final message)
   plan.md                        # 3.2 plan + sign-off (+ adoption record at full)
-  prototype/                     # 3.3 UI prototype (requirements with a user interface)
+  plan-review.md                 # 3.2 partner's findings on plan.md + host disposition (full)
+  prototype/                     # 3.3 host.html, partner.html, final.html (requirements with a user interface)
   cards/<n>-<slug>.md            # 4.2 task cards
   receipts/<n>-<slug>.md         # 4.3 worker final messages
   reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
@@ -111,7 +112,7 @@ What to record:
 - Mark each phase you use: `plan` before planning, `signoff` when you show the plan, `build` before dispatching the card, `review` before dispatching a reviewer, `ci` when the PR opens or the local full-suite check starts, and `merge` before merging, subject to §6. Skip the phases you do not use.
 - On the first phase, name the requirement for the board: `--title <text>` (in the user's language), and `--issue <n>` for each GitHub issue the run works on, when there is one.
 - Register a task before work on it starts: `add <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
-  - Register sign-off (user) only when §3 requires it. Register the UI prototype (host) when §3.3 applies. At `full`, register the partner plan and the plan merge when you mark `plan`.
+  - Register sign-off (user) only when §3 requires it. When §3.3 applies, register both prototypes: `prototype-host` (host) and `prototype-partner` (the plan partner's role). At `full`, register the partner plan, the plan merge and the partner's review of the merged plan (`plan-review`, the plan partner's role) when you mark `plan`. Sign-off comes `--after` all of these.
   - With `mark build`, register the card or cards, their receipt checks and any work the host owns. Wait for sign-off if required. At `full`, register the first review too.
   - At `lite`, register CI and, when needed, review after the receipt check and any host work. Start them in the same turn (§5). With no CI, register the local full-suite check in its place. At `full`, register CI or the local full-suite check after the passing review.
   - Register the merge task after verification and any review or corrections are complete. Use `--after` for CI or the local check and for the review when there was one.
@@ -120,7 +121,8 @@ What to record:
 - Update status with `set <task> <status>`:
   - your own or the user's task: `running` when it starts, `done` when it is finished;
   - an agent's task, after you check its output (the CLI sets `checking` when the agent exits): `done`, or `rework` with `--note` and, when a registered task found the problem, `--by <that task>`. A `done` card goes to `rework` the same way when a problem is found later;
-  - a review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
+  - `plan-review` and `prototype-partner`: `done` with `--ref` once the output is saved and checked, or `dropped` with `--note` when the run goes on without it. Never give them `--verdict` or `rework`: those count for the code review and the send-back limit;
+  - a code review task, once you have read the reviewer's verdict: `done --verdict passed`, or `done --verdict needs_changes` with `--note` saying what must change and who fixes it;
   - while you wait for the user: `waiting-user` with `--note` stating the decision needed, the options and your recommendation, so it can be answered from the board alone; when the user answers, `done` with `--note` giving the answer;
   - `failed` or `dropped` with `--note` giving the reason.
 - Pass `--ref <file>` to point at the evidence: plan, prototype, card, receipt, review.
@@ -159,7 +161,7 @@ At `lite`, write a short plan and ask for sign-off only when at least one of the
 - The ticket does not say what counts as done.
 - Existing data, configuration or commands change.
 
-Otherwise, write the card, mark `build` and dispatch it at once. Skip the plan and sign-off task. Do not ask the plan partner for an independent plan at `lite`.
+Otherwise, write the card, mark `build` and dispatch it at once. Skip the plan and sign-off task. At `lite`, the plan partner only makes a prototype, and only when §3.3 applies.
 
 At `full`, start with §3.1 and get the user's sign-off before building.
 
@@ -183,19 +185,31 @@ Write `plan.md`:
 - **Adoption record** (full): points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
 - **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
 
-When sign-off is required, show the plan summary and open decisions in one message. Include the prototype when §3.3 applies. Record the user's answer under `## Sign-off` in `plan.md` before starting the build.
+At `full`, the plan partner then reviews `plan.md` once, before any prototype and before you ask for sign-off:
 
-### 3.3 UI prototype
+1. Write its prompt: the job (`plan review`), the requirement in the user's words, the whole `plan.md`, the relevant code paths, and the output format in `roles/plan-partner.md`. Dispatch it as in §3.1 with its own task and without `--resume`.
+2. Copy the final message to `plan-review.md` and add a `## Disposition` section: for each finding, adopted (what changed in `plan.md`) or rejected (reason, with evidence). Check a finding against the code before you decide. Changes to the plan do not start another review.
+3. In the sign-off message, give every finding with what you did about it, and the reason for each rejected one. If there were none, say so.
 
-Build a prototype when the requirement adds or changes a user interface, and show it together with the plan. At `lite`, build one only when §3 requires sign-off; a new or clearly rearranged screen does.
+When sign-off is required, show the plan summary and open decisions in one message. Include both prototypes when §3.3 applies. Record the user's answer under `## Sign-off` in `plan.md` before starting the build.
 
-- Build it yourself before implementation. At `full`, merge the plans first.
-- One self-contained static file in `prototype/` (for example `prototype/index.html`): no build step, no network requests, opens directly in a browser.
+### 3.3 UI prototypes
+
+Prototypes are due when the requirement adds or changes a user interface; at `lite`, only when §3 requires sign-off, which a new or clearly rearranged screen does. You and the plan partner each make one, independently and before implementation, and the user sees both together with the plan. At `full`, finish the plan and its review first.
+
+- **Dispatch the partner first**, as in §3.1, with its own task and without `--resume`; then make yours while it runs. Its prompt names the job (`prototype`) and gives the requirement, the views and states of the plan, the rules below, the files with real data, styles and UI rules to read, and the output format in `roles/plan-partner.md`. Leave out your prototype, any draft or sketch you were given and any hint at them, also where the requirement or the plan mentions one.
+- Write yours to `prototype/host.html` and finish it before you open the partner's. Copy the partner's final message unchanged to `prototype/partner.html`.
+- Each is one self-contained static file of at most 256 KiB: no build step, no network requests, opens directly in a browser.
 - Use data in the real shape: a real run, record or fixture from the project where one exists. Do not invent metrics or content the product will not show.
 - Show every view and state the plan names: empty, loading, error, long content, the states users act on. Interactions that change the layout work; data does not need to be live.
-- Before showing it, check it against the project's and the user's UI rules: visual hierarchy over explanatory text, clear primary actions, accessible names, consequence prompts for destructive actions, and any design or chart rules the project names.
-- When showing a prototype for sign-off, give the user the file path and what to look at. Apply their changes or record them in the sign-off.
-- Name the prototype in the card or plan as the reference for layout, hierarchy and interaction.
+- The partner's is usable when it is one complete HTML file with nothing around it, keeps the limits above and shows the views. Do not repair it; tell the user about smaller faults.
+- Before showing them, check both against the project's and the user's UI rules: visual hierarchy over explanatory text, clear primary actions, accessible names, consequence prompts for destructive actions, and any design or chart rules the project names.
+- For sign-off, give the user both file paths, how the two differ, what to look at and which one you recommend. They pick one or ask for parts of both. That choice is the sign-off, not a request to change the plan: do not ask again because of it.
+- When they want parts of both or changes to one, make one final prototype yourself, `prototype/final.html`. Name the chosen or final file in `plan.md`, and in the card, as the only reference for layout, hierarchy and interaction in the build and the review.
+
+### 3.4 When the partner does not deliver
+
+This covers the partner's prototype and its review of the merged plan. When it fails or returns something unusable, tell it once what was wrong: resume it, or dispatch again when it has no session. If that does not help, go on with what you have and do not ask the user. Drop the task with the reason, and say in the sign-off message what is missing and why.
 
 ## 4. Build
 
@@ -207,7 +221,7 @@ Whoever writes the code tests it and fixes it.
 
 - **The worker** gets every implementation whose interface and acceptance criteria can be written down in a task card, whatever its size: modules, commands, data processing, scripts, refactorings, bug fixes, their tests, and the logic behind a user interface (state, data, calculations).
 - **The host** keeps:
-  - the visible user interface: layout, styling, interaction. Follow the prototype and record deliberate deviations in the card or plan;
+  - the visible user interface: layout, styling, interaction. Follow the prototype named in `plan.md` and record deliberate deviations in the card or plan;
   - text for the user and rule texts;
   - what the worker's sandbox cannot do: installing dependencies, commits, merges, pushes, checks that need the network.
 - **Several cards** (full only, four at most): split the plan when it divides into parts with a fixed interface between them. They run one after another on the feature branch, each in a worker session of its own, and are checked once, together, after the last one. Dispatch the next card when the previous agent succeeded and its receipt starts with `STATUS: done`; do not check or commit in between. Otherwise deal with that card first.
@@ -231,24 +245,24 @@ At `lite`, check the card once after handover. At `full`, check all the cards to
 1. Copy each final message to `receipts/<n>-<slug>.md`; after a resume, to `receipts/<n>-<slug>-<attempt>.md`. It must name every command of the card's verification with its exit code, or the reason why it did not run.
 2. Read the worktree diff and check it against each card's acceptance criteria and sibling list.
 3. Run your own verification round in the worktree (§2.3). The worker's claims are not evidence.
-4. At `lite`, use the same rule for your check and for review (§4.4). At `full`, send back any gap, failure or missing verification.
+4. Decide by the rule in §4.4 what goes back to the worker.
 5. Install dependencies, commit and push yourself. Workers stay inside their sandbox: they edit files in the worktree and run its checks.
 
 ### 4.4 Findings go back to the worker
 
-At `lite`, use the same rule for findings from your checks, CI and review. Write what the user does and what goes wrong. Send a finding back only when it has that scenario and at least one of these holds:
+At both levels, this rule holds for findings from your checks, base updates, CI and review. Write what the user does and what goes wrong. Send a finding back only when it has that scenario and at least one of these holds:
 
 - Normal use hits it and gives a wrong result.
 - It loses data, hangs or creates a security problem.
 - It misses an acceptance criterion the user agreed to.
 
-A failing test, type-check, lint or build always goes back.
+A failing required check (test, type-check, lint, build) always goes back, and so does a change the user asks for.
 
-List every other finding in the PR with its scenario or say there is none. Do not have it fixed unless the user asks for it at the merge.
+List every other finding in the PR with its scenario or say there is none. Do not have it fixed, or fix it in your own work, unless the user asks for it.
 
-Use at most one automatic send-back in the run, shared by your checks and review. Put all findings that qualify and are known at that point into one correction. After it, if any finding that qualifies remains or a new one appears, stop and ask the user before sending the worker back again. Keep a record of the send-back in the card's task.
+Put all findings that qualify and are known at that point into one correction. At `lite`, use at most one automatic send-back in the run, shared by your checks and review. After it, if any finding that qualifies remains or a new one appears, stop and ask the user before sending the worker back again. Keep a record of the send-back in the card's task.
 
-At `full`, send back findings from the receipt, verification, base updates, review, CI or the user. Send corrections to the worker that wrote the work. At both levels, leave the worker's logic to that worker. Do not fix it yourself or hand it to a subagent.
+Send corrections to the worker that wrote the work. Leave the worker's logic to that worker. Do not fix it yourself or hand it to a subagent.
 
 1. Collect the findings that need fixing first and sort them by the card that owns the file or behavior, so that one resume per card carries them all. A finding between two cards goes to the card whose interface is not met. Resume the workers one after the other, each in its own session.
 2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Leave `--by` out when no registered task found it. An open receipt check of that card stays open until the card passes. When the receipt check is already `done`, register a new one (`--after <card-task>`).
@@ -284,8 +298,8 @@ Prefer a reviewer whose vendor differs from the one that wrote most of the diff.
 
 Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
 
-1. Give the reviewer the goal, acceptance criteria and out-of-scope items from the plan or card, the base branch, cycle, level, your verification results, and the format in `roles/reviewer.md`. At `lite`, include the send-back rule in §4.4. For another review, include previous findings and dispositions. Use a fresh reviewer each time.
-   - With a UI prototype: run the implemented UI, capture a screenshot of each view the prototype shows, and compare them with the prototype yourself. Put the prototype path, the screenshot paths and the recorded deviations in the review prompt.
+1. Give the reviewer the goal, acceptance criteria and out-of-scope items from the plan or card, the base branch, cycle, level, your verification results, and the format in `roles/reviewer.md`. Include the send-back rule in §4.4: the verdict depends on it. For another review, include previous findings and dispositions. Use a fresh reviewer each time.
+   - With a UI prototype: run the implemented UI, capture a screenshot of each view that the prototype named in `plan.md` shows, and compare them with it yourself. Put the prototype path, the screenshot paths and the recorded deviations in the review prompt.
 2. Dispatch. At `lite`, open or update the PR and start CI without waiting for the reviewer. If you are the host in the user's conversation, wait for the reviewer with `fenrir watch`.
 
    ```bash
@@ -297,12 +311,12 @@ Before every review dispatch, commit every intended change (host edits, worker c
 3. Copy the final message to `reviews/cycle-<c>.md` and add a `## Disposition` section: for each finding, fixed (commit), rejected (reason, with evidence), sent back, or left open (listed in the PR). Close the review task with the reviewer's verdict, `set <review-task> done --verdict <passed|needs_changes> --ref .fenrir/runs/<id>/reviews/cycle-<c>.md`. Give a `--note` for `needs_changes`.
 4. At `lite`, gather the review and CI results before sending back any findings from this round. Use §4.4, complete the corrections and check the current commit before asking to merge. Update the PR with the review record and every open finding.
 5. At `full`, `needs_changes` with a cycle left means another review after these steps:
-   - findings in a card's work go back to its worker (§4.4), `--by <review-task>`;
-   - findings in your own work: register a fix (`--owner host --after <review-task>`) and fix them yourself;
+   - findings in a card's work that qualify under §4.4 go back to its worker, `--by <review-task>`;
+   - findings in your own work that qualify: register a fix (`--owner host --after <review-task>`) and fix them yourself;
    - register the next review cycle `--after` every new receipt check and fix;
    - verify once after all fixes (§2.3) and commit.
 
-   At `full`, after `passed`, fix and verify any accepted findings, then go to §6. If `needs_changes` and no cycle is left, stop and give the user the open findings, recommendation and options in a task with `--owner user --after <review-task>`. Record their decision with `done`.
+   At `full`, after `passed`, go to §6. Correct and verify a finding first if it qualifies all the same. If `needs_changes` and no cycle is left, stop and give the user the open findings, recommendation and options in a task with `--owner user --after <review-task>`. Record their decision with `done`.
 
 ### Correction becomes a guard
 
@@ -326,7 +340,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 - `fenrir watch --run <id> [--timeout <s>]` blocks until any running agent of the run exits and prints one JSON event: `run`, `agent`, `role`, `kind`, `exit_code`, `status`, `session_id`, `final_message_file`, `log`.
 - Exit codes: `0` agent succeeded, `2` agent failed, `3` timeout, `1` usage or state error. Exit `0` with plain-text output (not JSON) means nothing is running or unreported.
 - Run `watch` as a background job and do other work meanwhile (your own plan, your own code). Act on the event, not on guesses about the agent.
-- A failed agent: read its final message and the end of its log, then fix the prompt and dispatch again, or resume it. Do a worker's card yourself only when the worker fails again for a reason that a better prompt cannot remove, and record that reason in the card or plan. Never do a reviewer's or the plan partner's work yourself: when it fails again, ask the user. Never dispatch the same prompt twice without reading why it failed.
+- A failed agent: read its final message and the end of its log, then fix the prompt and dispatch again, or resume it. Do a worker's card yourself only when the worker fails again for a reason that a better prompt cannot remove, and record that reason in the card or plan. Never do a reviewer's work or the partner's independent plan yourself: when it fails again, ask the user. For the partner's other two jobs, follow §3.4. Never dispatch the same prompt twice without reading why it failed.
 - `fenrir status --run <id>` shows every agent's state when you resume after a restart; the CLI keeps state on disk, not in your session.
 - The user follows runs live with `fenrir board`: it shows tasks, phases and agent activity from the event log, so keep tasks and phases recorded (2.1).
 - To watch an agent live, tail its `log`.
