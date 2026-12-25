@@ -1384,7 +1384,14 @@ the affected tests. CI runs the full suite with `pnpm test` alongside the
 other checks on Node 22, on Ubuntu and Windows, for every PR and push to main.
 For scoped tests, use `pnpm --dir cli exec vitest run test/config.test.ts`.
 
-`pnpm test` may take 12 minutes, on CI and locally. A run that reaches this limit
+CI splits the test files over several machines per system, each with its own
+job. To run the files of one job, take the shard from the job's name:
+`pnpm test --shard=2/4`. Do not put `--` before the option: Vitest would then
+ignore it and run every file. Vitest assigns the files by a hash of their path,
+not by duration, so a new or renamed file can move others to another shard.
+
+`pnpm test` may take 12 minutes, on CI and locally; in CI, this limit applies to
+each shard. A run that reaches it
 is stopped with everything it started and fails. Before that it prints the test
 files that were still open, with their running tests when these are known: look
 for the cause of a hang there. If no file was open, Vitest itself did not start

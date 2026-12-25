@@ -33,5 +33,5 @@ Run only affected tests locally, and run the full suite in CI.
 - Build: `pnpm build`.
 - Whitespace: `git diff --check`.
 
-CI runs install, lint, type-check, tests and build on Node 22, on Ubuntu and Windows, for every PR and push to main. Paths and process launches must work on both: compare paths with `cli/src/run/paths.ts`, spawn agent CLIs through `cli/src/run/command.ts`.
+CI runs install, lint, type-check, tests and build on Node 22, on Ubuntu and Windows, for every PR and push to main. The tests are split over several machines per system with `--shard`. Paths and process launches must work on both: compare paths with `cli/src/run/paths.ts`, spawn agent CLIs through `cli/src/run/command.ts`.
 For skill/doc changes, check links and `git diff --check`; run `bash -n` and `shellcheck` (if installed) on changed shell scripts.

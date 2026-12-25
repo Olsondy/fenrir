@@ -9,9 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  cli:
-    # Keep the run limit in cli/scripts/run-tests.mjs below this so its report appears.
-    timeout-minutes: 20
+  checks:
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -27,5 +26,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm type-check
-      - run: pnpm test
       - run: pnpm build
+  test:
+    # Keep the run limit in cli/scripts/run-tests.mjs below this so its report appears.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shard: "1/2"
+          - os: ubuntu-latest
+            shard: "2/2"
+          - os: windows-latest
+            shard: "1/4"
+          - os: windows-latest
+            shard: "2/4"
+          - os: windows-latest
+            shard: "3/4"
+          - os: windows-latest
+            shard: "4/4"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test --shard=${{ matrix.shard }}
