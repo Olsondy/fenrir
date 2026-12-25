@@ -39,6 +39,11 @@ async function brief(
   const facts = [
     `- Run id: ${host.run}`,
     ...(level === null ? [] : [`- Level: ${level}`]),
+    ...(level === "lite"
+      ? [
+          "- Use the lite rules in the skill. When §3 does not call for sign-off, mark build and dispatch the card in this turn.",
+        ]
+      : []),
     `- Feature branch: ${host.branch} (worktree .worktree/${host.branch})`,
     `- Main checkout's branch: ${host.base}`,
     `- Requirement: ${requirementFile(host.run)}, repeated below`,
@@ -133,7 +138,9 @@ export async function wakePrompt(
         checks.length > 0
           ? checks.map((check) => `- ${check.name}: ${check.result}`).join("\n")
           : "- GitHub reports no checks for this commit.",
-        "Continue.",
+        level === "lite"
+          ? "Before asking to merge, finish any required review, record findings and check the results for the current commit."
+          : "Continue.",
       ].join("\n\n");
     }
     case "reminder":

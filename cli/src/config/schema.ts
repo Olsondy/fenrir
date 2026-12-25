@@ -320,10 +320,7 @@ export const configSchema = z
         .number()
         .int()
         .min(1, "Set max_cycles to 1 or 2.")
-        .max(
-          2,
-          "Lite mode supports at most 2 review cycles; set max_cycles to 1 or 2.",
-        ),
+        .max(2, "Set max_cycles to 1 or 2."),
     }),
     verification: z.record(nonEmptyString, verificationCommand).default({}),
     // Removed: whether .fenrir/ is committed is the project's decision.

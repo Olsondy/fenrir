@@ -1,6 +1,6 @@
 # fenrir — agent instructions
 
-fenrir is an open-source workflow for multi-vendor coding agents. It ships skills (instructions agents load) and, from ADR 0001 on, the `fenrir` CLI. Read [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md) and [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md) (scope: lite mode and the board, no full mode) before changing the new version.
+fenrir is an open-source workflow for multi-vendor coding agents. It ships skills and the `fenrir` CLI. Before changing the workflow, read [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md), [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md) (scope: one workflow and the board, no ticket workflow) and [ADR 0012](docs/decisions/0012-lite-and-full.md) (the levels `lite` and `full`).
 
 ## Layout and ownership
 
@@ -23,7 +23,8 @@ fenrir is an open-source workflow for multi-vendor coding agents. It ships skill
 
 ## Verification
 
-Run from the repository root with Node 22+ and pnpm 10.18.0:
+Run from the repository root with Node 22+ and pnpm 10.18.0.
+Run only affected tests locally, and run the full suite in CI.
 
 - Worktree setup: `pnpm install --frozen-lockfile`.
 - Lint: `pnpm lint`.

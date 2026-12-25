@@ -544,7 +544,7 @@ describe("sign-off", () => {
       at: now,
       branch: "feat/garden",
       resumed: false,
-      level: "light",
+      level: "lite",
     };
     const answered = host({
       answers: [{ task: "signoff", text: "change it" }],
@@ -651,39 +651,41 @@ describe("rework answers", () => {
     return { events, add, question, status, attempt, rounds, last };
   }
 
-  it.each(["light", "full"] as const)(
-    "allows three send-backs and refuses the fourth at level %s",
-    (level) => {
-      const { events, add, rounds } = log();
-      add({
-        source: "cli",
-        type: "host.started",
-        branch: "feat/garden",
-        resumed: false,
-        level,
-      });
-      for (const current of [host(), null]) {
-        expect(missingReworkAnswer(current, [], "card")).toBeUndefined();
-        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
-      }
-      rounds(3);
-      for (const current of [host(), null])
-        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
-      rounds(1);
-      for (const current of [host(), null]) {
-        const reason = missingReworkAnswer(current, events, "card");
-        expect(reason).toContain('Task "card"');
-        expect(reason).toContain("4 times");
-        expect(reason).toContain("--owner user --after card");
-        expect(reason).toContain("waiting-user");
-        if (current) expect(reason).not.toContain("done");
-        else
-          expect(reason).toContain(
-            "after the user's answer, set the question's task to done",
-          );
-      }
-    },
-  );
+  it.each([
+    ["lite", 1],
+    ["full", 3],
+  ] as const)("allows %s tasks %s automatic send-backs", (level, limit) => {
+    const { events, add, rounds } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level,
+    });
+    for (const current of [host(), null]) {
+      expect(missingReworkAnswer(current, [], "card")).toBeUndefined();
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    }
+    rounds(limit);
+    for (const current of [host(), null])
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    rounds(1);
+    for (const current of [host(), null]) {
+      const reason = missingReworkAnswer(current, events, "card");
+      expect(reason).toContain(
+        level === "lite" ? "The lite run" : 'Task "card"',
+      );
+      expect(reason).toContain(`${limit + 1} times`);
+      expect(reason).toContain("--owner user --after card");
+      expect(reason).toContain("waiting-user");
+      if (current) expect(reason).not.toContain("done");
+      else
+        expect(reason).toContain(
+          "after the user's answer, set the question's task to done",
+        );
+    }
+  });
 
   it("counts only successful exits attributed by agent and attempt, regardless of who sent work back", () => {
     const { events, add, rounds, attempt, status } = log();
@@ -742,6 +744,48 @@ describe("rework answers", () => {
       expect(missingReworkAnswer(current, events, "card")).toContain("4 times");
       expect(missingReworkAnswer(current, events, "other")).toBeUndefined();
     }
+  });
+
+  it("counts lite send-backs across the run without blocking a new reviewer", () => {
+    const { events, add, attempt, rounds, status } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level: "lite",
+    });
+    rounds(1);
+    expect(missingReworkAnswer(host(), events, "other")).toBeUndefined();
+    attempt("other");
+    status("other", "rework");
+    expect(missingReworkAnswer(host(), events, "other")).toContain(
+      "--after other",
+    );
+    expect(missingReworkAnswer(host(), events, "review")).toBeUndefined();
+  });
+
+  it("allows a user-approved second lite correction and asks again on the third", () => {
+    const { events, add, rounds, question, status, last } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level: "lite",
+    });
+    rounds(2);
+    question();
+    expect(missingReworkAnswer(host(), events, "card")).toContain("2 times");
+    status("question", "done");
+    const current = host({
+      user_answers: [{ task: "question", at: last().at }],
+    });
+    expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    expect(missingReworkAnswer(null, events, "card")).toBeUndefined();
+    rounds(1);
+    expect(missingReworkAnswer(current, events, "card")).toContain("3 times");
+    expect(missingReworkAnswer(null, events, "card")).toContain("3 times");
   });
 
   it("requires a managed answer to a related user task at or after the latest counted send-back", () => {
@@ -819,11 +863,11 @@ describe("level agreement", () => {
     at: now,
     branch: "feat/garden",
     resumed: false,
-    level: "light",
+    level: "lite",
   };
 
   it("allows repeating the level without an answer", () => {
-    expect(missingLevelAgreement(host(), [recorded], "light")).toBeUndefined();
+    expect(missingLevelAgreement(host(), [recorded], "lite")).toBeUndefined();
   });
 
   it.each(["2025-12-31T23:59:59.000Z", now])(
@@ -839,10 +883,8 @@ describe("level agreement", () => {
   it("requires any answer for the first level and a new answer after each recorded level", () => {
     const at = "2026-01-01T00:00:01.000Z";
     const answered = host({ user_answers: [{ task: "approve", at }] });
-    expect(missingLevelAgreement(host(), [], "light")).toContain(
-      "waiting-user",
-    );
-    expect(missingLevelAgreement(answered, [], "light")).toBeUndefined();
+    expect(missingLevelAgreement(host(), [], "lite")).toContain("waiting-user");
+    expect(missingLevelAgreement(answered, [], "lite")).toBeUndefined();
     expect(missingLevelAgreement(answered, [recorded], "full")).toBeUndefined();
     const changed: RunEvent = {
       source: "host",
@@ -853,7 +895,7 @@ describe("level agreement", () => {
       level: "full",
     };
     expect(
-      missingLevelAgreement(answered, [recorded, changed], "light"),
+      missingLevelAgreement(answered, [recorded, changed], "lite"),
     ).toBeDefined();
   });
 });

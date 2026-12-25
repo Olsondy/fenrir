@@ -396,7 +396,7 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
     );
   }
 
-  // gh is required where the project is on GitHub: lite pushes and opens pull
+  // gh is required where the project is on GitHub: fenrir pushes and opens pull
   // requests through it, and the board reads specs through it.
   const repo = await detectRepo(root);
   if (repo) {

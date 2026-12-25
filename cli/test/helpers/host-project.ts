@@ -21,6 +21,7 @@ import {
   hostStop,
   hostWait,
 } from "../../src/commands/host.js";
+import type { RunLevel } from "../../src/events/schema.js";
 import { isFinished, readHost } from "../../src/host/state.js";
 import { PROJECT_ENV, RUN_ENV } from "../../src/run/select.js";
 import { readRunOrEmpty } from "../../src/run/store.js";
@@ -87,7 +88,7 @@ export function setupHostProject(budget = testTimeoutMs) {
     git(...args: string[]) {
       return exec("git", args, { cwd: project.root, windowsHide: true });
     },
-    start(script: string, level?: "light" | "full") {
+    start(script: string, level?: RunLevel) {
       vi.stubEnv("FENRIR_FAKE_HOST", script);
       return hostStart(
         {

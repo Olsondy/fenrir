@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildRunDetail } from "../src/board/model.js";
 import {
   BoardFileError,
   fileReadLimit,
@@ -100,6 +101,16 @@ describe("board reader", () => {
       files: [],
     });
     expect(await inventory(root)).toEqual(before);
+  });
+
+  it("shows a legacy light level as lite in the board model", async () => {
+    await put(
+      `${prefix}/events.jsonl`,
+      `${JSON.stringify({ ...marked(), level: "light" })}\n`,
+    );
+    const snapshot = await new RunReader(root, "example").read();
+    expect(snapshot.malformed_lines).toBe(0);
+    expect(buildRunDetail(snapshot).summary.level).toBe("lite");
   });
 
   it("reads appended bytes once, retains torn lines and strips CRLF", async () => {

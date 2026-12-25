@@ -6,7 +6,7 @@ import { BoardIdle } from "../src/board/idle.js";
 import { board } from "../src/commands/board.js";
 import { dispatch } from "../src/commands/dispatch.js";
 import { hostAnswer, hostResume, hostStart } from "../src/commands/host.js";
-import { eventsFile, readEvents } from "../src/events/log.js";
+import { eventsFile } from "../src/events/log.js";
 import { openHosts, readHost, updateHost } from "../src/host/state.js";
 import { projectPaths } from "../src/run/store.js";
 import { cli } from "./helpers/cli.js";
@@ -112,9 +112,13 @@ describe("a managed host, from start to close", () => {
     }
   });
 
-  it.each(["light", "full"])(
-    "records --level %s in events and the brief, never host.json",
-    async (level) => {
+  it.each([
+    ["lite", "lite"],
+    ["light", "lite"],
+    ["full", "full"],
+  ])(
+    "records --level %s as %s in events and the brief",
+    async (input, level) => {
       vi.stubEnv("FENRIR_FAKE_HOST", "repeat");
       const result = await cli(
         [
@@ -127,13 +131,14 @@ describe("a managed host, from start to close", () => {
           "--prompt-file",
           "requirement.txt",
           "--level",
-          level,
+          input,
         ],
         project.root,
       );
       expect(result).toMatchObject({ code: 0, stderr: "" });
       expect((await project.wait()).state).toBe("waiting-user");
-      expect((await readEvents(project.root, "garden"))[0]).toMatchObject({
+      const log = await readFile(eventsFile(project.root, "garden"), "utf8");
+      expect(JSON.parse(log.split("\n")[0] ?? "")).toMatchObject({
         type: "host.started",
         level,
       });
@@ -162,13 +167,13 @@ describe("a managed host, from start to close", () => {
         "--prompt-file",
         "requirement.txt",
         "--level",
-        "lite",
+        "quick",
       ],
       project.root,
     );
     expect(result.code).toBe(1);
     expect(result.stderr.trim()).toBe(
-      'Invalid level "lite". Use light or full.',
+      'Invalid level "quick". Use lite or full.',
     );
     await expect(access(join(project.root, ".fenrir/runs"))).rejects.toThrow();
     await expect(access(join(project.root, ".worktree"))).rejects.toThrow();

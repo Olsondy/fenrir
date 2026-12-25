@@ -7,15 +7,16 @@ You are the conversation the user has open. A managed host does the work of each
 1. `fenrir doctor`: `fail` lines stop you; report `warn` lines.
 2. Settle the requirement with the user. The host sees nothing of this conversation, so discuss what is unclear now, not through the host.
 3. Write the requirement to a file outside `.fenrir/runs/`: goal, scope, out of scope, constraints, decisions the user has made and their reasons, issue numbers, files and links that matter. Use the user's words where they are precise. Name the language the user reads.
-4. Recommend a level, `light` or `full`, by the rules in §1 of [SKILL.md](SKILL.md), with the reason in one sentence. The user decides. Pass the choice with `--level`; never start a run without it.
-5. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
+4. Recommend a level, `lite` or `full`, by the rules in §1 of [SKILL.md](SKILL.md), with the reason in one sentence. The user decides. Pass the choice with `--level`; never start a run without it.
+5. At `lite`, pass on the ticket's acceptance criteria and open choices. The host asks for sign-off when §3 of [SKILL.md](SKILL.md) requires it.
+6. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
 
 One run is one requirement that one host can hold in context. Split a larger one, or an ADR that needs several, into runs.
 
 `host.max_open` in `.fenrir/config.yaml` says how many hosts may be open at once (default 1). The user picks which runs work side by side; never start one that they did not name. If two of them will change the same files, or one builds on the other, say so before you start the second.
 
 ```bash
-fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> --level <light|full> [--after-run <finished run>]
+fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> --level <lite|full> [--after-run <finished run>]
 ```
 
 `--after-run` gives the host the summary of a finished run it builds on.
@@ -34,7 +35,7 @@ Run `fenrir host wait --run <id>` as a background job, one for each open run. Wi
 
   Never answer for the user, not even when the recommendation is obvious.
 
-  When a card was sent back too often and the user picks another model, effort or account, change the role in `.fenrir/config.yaml` before you pass the answer on, and say in it what you changed. When they pick stopping the run, use `fenrir host stop` (§3) instead of an answer.
+  When the user approves another send-back and picks another model, effort or account, change the role in `.fenrir/config.yaml` before you pass the answer on, and say in it what you changed. When they pick stopping the run, use `fenrir host stop` (§3) instead of an answer.
 - `blocked` (exit code 2): tell the user `reason`, `note` and `denied`, and what you suggest. The host's permissions in `.fenrir/config.yaml` change only with the user's consent. Then `fenrir host resume --run <id>`.
 - `interrupted` (exit code 2): the supervisor is gone, for example after a restart. `fenrir host resume --run <id>`.
 - `closed`: read `summary_file` and report the result.
@@ -42,7 +43,7 @@ Run `fenrir host wait --run <id>` as a background job, one for each open run. Wi
 
 After `answer` and `resume`, wait again. When the user asks where things stand, use `fenrir status --run <id>` or point to `fenrir board`.
 
-**Merging.** The host asks for the merge through a task. Merge one run at a time:
+**Merging.** The host asks for the merge after CI and any required review. Show the open findings and get the user's agreement even when no plan or review was needed. Merge one run at a time:
 
 1. When the user agrees, run `fenrir host check --run <id>` right before the merge.
 2. Exit code 0: on GitHub, merge the pull request the way the project does, then answer the task with the user's words and what you merged. Without a GitHub remote, only pass the answer on; the host merges. Wait until that run is `closed` or asks again before you check another run.

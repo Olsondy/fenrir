@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -60,20 +60,26 @@ describe("batch sign-off rules", () => {
     );
 
   it("guards the first level and standalone changes, then permits a change after an answer", async () => {
-    const options = { run: "garden", level: "light" };
+    const options = { run: "garden", level: "lite" };
     await expect(mark("plan", options, project.root)).rejects.toThrow(
       "waiting-user",
     );
-    await expect(batch("mark plan --level light")).rejects.toThrow("Line 1:");
+    await expect(batch("mark plan --level lite")).rejects.toThrow("Line 1:");
     expect(await readEvents(project.root, "garden")).toEqual([]);
-    await appendEvent(project.root, "garden", {
-      source: "cli",
-      type: "host.started",
-      branch: host.branch,
-      resumed: false,
-      level: "light",
-    });
+    await writeFile(
+      eventsFile(project.root, "garden"),
+      `${JSON.stringify({
+        source: "cli",
+        type: "host.started",
+        run: "garden",
+        at: host.started_at,
+        branch: host.branch,
+        resumed: false,
+        level: "light",
+      })}\n`,
+    );
     expect(await mark("plan", options, project.root)).toContain("phase plan");
+    expect(await batch("mark plan --level light")).toContain("1 update");
     const before = await readFile(eventsFile(project.root, "garden"));
     await expect(
       mark("plan", { run: "garden", level: "full" }, project.root),
@@ -96,14 +102,14 @@ describe("batch sign-off rules", () => {
     await mark("plan", { run: "garden" }, project.root);
     const before = await readFile(eventsFile(project.root, "garden"));
     await expect(
-      batch("mark plan --level light\nmark review --level full"),
+      batch("mark plan --level lite\nmark review --level full"),
     ).rejects.toThrow(
       "Line 2: The level changes only with the user's agreement.",
     );
     expect(await readFile(eventsFile(project.root, "garden"))).toEqual(before);
     expect(
       await batch(
-        "mark signoff\nmark plan --level light\nmark review --level light",
+        "mark signoff\nmark plan --level lite\nmark review --level lite",
       ),
     ).toContain("3 updates");
     host.user_answers.push({
@@ -134,6 +140,48 @@ describe("batch sign-off rules", () => {
       );
     },
   );
+
+  it.each(["lite", "full"] as const)(
+    "uses the recorded level for build and honors an explicit sign-off at %s",
+    async (level) => {
+      await appendEvent(project.root, "garden", {
+        source: "cli",
+        type: "host.started",
+        branch: host.branch,
+        resumed: false,
+        level,
+      });
+      const build = () => mark("build", { run: "garden" }, project.root);
+      if (level === "lite") {
+        await expect(batch("mark signoff\nmark build")).rejects.toThrow(
+          "Line 2:",
+        );
+        expect(await build()).toContain("phase build");
+      } else {
+        await expect(build()).rejects.toThrow("not signed off");
+      }
+      await mark("signoff", { run: "garden" }, project.root);
+      await expect(build()).rejects.toThrow("not signed off");
+      host.user_answers.push({
+        task: "signoff",
+        at: new Date().toISOString(),
+      });
+      await writeHost(project.root, host);
+      expect(await batch("mark build")).toContain("phase build");
+    },
+  );
+
+  it("applies an approved level set on the build mark itself", async () => {
+    host.user_answers.push({
+      task: "level",
+      at: new Date().toISOString(),
+    });
+    await writeHost(project.root, host);
+    expect(await batch("mark build --level lite")).toContain("phase build");
+    await expect(
+      mark("build", { run: "garden", level: "full" }, project.root),
+    ).rejects.toThrow("only with the user's agreement");
+  });
 
   it("requires an answer after the latest sign-off and cannot reuse it for a batch's new sign-off", async () => {
     host.user_answers = [{ task: "signoff", at: "2000-01-01T00:00:00.000Z" }];

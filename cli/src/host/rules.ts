@@ -231,13 +231,13 @@ export function deniedText(denied: readonly string[]): string {
 }
 
 /**
- * Why a managed host may not start building, or undefined. The user signs off
- * the plan: an answer passed on by the front after the sign-off phase began,
- * not the host's own record of one.
+ * A lite run can build without a sign-off phase. Once shown, a plan needs an
+ * answer from the front before the build can start.
  */
 export function missingSignoff(
   host: Pick<HostRecord, "user_answers">,
   events: readonly RunEvent[],
+  level = runLevel(events),
 ): string | undefined {
   const asked = events
     .flatMap((event) =>
@@ -246,9 +246,10 @@ export function missingSignoff(
         : [],
     )
     .at(-1);
+  if (!asked && level === "lite") return undefined;
   if (asked && host.user_answers.some((answer) => answer.at >= asked))
     return undefined;
-  return "The user has not signed off the plan. Mark the phase signoff, set a task owned by the user to waiting-user with the plan summary in --note, and end your turn. This holds also when no decision is open.";
+  return "The user has not signed off the plan. Mark the phase signoff, set a task owned by the user to waiting-user with the plan summary in --note, and end your turn.";
 }
 
 /** undefined when the task may be dispatched, otherwise the error message. */
@@ -257,32 +258,32 @@ export function missingReworkAnswer(
   events: readonly RunEvent[],
   task: string,
 ): string | undefined {
+  const lite = runLevel(events) === "lite";
   const owners = new Map<string, string | null>();
-  let succeeded = false;
+  const succeeded = new Set<string>();
   let count = 0;
   let latest = -1;
+  let sendBack = 0;
   for (const [index, event] of events.entries()) {
     if (event.type === "agent.dispatched")
       owners.set(`${event.agent}#${event.attempt}`, event.task);
-    else if (
-      event.type === "agent.exited" &&
-      event.status === "succeeded" &&
-      owners.get(`${event.agent}#${event.attempt}`) === task
-    )
-      succeeded = true;
-    else if (
+    else if (event.type === "agent.exited" && event.status === "succeeded") {
+      const owner = owners.get(`${event.agent}#${event.attempt}`);
+      if (owner && (lite || owner === task)) succeeded.add(owner);
+    } else if (
       event.type === "task.status" &&
-      event.task === task &&
       event.status === "rework" &&
-      succeeded
+      succeeded.delete(event.task)
     ) {
       count++;
-      latest = index;
-      succeeded = false;
+      if (event.task === task) {
+        latest = index;
+        sendBack = count;
+      }
     }
   }
   const asked = events[latest];
-  if (count <= reworkLimit || !asked) return undefined;
+  if (sendBack <= (lite ? 1 : reworkLimit) || !asked) return undefined;
   const questions = new Set(
     reduceTasks(events)
       .filter((entry) => entry.owner === "user" && entry.after.includes(task))
@@ -304,7 +305,8 @@ export function missingReworkAnswer(
   const next = host
     ? "dispatch after the answer"
     : "after the user's answer, set the question's task to done and dispatch";
-  return `Task "${task}" has been sent back ${count} times. Ask the user in a task added with --owner user --after ${task}, set it to waiting-user, and ${next}.`;
+  const scope = lite ? "The lite run" : `Task "${task}"`;
+  return `${scope} has been sent back ${sendBack} times. Ask the user in a task added with --owner user --after ${task}, set it to waiting-user, and ${next}.`;
 }
 
 /** A new level needs a user answer after the last event that recorded one. */

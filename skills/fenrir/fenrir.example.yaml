@@ -32,13 +32,14 @@ roles:
 plan_partner: planner
 review:
   role: reviewer
-  max_cycles: 2                # lite allows 1 or 2
+  max_cycles: 2                # full: 1 or 2 cycles; lite: review under the skill's rules
 
 verification:                  # commands that exist in the project; worker and host verify with them
   lint: pnpm lint
   type_check: pnpm type-check
-  test: pnpm test
-  full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
+  test_cart: pnpm exec vitest run test/cart.test.ts
+  test_all: pnpm test           # CI, or the host when the project has no CI
+  build: pnpm build
 
 skills:
   optional: []                 # e.g. { name: task-splitter, source: skills/task-splitter, fallback: "Use templates/task-card.md." }

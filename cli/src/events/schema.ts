@@ -28,7 +28,10 @@ export const phaseSchema = z.enum([
 ]);
 export type Phase = z.infer<typeof phaseSchema>;
 
-export const runLevelSchema = z.enum(["light", "full"]);
+export const runLevelSchema = z.preprocess(
+  (value) => (value === "light" ? "lite" : value),
+  z.enum(["lite", "full"]),
+);
 export type RunLevel = z.infer<typeof runLevelSchema>;
 
 const tokenCount = z.number().int().nonnegative();

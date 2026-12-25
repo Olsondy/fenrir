@@ -3,13 +3,19 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { dispatch } from "../src/commands/dispatch.js";
-import { hostResume, hostStart, hostStop } from "../src/commands/host.js";
+import {
+  hostCheck,
+  hostResume,
+  hostStart,
+  hostStop,
+} from "../src/commands/host.js";
 import { watch } from "../src/commands/watch.js";
 import { readEvents } from "../src/events/log.js";
 import { readHost, supervisorAlive, writeHost } from "../src/host/state.js";
 import { processExists } from "../src/run/process.js";
 import { readRunOrEmpty, withRunLock, writeRun } from "../src/run/store.js";
 import { setupHostProject } from "./helpers/host-project.js";
+import { scriptName, withPath } from "./helpers/platform.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
 import { within } from "./helpers/timing.js";
 
@@ -139,6 +145,87 @@ describe("a managed host, from start to close", () => {
     );
     await hostStop({ run: "orchard", reason: "test over" }, project.root);
   });
+
+  it.each(["docs", "code"])(
+    "builds lite %s without sign-off and waits for CI and any review before merge",
+    async (kind) => {
+      const gate = join(project.root, "gate");
+      project.launchArgs = [`--fake-card-gates=${gate}`];
+      await project.configure();
+      await writeFile(`${gate}-1`, "");
+      await writeFile(
+        join(project.root, ".git/info/exclude"),
+        "\n/receipt.json\n",
+        { flag: "a" },
+      );
+      await writeFile(
+        join(project.root, scriptName("gh")),
+        `#!/usr/bin/env node
+const fs = require("node:fs");
+const head = fs.existsSync("pr-head") ? fs.readFileSync("pr-head", "utf8") : null;
+const passed = fs.existsSync("ci-passed");
+if (process.argv[2] === "api") console.log("0");
+else console.log(JSON.stringify(head ? [{
+  number: 7, state: fs.existsSync("merged") ? "MERGED" : "OPEN",
+  url: "https://github.com/acme/garden/pull/7",
+  headRefOid: head, baseRefName: "main", isCrossRepository: false,
+  statusCheckRollup: [{ name: "tests", status: passed ? "COMPLETED" : "IN_PROGRESS", conclusion: passed ? "SUCCESS" : null }],
+}] : []));
+`,
+        { mode: 0o755 },
+      );
+      const env = withPath(project.root);
+      vi.stubEnv("PATH", env.PATH);
+      vi.stubEnv("PATHEXT", env.PATHEXT);
+      await project.git(
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/garden.git",
+      );
+
+      await project.start(`lite-${kind}`, "lite");
+      const events = () => readEvents(project.root, "garden");
+      await expect
+        .poll(
+          async () =>
+            (await events()).some(
+              (event) => event.type === "phase.marked" && event.phase === "ci",
+            ),
+          { timeout: within(0.5) },
+        )
+        .toBe(true);
+      expect(await hostCheck({ run: "garden" }, project.root)).toMatchObject({
+        code: 2,
+        message: expect.stringContaining("Checks pending: tests"),
+      });
+      const agents = (await readRunOrEmpty(project.root, "garden")).agents;
+      expect(agents.map(({ task, status }) => ({ task, status }))).toEqual([
+        { task: "card", status: "succeeded" },
+        ...(kind === "code" ? [{ task: "review", status: "running" }] : []),
+      ]);
+      await writeFile(join(project.root, "ci-passed"), "");
+      if (kind === "code") await writeFile(`${gate}-2`, "");
+      expect(await project.wait()).toMatchObject({
+        state: "waiting-user",
+        questions: [{ task: "merge", text: "Merge the lite PR?" }],
+      });
+      expect(
+        (await events())
+          .filter((event) => event.type === "phase.marked")
+          .map((event) => event.phase),
+      ).toEqual(
+        kind === "code"
+          ? ["build", "review", "ci", "merge"]
+          : ["build", "ci", "merge"],
+      );
+      const ready = await hostCheck({ run: "garden" }, project.root);
+      expect(ready.code, ready.message).toBe(0);
+      await writeFile(join(project.root, "merged"), "");
+      await project.answer();
+      expect(await project.wait()).toMatchObject({ state: "closed" });
+    },
+  );
 
   it("prepares the worktree without the state lock, and still starts one host", async () => {
     const held = await holdWorktrees(project.root, "task");

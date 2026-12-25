@@ -3,6 +3,7 @@ import { relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { detectRepo, runGh } from "../board/github.js";
 import { loadConfig } from "../config/index.js";
+import { runLevel } from "../events/level.js";
 import { appendEvent, appendEvents, readEvents } from "../events/log.js";
 import {
   type NewEvent,
@@ -152,7 +153,10 @@ export async function taskAdd(
  * review verdict decides: work a review sent back needs a later review that
  * passes, or the user's decision in a task that depends on that review.
  */
-export function unreviewedFix(events: readonly RunEvent[]): string | undefined {
+export function unreviewedFix(
+  events: readonly RunEvent[],
+  level = runLevel(events),
+): string | undefined {
   const latest = events
     .flatMap((event) =>
       event.type === "task.status" && event.verdict !== undefined
@@ -168,9 +172,11 @@ export function unreviewedFix(events: readonly RunEvent[]): string | undefined {
       task.status === "done" &&
       task.after.includes(review),
   );
-  return decided
-    ? undefined
-    : `Review "${review}" asked for changes and no later review passed. Dispatch another review, or ask the user in a task added with --owner user --after ${review}.`;
+  if (decided) return undefined;
+  const question = `ask the user in a task added with --owner user --after ${review}`;
+  if (level === "lite")
+    return `Review "${review}" asked for changes. Finish the corrections and ${question} before marking merge.`;
+  return `Review "${review}" asked for changes and no later review passed. Dispatch another review, or ${question}.`;
 }
 
 /** Why a record needs `--note`, or undefined: a reader must see what was asked or sent back. */
@@ -322,9 +328,13 @@ function validateMark(
   }
   const reason =
     event.phase === "build" && host
-      ? missingSignoff(signoffPending ? { user_answers: [] } : host, events)
+      ? missingSignoff(
+          signoffPending ? { user_answers: [] } : host,
+          events,
+          event.level,
+        )
       : event.phase === "merge"
-        ? unreviewedFix(events)
+        ? unreviewedFix(events, event.level)
         : undefined;
   if (reason) throw new Error(reason);
 }

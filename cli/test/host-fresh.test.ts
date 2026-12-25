@@ -1,8 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { hostResume } from "../src/commands/host.js";
-import { readEvents } from "../src/events/log.js";
+import { eventsFile, readEvents } from "../src/events/log.js";
 import { hostUsage } from "../src/events/usage.js";
 import { readHost } from "../src/host/state.js";
 import { setupHostProject } from "./helpers/host-project.js";
@@ -11,7 +11,7 @@ describe("the host session after sign-off", () => {
   const project = setupHostProject();
 
   it("briefs a new session with the plan and answer, then resumes it and adds both sessions' costs", async () => {
-    await project.start("fresh", "light");
+    await project.start("fresh", "lite");
     await project.signOff();
     expect((await project.wait()).state).toBe("waiting-user");
     const prompts = await project.prompts();
@@ -40,7 +40,7 @@ describe("the host session after sign-off", () => {
   it.each(["no-level", "no-plan", "empty-plan"])(
     "keeps the session with %s",
     async (mode) => {
-      await project.start("work", mode === "no-level" ? undefined : "light");
+      await project.start("work", mode === "no-level" ? undefined : "lite");
       expect((await project.wait()).state).toBe("waiting-user");
       if (mode !== "no-plan")
         await writeFile(
@@ -58,9 +58,21 @@ describe("the host session after sign-off", () => {
     },
   );
 
-  it("retains answers and retries the full brief in another new session after a failed fresh turn", async () => {
-    await project.start("fresh-fail", "full");
-    await project.signOff();
+  it("resumes a legacy light run and retries the brief with its level and answer", async () => {
+    await project.start("fresh-fail");
+    expect((await project.wait()).state).toBe("waiting-user");
+    await appendFile(
+      eventsFile(project.root, "garden"),
+      `${JSON.stringify({
+        type: "phase.marked",
+        source: "host",
+        run: "garden",
+        at: new Date().toISOString(),
+        phase: "signoff",
+        level: "light",
+      })}\n`,
+    );
+    await project.answer("signoff");
     expect((await project.wait()).reason).toBe("turn-failed");
     expect(await readHost(project.root, "garden")).toMatchObject({
       fresh: true,
@@ -74,6 +86,7 @@ describe("the host session after sign-off", () => {
       false,
       false,
     ]);
+    expect(prompts[3]?.prompt).toContain("- Level: lite");
     expect(prompts[3]?.prompt).toBe(prompts[2]?.prompt);
     expect((await readHost(project.root, "garden"))?.answers).toEqual([]);
     expect(
@@ -82,7 +95,7 @@ describe("the host session after sign-off", () => {
   });
 
   it("starts another new session when the user answers the revised sign-off", async () => {
-    await project.start("fresh-change", "light");
+    await project.start("fresh-change", "lite");
     await project.signOff();
     expect((await project.wait()).questions[0]?.text).toBe("Revised plan?");
     await project.answer("signoff");
