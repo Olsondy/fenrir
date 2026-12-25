@@ -106,6 +106,13 @@ const en = {
   fileErrorWith: "The file could not be opened: {msg}",
   fileTruncated: "first {n} characters of {size} bytes",
   resumed: "resumed session",
+  newSession: "new session",
+  "newSession.home":
+    "The account's directory was gone; a new session got the earlier messages",
+  "newSession.provider":
+    "The provider had changed; a new session got the earlier messages",
+  "newSession.requested":
+    "Started on request; the new session got the earlier messages",
   fromRunJson: "Recorded before agent activity was captured",
   waitingFirst: "Waiting for the first action…",
   noActivity: "No activity recorded",
@@ -156,6 +163,12 @@ const en = {
   "roleModels.model": "Model",
   "roleModels.level": "Effort",
   "roleModels.levelAria": "Reasoning effort of {role}",
+  "roleModels.home": "Account",
+  "roleModels.homeAria": "Account of {role}",
+  "roleModels.homeSessions":
+    "Sessions already started stay in their account; new sessions use the one chosen here.",
+  "roleModels.homeMissing":
+    "{home} is not defined on this computer, so this role cannot be dispatched",
   "roleModels.levelInModel":
     "This model has the level in its name; another level also changes the model name.",
   "roleModels.default": "Default",
@@ -392,6 +405,10 @@ const zh: Record<BoardStringKey, string> = {
   fileErrorWith: "文件打不开：{msg}",
   fileTruncated: "只显示前 {n} 个字符，共 {size} 字节",
   resumed: "续接的会话",
+  newSession: "新会话",
+  "newSession.home": "原账号的目录不在了，带着之前的消息开了新会话",
+  "newSession.provider": "provider 变了，带着之前的消息开了新会话",
+  "newSession.requested": "按要求带着之前的消息开了新会话",
   fromRunJson: "这次运行早于活动记录功能，没有活动明细",
   waitingFirst: "等待第一个动作…",
   noActivity: "没有记录到活动",
@@ -442,6 +459,11 @@ const zh: Record<BoardStringKey, string> = {
   "roleModels.model": "模型",
   "roleModels.level": "等级",
   "roleModels.levelAria": "{role} 的思考等级",
+  "roleModels.home": "账号",
+  "roleModels.homeAria": "{role} 的账号",
+  "roleModels.homeSessions":
+    "已开始的会话留在原来的账号，新会话用这里选的账号。",
+  "roleModels.homeMissing": "这台电脑没有定义账号 {home}，这个角色无法派发",
   "roleModels.levelInModel": "这个模型的等级写在名字里，换等级会一起换模型名。",
   "roleModels.default": "默认",
   "roleModels.vendorDecides": "由 {kind} 自己的设置决定，fenrir 不知道是什么",

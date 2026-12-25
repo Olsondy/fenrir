@@ -136,6 +136,8 @@
   border: 0;
   border-right: 1px solid var(--lane-line);
   cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 .rm-seg button:last-child {
   border-right: 0;
@@ -160,6 +162,12 @@
 .rm-seg button:disabled[aria-pressed="true"] {
   color: var(--ink);
   background: var(--lane-line);
+}
+/* An account this computer does not define, also on a read-only page. */
+.rm-seg button.gone[aria-pressed="true"],
+.rm-seg button.gone:disabled[aria-pressed="true"] {
+  color: var(--cream);
+  background: var(--fail);
 }
 .rm-pick:focus-visible,
 .rm-info:focus-visible,

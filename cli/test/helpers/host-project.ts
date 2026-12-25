@@ -40,6 +40,7 @@ export function setupHostProject() {
   const project = {
     root: "",
     launchArgs: [] as string[],
+    roleHome: undefined as string | undefined,
     maxOpen: undefined as number | undefined,
     async configure(
       settings: {
@@ -56,6 +57,9 @@ export function setupHostProject() {
               kind: "codex",
               instructions: "worker.md",
               launch_args: project.launchArgs,
+              ...(project.roleHome === undefined
+                ? {}
+                : { home: project.roleHome }),
             },
             builder: {
               kind: "codex",
@@ -174,6 +178,7 @@ export function setupHostProject() {
     if (!template) throw new Error("The project template was not created.");
     project.root = await template.copy("fenrir-host");
     project.launchArgs = [];
+    project.roleHome = undefined;
     project.maxOpen = undefined;
     await mkdir(join(project.root, ".fenrir"));
     await project.configure();

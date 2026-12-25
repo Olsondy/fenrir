@@ -25,11 +25,17 @@ import {
   vi,
 } from "vitest";
 import { stringify } from "yaml";
+import { probe } from "../src/adapters/probe.js";
+import { collectBoardSnapshot } from "../src/board/export.js";
+import { renderBoardPage } from "../src/board/page.js";
+import { startBoardServer } from "../src/board/server.js";
 import {
   type DoctorReport,
   doctor,
   formatDoctor,
 } from "../src/commands/doctor.js";
+import { status } from "../src/commands/status.js";
+import { writeRun } from "../src/run/store.js";
 import { bundledSkillDir } from "../src/skills/paths.js";
 import { type CliResult, cli as runCli } from "./helpers/cli.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
@@ -118,6 +124,7 @@ describe("doctor with non-billing fake executables", () => {
     return withPath(bin, {
       FENRIR_SKILLS_DIR: join(root, ".skills-home"),
       CODEX_HOME: join(root, ".codex-home"),
+      FENRIR_HOMES_FILE: join(root, "homes.yaml"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
@@ -152,6 +159,283 @@ describe("doctor with non-billing fake executables", () => {
     expect(found, `Expected diagnostic ${name}`).toBeDefined();
     return found as DoctorReport["checks"][number];
   }
+
+  it("checks every used vendor home with its environment, and checks defaults only when needed", async () => {
+    const work = join(root, "work-account");
+    const other = join(root, "other-account");
+    await mkdir(work);
+    await mkdir(other);
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({
+        codex: { work, other, absent: join(root, "absent") },
+        claude: { work },
+      }),
+    );
+    await configure({
+      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    });
+    const data = await doctorDirect({ recordHomes: true });
+    expect(
+      data.checks.find((item) => item.name === "codex.auth"),
+    ).toBeUndefined();
+    expect(data.checks.some((item) => item.name.startsWith("claude."))).toBe(
+      false,
+    );
+    expect(check(data, "codex.home.work").status).toBe("ok");
+    expect(check(data, "codex.home.other").status).toBe("ok");
+    expect(check(data, "codex.home.absent").status).toBe("warn");
+    const calls = await recordedCalls();
+    expect(
+      calls.filter((call) => call.kind === "codex" && call.args[0] === "login"),
+    ).toMatchObject([
+      { home: work, prompt: "1" },
+      { home: other, prompt: "1" },
+    ]);
+    const failed = await doctorDirect({ failedAuth: "codex" });
+    expect(check(failed, "codex.home.work").status).toBe("fail");
+    expect(check(failed, "codex.home.other").status).toBe("warn");
+    await configure({
+      host: { kind: "claude", launch_args: [] },
+      roles: { worker: { kind: "codex", packet: "worker", home: "missing" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    });
+    const missing = await doctorDirect();
+    expect(check(missing, "role.worker.home")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("missing"),
+    });
+    expect(check(missing, "role.worker.home").message).toContain(
+      join(root, "homes.yaml"),
+    );
+    expect(check(missing, "claude.auth").status).toBe("ok");
+    expect(check(missing, "claude.home.work").status).toBe("ok");
+  });
+
+  it("reports invalid homes once with severity based on configured roles", async () => {
+    await writeFile(join(root, "homes.yaml"), "codex: [");
+    expect(check(await doctorDirect(), "homes").status).toBe("warn");
+    await configure({
+      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    });
+    const data = await doctorDirect();
+    expect(check(data, "homes").status).toBe("fail");
+    expect(data.checks.filter((item) => item.name === "homes")).toHaveLength(1);
+  });
+
+  it("identifies an invalid homes entry without showing its path value", async () => {
+    const invalidPath = "recognizable-invalid-home-value";
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({ codex: { broken: invalidPath } }),
+    );
+    const data = await doctorDirect();
+    expect(check(data, "homes")).toMatchObject({
+      status: "warn",
+      message: expect.stringContaining("codex.broken"),
+    });
+    expect(check(data, "homes").message).toContain(join(root, "homes.yaml"));
+    for (const json of [false, true])
+      expect(formatDoctor(data, json)).not.toContain(invalidPath);
+  });
+
+  it.each(["missing", "file"])(
+    "reports a %s home directory with a directory repair and skips login",
+    async (mode) => {
+      const path = join(root, "recognizable-home-directory");
+      if (mode === "file") await writeFile(path, "not a directory");
+      await writeFile(
+        join(root, "homes.yaml"),
+        stringify({ codex: { work: path } }),
+      );
+      await configure({
+        roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
+        plan_partner: "worker",
+        review: { role: "worker", max_cycles: 1 },
+      });
+      const data = await doctorDirect();
+      const home = check(data, "codex.home.work");
+      expect(home.status).toBe("fail");
+      expect(home.message).toContain("Home directory is missing or unusable");
+      expect(home.message).toContain(
+        "Create the directory or fix entry codex.work",
+      );
+      expect(home.message).toContain(join(root, "homes.yaml"));
+      expect(home.message).not.toContain("login");
+      expect(home.message).not.toContain("recognizable-home-directory");
+      expect(
+        (await recordedCalls()).filter(
+          (call) => call.kind === "codex" && call.args[0] === "login",
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it("reports a home's failed auth probe with a bounded reason and login repair", async () => {
+    const path = join(root, "recognizable-home-directory");
+    await mkdir(path);
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({ codex: { work: path } }),
+    );
+    const home = check(
+      await doctorDirect({ failedAuth: "codex" }),
+      "codex.home.work",
+    );
+    expect(home.status).toBe("warn");
+    expect(home.message).toContain(
+      "Authentication status probe failed (error 1)",
+    );
+    expect(home.message).toContain(
+      "login with CODEX_HOME set to the directory of home",
+    );
+    expect(home.message).not.toContain("Create the directory");
+    expect(home.message).not.toContain("recognizable-home-directory");
+    expect(home.message).not.toContain("private-auth-diagnostic");
+  });
+
+  it("marks home probes unchecked when the binary cannot run", async () => {
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({ codex: { work: join(root, "work") } }),
+    );
+    await rm(join(bin, scriptName("codex wrapper; literal")));
+    expect(check(await doctorDirect(), "codex.home.work").message).toContain(
+      "not checked",
+    );
+  });
+
+  it.skipIf(!windows)(
+    "checks each role's sandbox marker in its own home",
+    async () => {
+      const prepared = join(root, "prepared");
+      const unprepared = join(root, "unprepared");
+      await mkdir(join(prepared, ".sandbox"), { recursive: true });
+      // Marker contents are deliberately invalid: only existence matters.
+      await writeFile(join(prepared, ".sandbox/setup_marker.json"), "not JSON");
+      await mkdir(unprepared);
+      await writeFile(
+        join(root, "homes.yaml"),
+        stringify({ codex: { prepared, unprepared } }),
+      );
+      const role = {
+        kind: "codex",
+        packet: "worker",
+        launch_args: ["-c", 'windows.sandbox="elevated"'],
+      };
+      await configure({
+        roles: {
+          worker: { ...role, home: "prepared" },
+          reviewer: { ...role, home: "unprepared" },
+        },
+        plan_partner: "worker",
+        review: { role: "reviewer", max_cycles: 1 },
+      });
+      const data = await doctorDirect();
+      expect(check(data, "sandbox.worker")).toMatchObject({
+        status: "ok",
+        message: expect.stringContaining('Home "prepared"'),
+      });
+      expect(check(data, "sandbox.reviewer")).toMatchObject({
+        status: "warn",
+        message: expect.stringContaining('Home "unprepared"'),
+      });
+    },
+  );
+
+  it("uses an explicit probe environment as the entire base", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "must-not-be-inherited");
+    const command = scriptName("claude wrapper; literal");
+    const env: NodeJS.ProcessEnv = {
+      ...doctorEnv({ recordHomes: true }),
+      GH_PROMPT_DISABLED: "0",
+    };
+    delete env.CLAUDE_CONFIG_DIR;
+    vi.stubEnv("PATH", "");
+    await probe(command, ["auth", "status"], root, env);
+    expect((await recordedCalls())[0]).toMatchObject({ prompt: "1" });
+    expect((await recordedCalls())[0]).not.toHaveProperty("home");
+    expect(env.GH_PROMPT_DISABLED).toBe("0");
+  });
+
+  it("never exposes a recognizable home path in status, doctor, board APIs or static export", async () => {
+    const privatePath = join(root, "recognizable-private-account-directory");
+    await mkdir(privatePath);
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({ codex: { work: privatePath } }),
+    );
+    await configure({
+      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
+      plan_partner: "worker",
+      review: { role: "worker", max_cycles: 1 },
+    });
+    await writeRun(root, {
+      id: "privacy",
+      agents: [
+        {
+          name: "worker",
+          role: "worker",
+          kind: "codex",
+          session_id: null,
+          pid: null,
+          worktree: root,
+          log: "worker.log",
+          status: "succeeded",
+          exit_code: 0,
+          started_at: "2026-01-01T00:00:00.000Z",
+          ended_at: "2026-01-01T00:00:01.000Z",
+          final_message_file: "reply.txt",
+          reported_at: null,
+          home: "work",
+          home_path: privatePath,
+          provider: "private-provider",
+        },
+      ],
+    });
+    const data = await doctorDirect();
+    const board = await startBoardServer({
+      root,
+      port: 0,
+      strictPort: true,
+      tracker: null,
+      listModels: null,
+    });
+    try {
+      const overview = await (await fetch(`${board.url}api/overview`)).text();
+      const detail = await (await fetch(`${board.url}api/runs/privacy`)).text();
+      expect(JSON.parse(detail).lanes[0]).toMatchObject({
+        home: "work",
+        new_session: null,
+      });
+      expect(JSON.parse(overview).roles_config.roles[0]).toMatchObject({
+        home: "work",
+        homes: ["work"],
+      });
+      const snapshot = await collectBoardSnapshot({ root, tracker: null });
+      const outputs = [
+        formatDoctor(data),
+        formatDoctor(data, true),
+        await status({ run: "privacy" }, root),
+        await status({ run: "privacy", json: true }, root),
+        overview,
+        detail,
+        renderBoardPage({ snapshot }),
+      ];
+      for (const output of outputs) {
+        expect(output).not.toContain("recognizable-private-account-directory");
+        expect(output).not.toContain("home_path");
+        expect(output).not.toContain("private-provider");
+      }
+    } finally {
+      await board.close();
+    }
+  });
 
   it("reports prerequisites and only invokes whitelisted free probes, with no credential output", async () => {
     const before = await readdir(root);

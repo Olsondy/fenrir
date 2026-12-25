@@ -43,7 +43,14 @@ program
   .requiredOption("--branch <branch>", "Worktree branch")
   .requiredOption("--prompt-file <file>", "Task prompt file")
   .requiredOption("--run <id>", "Run id")
-  .option("--resume <agent>", "Resume a finished agent in this run")
+  .option(
+    "--resume <agent>",
+    "Continue a finished agent; start a new session with context if its home or provider changed",
+  )
+  .option(
+    "--new-session",
+    "Start a new session with earlier messages (requires --resume)",
+  )
   .option(
     "--after <task>",
     "Queue after the last task of this managed run's chain",

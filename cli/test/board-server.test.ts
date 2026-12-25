@@ -61,6 +61,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   root = await template.copy("fenrir-board");
+  vi.stubEnv("FENRIR_HOMES_FILE", join(root, "homes.yaml"));
   await mark("plan", { run: "r1", note: "start" }, root);
   await taskAdd(
     "t1",
@@ -73,6 +74,143 @@ beforeEach(async () => {
 });
 
 describe("board config", () => {
+  it("reloads local homes on a tick without an overview request, preserving unknown configured names", async () => {
+    const file = join(root, "homes.yaml");
+    const configFile = join(root, ".fenrir/config.yaml");
+    const config = parse(await readFile(configFile, "utf8"));
+    config.roles.worker.home = "missing";
+    config.host = { kind: "claude", launch_args: [] };
+    await writeFile(configFile, stringify(config));
+    await writeFile(
+      file,
+      stringify({
+        codex: { second: join(root, "second"), first: join(root, "first") },
+        claude: { work: join(root, "work") },
+      }),
+    );
+    await start();
+    const read = async () =>
+      (JSON.parse((await get("/api/overview")).body) as BoardOverview)
+        .roles_config;
+    const afterTick = async (homes: string[]) => {
+      const seen = await events("/api/events", (name, data) => {
+        if (name !== "overview") return false;
+        const overview = JSON.parse(data) as BoardOverview;
+        return (
+          JSON.stringify(overview.roles_config.roles[0]?.homes) ===
+          JSON.stringify(homes)
+        );
+      });
+      return (JSON.parse(seen.at(-1)?.data ?? "{}") as BoardOverview)
+        .roles_config;
+    };
+    const initial = await read();
+    expect(initial.roles[0]).toMatchObject({
+      home: "missing",
+      homes: ["second", "first"],
+    });
+    expect(initial.host).toMatchObject({ home: null, homes: [] });
+    await writeFile(
+      file,
+      stringify({ codex: { updated: join(root, "updated") } }),
+    );
+    expect((await afterTick(["updated"])).roles[0]?.homes).toEqual(["updated"]);
+    await writeFile(
+      file,
+      `codex:\n  '20': ${JSON.stringify(root)}\n  '3': ${JSON.stringify(root)}\n`,
+    );
+    expect((await afterTick(["20", "3"])).roles[0]?.homes).toEqual(["20", "3"]);
+    await writeFile(file, "codex: [");
+    expect((await afterTick([])).roles[0]).toMatchObject({
+      home: "missing",
+      homes: [],
+    });
+    await rm(file);
+    expect((await read()).roles[0]).toMatchObject({
+      home: "missing",
+      homes: [],
+    });
+  });
+
+  it("serves the kept overview after a tick fails without polling for each request", async () => {
+    const onWarning = vi.fn();
+    await start({ onWarning });
+    const kept = await get("/api/overview");
+    const poll = vi
+      .spyOn(BoardState.prototype, "poll")
+      .mockRejectedValue(new Error("Transient read failure."));
+    await vi.waitFor(
+      () =>
+        expect(onWarning).toHaveBeenCalledWith(
+          expect.stringContaining("Transient read failure"),
+        ),
+      {
+        timeout: within(0.2),
+        interval: within(0.001),
+      },
+    );
+    // Request reads are served even while every disk refresh is failing.
+    const response = await get("/api/overview");
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(kept.body);
+    poll.mockRestore();
+  });
+
+  it("serves overview requests without starting a disk poll", async () => {
+    await start({ pollMs: within(0.9) });
+    const poll = vi
+      .spyOn(BoardState.prototype, "poll")
+      .mockRejectedValue(new Error("A request must not poll."));
+    expect((await get("/api/overview")).status).toBe(200);
+    expect(poll).not.toHaveBeenCalled();
+  });
+
+  it("accepts role homes, clears blank or null, rejects unknown homes and refuses home on host", async () => {
+    await writeFile(
+      join(root, "homes.yaml"),
+      stringify({ codex: { work: join(root, "account") } }),
+    );
+    await startWritable();
+    const save = async (home: unknown, route = "/api/config/roles/worker") =>
+      patch(route, JSON.stringify({ home, revision: await revision() }));
+    for (const clear of [null, "   "]) {
+      expect((await save("work")).status).toBe(200);
+      expect((await readRoleConfig(root, new Map())).roles[0]?.home).toBe(
+        "work",
+      );
+      const changed = await patch(
+        "/api/config/roles/worker",
+        JSON.stringify({ model: "model-x", revision: await revision() }),
+      );
+      expect(changed.status).toBe(200);
+      expect((await readRoleConfig(root, new Map())).roles[0]?.home).toBe(
+        "work",
+      );
+      expect((await save(clear)).status).toBe(200);
+      expect(
+        parse(await readFile(join(root, ".fenrir/config.yaml"), "utf8")).roles
+          .worker,
+      ).not.toHaveProperty("home");
+    }
+    const unknown = await save("unknown");
+    expect(unknown.status).toBe(422);
+    expect(JSON.parse(unknown.body).code).toBe("unknownHome");
+    expect((await save(1)).status).toBe(400);
+    expect((await save("work", "/api/config/host")).status).toBe(400);
+    expect((await save(null, "/api/config/host")).status).toBe(400);
+    const file = join(root, ".fenrir/config.yaml");
+    const config = parse(await readFile(file, "utf8"));
+    config.roles.worker.kind = "agy";
+    const before = await revision();
+    await writeFile(file, stringify(config));
+    await vi.waitFor(async () => expect(await revision()).not.toBe(before), {
+      timeout: within(0.2),
+      interval: within(0.001),
+    });
+    expect((await readRoleConfig(root, new Map())).roles[0]?.homes).toEqual([]);
+    expect((await save("work")).status).toBe(422);
+  });
+
   it("returns no host without a host section and reads role effort settings", async () => {
     expect(new BoardState(root, () => {}).rolesConfig.host).toBeNull();
     const config = await readRoleConfig(root, new Map());
@@ -120,6 +258,8 @@ describe("board config", () => {
     );
     expect(config.status).toBe("ok");
     expect(config.host).toEqual({
+      home: null,
+      homes: [],
       name: "host",
       kind: "claude",
       model: "host-model",
@@ -407,6 +547,7 @@ afterEach(async () => {
   await board?.close();
   board = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true, maxRetries: 20 });
 });
 

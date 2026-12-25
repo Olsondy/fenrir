@@ -13,6 +13,17 @@ export {
   setConfigFields,
 } from "./edit.js";
 export {
+  HOME_VARIABLES,
+  type Homes,
+  homeEnvironment,
+  homeNameSchema,
+  homeNames,
+  homesFile,
+  loadHomes,
+  providerInArgs,
+  resolveHome,
+} from "./homes.js";
+export {
   type AgentKind,
   agentKindSchema,
   BUILTIN_ROLE_PACKETS,

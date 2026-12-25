@@ -240,7 +240,7 @@ A finding in work that a card owns goes back to the worker that wrote it, whoeve
 
 - **What you may edit in a card's files:** only what changes no behavior, such as a typo, a comment or formatting. Add a line about it to the receipt copy. A one-line change of logic or of a test goes back.
 - **The same finding is still open after two resumes:** check first whether the card or the requirement is at fault. When the requirement is unclear, ask the user. Otherwise fix it yourself and record the reason in `plan.md`.
-- **The session cannot be resumed:** dispatch a fresh worker on the same task, with the card and the correction in one prompt file.
+- **The session cannot be resumed**, or the agent's account has reached its limit and the user has given the role another one: resume with `--new-session` added. The agent goes on in a new session that gets its earlier prompts and replies.
 - **The worker's sandbox blocks the fix:** do the blocked step yourself and record it in the receipt copy.
 
 ## 5. Review

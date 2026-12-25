@@ -10,11 +10,12 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { homeNameSchema } from "../config/homes.js";
 import { agentKindSchema } from "../config/schema.js";
 import { tokenUsageSchema } from "../events/schema.js";
 import { isInside, nativePath } from "./paths.js";
@@ -61,6 +62,9 @@ export const agentSchema = z.object({
   model: z.string().nullable().optional(),
   /** The configured effort; null when unknown, absent in older records. */
   effort: z.string().nullable().optional(),
+  home: homeNameSchema.nullable().optional(),
+  home_path: z.string().refine(isAbsolute).nullable().optional(),
+  provider: z.string().nullable().optional(),
   /** Durable queue identity and launch data for a supervisor interrupted before monitor startup. */
   queue_id: z.string().optional(),
   pending_dispatch: z
@@ -70,6 +74,7 @@ export const agentSchema = z.object({
       usageBaseline: tokenUsageSchema.optional(),
       branch: z.string(),
       resumed: z.boolean(),
+      new_session: z.enum(["provider", "home", "requested"]).optional(),
       sent: z.object({
         file: z.string(),
         excerpt: z.string(),
@@ -91,6 +96,8 @@ export type RunRecord = z.infer<typeof runSchema>;
 
 /** Observable attempt details, excluding the private launch journal. */
 export const agentSummarySchema = agentSchema.omit({
+  home_path: true,
+  provider: true,
   queue_id: true,
   pending_dispatch: true,
 });
@@ -98,7 +105,13 @@ export const agentSummarySchema = agentSchema.omit({
 export function agentSummary(
   agent: AgentRecord,
 ): z.infer<typeof agentSummarySchema> {
-  const { queue_id: _queue, pending_dispatch: _pending, ...summary } = agent;
+  const {
+    home_path: _homePath,
+    provider: _provider,
+    queue_id: _queue,
+    pending_dispatch: _pending,
+    ...summary
+  } = agent;
   return summary;
 }
 

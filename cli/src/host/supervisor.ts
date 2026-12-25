@@ -256,6 +256,9 @@ export class Supervisor {
               branch: head.branch,
               promptFile: head.promptFile,
               ...(head.resume === undefined ? {} : { resume: head.resume }),
+              ...(head.newSession === undefined
+                ? {}
+                : { newSession: head.newSession }),
               ...(head.attachDiff === undefined
                 ? {}
                 : { attachDiff: head.attachDiff }),

@@ -1,8 +1,16 @@
 import { fork } from "node:child_process";
-import { readFile, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { stringify } from "yaml";
 import { getAdapter } from "../src/adapters/index.js";
 import { dispatch } from "../src/commands/dispatch.js";
 import { hostResume, hostStop } from "../src/commands/host.js";
@@ -52,6 +60,330 @@ describe("a managed queue of cards", () => {
       const host = await readHost(project.root, "garden");
       return host?.state === state && host.queue.length === 2;
     });
+  const firstCardSettled = async () =>
+    until(async () => {
+      const first = (await run()).agents[0];
+      return (
+        !!first?.session_id &&
+        (await readEvents(project.root, "garden")).some(
+          (event) =>
+            event.type === "agent.activity" &&
+            event.agent === first.name &&
+            event.state === "completed",
+        )
+      );
+    });
+
+  it.each(["requested", "home", "provider"] as const)(
+    "decides a queued %s hand-over at launch and keeps the agent's task",
+    async (reason) => {
+      const oldHome = join(project.root, "old-home");
+      const presentHome = join(project.root, "present-home");
+      const homes = join(project.root, "homes.yaml");
+      await mkdir(oldHome);
+      await mkdir(presentHome);
+      await writeFile(
+        homes,
+        stringify({ codex: { old: oldHome, present: presentHome } }),
+      );
+      vi.stubEnv("FENRIR_HOMES_FILE", homes);
+      vi.stubEnv("CODEX_HOME", "inherited-home");
+      project.roleHome = "old";
+      await gated();
+      await project.start("queue");
+      await ready();
+      await withRunLock(project.root, async () => {
+        const record = await run();
+        const first = record.agents[0];
+        const host = await readHost(project.root, "garden");
+        if (!first || !host) throw new Error("Missing host or first agent.");
+        record.agents.push({
+          ...first,
+          name: "agent-old",
+          task: "old",
+          status: "succeeded",
+          session_id: reason === "requested" ? null : "old-session",
+          provider: null,
+          pid: null,
+          monitor_pid: null,
+        });
+        host.delivered.push("agent-old#1");
+        await appendEvent(project.root, "garden", {
+          source: "host",
+          type: "task.added",
+          task: "old",
+          title: "Earlier work",
+          owner: "worker",
+          after: [],
+        });
+        await writeRun(project.root, record);
+        await writeHost(project.root, host);
+      });
+      // Queue while the recorded home and provider still match.
+      await dispatch(
+        {
+          run: "garden",
+          role: "worker",
+          branch: "feat/chain",
+          promptFile: "requirement.txt",
+          resume: "agent-old",
+          after: "card3",
+          ...(reason === "requested" ? { newSession: true } : {}),
+        },
+        project.root,
+      );
+      const queued = (await readHost(project.root, "garden"))?.queue.at(-1);
+      expect(queued?.resume).toBe("agent-old");
+      if (reason === "requested") expect(queued?.newSession).toBe(true);
+      expect(
+        (await run()).agents.find((agent) => agent.name === "agent-old")
+          ?.attempt,
+      ).toBe(1);
+      // Only changes made after queueing make automatic resume impossible.
+      if (reason !== "provider") await rm(oldHome, { recursive: true });
+      project.roleHome = reason === "home" ? "present" : undefined;
+      project.launchArgs.push("-cmodel_provider=present");
+      await project.configure();
+      await release(1, 2, 3);
+      expect((await project.wait()).state).toBe("waiting-user");
+      const agent = (await run()).agents.find(
+        (entry) => entry.name === "agent-old",
+      );
+      expect(agent).toMatchObject({
+        attempt: 2,
+        task: "old",
+        provider: "present",
+        session_id: "fake-session",
+        status: "succeeded",
+      });
+      if (reason === "home")
+        expect(agent).toMatchObject({
+          home: "present",
+          home_path: presentHome,
+        });
+      else {
+        expect(agent).not.toHaveProperty("home");
+        expect(agent).not.toHaveProperty("home_path");
+      }
+      const receipt = JSON.parse(
+        await readFile(
+          join(project.root, ".worktree/feat/chain/receipt.json"),
+          "utf8",
+        ),
+      );
+      expect(receipt.args).not.toContain("resume");
+      expect(receipt.home).toBe(
+        reason === "home" ? presentHome : "inherited-home",
+      );
+      expect(receipt.stdin).toContain("This message is not available.");
+      const event = (await readEvents(project.root, "garden")).find(
+        (entry) =>
+          entry.type === "agent.dispatched" && entry.agent === "agent-old",
+      );
+      expect(event).toMatchObject({
+        attempt: 2,
+        resumed: false,
+        new_session: reason,
+        task: "old",
+      });
+    },
+  );
+
+  it("sets the named home for every queued card and omits its path from host snapshots", async () => {
+    const home = join(project.root, "account");
+    const homes = join(project.root, "homes.yaml");
+    await mkdir(home);
+    await writeFile(homes, stringify({ codex: { account: home } }));
+    vi.stubEnv("FENRIR_HOMES_FILE", homes);
+    project.roleHome = "account";
+    await gated();
+    await project.start("queue");
+    await ready();
+    for (const card of [1, 2, 3]) {
+      // The fake agent writes its receipt before it reports a session id.
+      await until(async () =>
+        (await run()).agents.some(
+          (agent) => agent.task === `card${card}` && !!agent.session_id,
+        ),
+      );
+      expect(await starts()).toContain(String(card));
+      const receipt = JSON.parse(
+        await readFile(
+          join(project.root, ".worktree/feat/chain/receipt.json"),
+          "utf8",
+        ),
+      );
+      expect(receipt.home).toBe(home);
+      const host = await readFile(join(directory(), "host.json"), "utf8");
+      expect(host).not.toContain(home);
+      expect(host).not.toContain("home_path");
+      expect(
+        JSON.stringify(await readEvents(project.root, "garden")),
+      ).not.toContain(home);
+      expect(
+        await status({ run: "garden", json: true }, project.root),
+      ).not.toContain(home);
+      await release(card);
+    }
+    await project.wait();
+    expect((await run()).agents).toMatchObject([
+      { home: "account", home_path: home },
+      { home: "account", home_path: home },
+      { home: "account", home_path: home },
+    ]);
+    expect(
+      (await readEvents(project.root, "garden")).filter(
+        (event) => event.type === "agent.dispatched",
+      ),
+    ).toMatchObject([
+      { home: "account" },
+      { home: "account" },
+      { home: "account" },
+    ]);
+    expect(
+      await readFile(join(directory(), "host.json"), "utf8"),
+    ).not.toContain("home_path");
+  });
+
+  it("refuses bad homes before adding an --after entry or changing run state", async () => {
+    const homes = join(project.root, "homes.yaml");
+    const path = join(project.root, "private-account");
+    vi.stubEnv("FENRIR_HOMES_FILE", homes);
+    await gated();
+    await project.start("queue");
+    await ready();
+    await firstCardSettled();
+    await appendEvent(project.root, "garden", {
+      source: "host",
+      type: "task.added",
+      task: "card4",
+      title: "Fourth",
+      owner: "worker",
+      after: [],
+    });
+    project.roleHome = "account";
+    await project.configure();
+    const snapshot = async () =>
+      Promise.all(
+        ["host.json", "run.json", "events.jsonl"].map((name) =>
+          readFile(join(directory(), name), "utf8"),
+        ),
+      );
+    const before = await snapshot();
+    for (const failure of ["undefined", "missing", "file", "invalid"]) {
+      if (failure === "file") await writeFile(path, "");
+      await writeFile(
+        homes,
+        failure === "invalid"
+          ? "codex: ["
+          : stringify({
+              codex: failure === "undefined" ? {} : { account: path },
+            }),
+      );
+      const error = await dispatch(
+        {
+          run: "garden",
+          role: "worker",
+          branch: "feat/chain",
+          promptFile: "requirement.txt",
+          task: "card4",
+          after: "card3",
+        },
+        project.root,
+      ).catch((failure: Error) => failure);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Home "account"');
+      expect((error as Error).message).toContain('role "worker"');
+      expect((error as Error).message).toContain(homes);
+      expect((error as Error).message).not.toContain(path);
+      expect(await snapshot()).toEqual(before);
+    }
+    project.roleHome = undefined;
+    await project.configure();
+    await release(1, 2, 3);
+    await project.wait();
+  });
+
+  it("refuses unusable present homes before queueing a requested new session", async () => {
+    const homes = join(project.root, "homes.yaml");
+    const missingHome = join(project.root, "missing-home");
+    const worktree = join(project.root, ".worktree/feat/chain");
+    vi.stubEnv("FENRIR_HOMES_FILE", homes);
+    await gated();
+    await project.start("queue");
+    await ready();
+    await firstCardSettled();
+    await withRunLock(project.root, async () => {
+      const record = await run();
+      const first = record.agents[0];
+      const host = await readHost(project.root, "garden");
+      if (!first || !host) throw new Error("Missing host or first agent.");
+      record.agents.push({
+        ...first,
+        name: "agent-old",
+        task: "old",
+        status: "succeeded",
+        session_id: "old-session",
+        pid: null,
+        monitor_pid: null,
+        reported_at: new Date().toISOString(),
+      });
+      host.delivered.push("agent-old#1");
+      await appendEvent(project.root, "garden", {
+        source: "host",
+        type: "task.added",
+        task: "old",
+        title: "Earlier work",
+        owner: "worker",
+        after: [],
+      });
+      await writeRun(project.root, record);
+      await writeHost(project.root, host);
+    });
+    project.roleHome = "present";
+    await project.configure();
+    const snapshot = async () => ({
+      files: await Promise.all(
+        ["host.json", "run.json", "events.jsonl"].map((file) =>
+          readFile(join(directory(), file), "utf8"),
+        ),
+      ),
+      worktree: await readdir(worktree),
+      registered: (await project.git("worktree", "list", "--porcelain", "-z"))
+        .stdout,
+    });
+    const options = {
+      run: "garden",
+      role: "worker",
+      branch: "feat/chain",
+      promptFile: "requirement.txt",
+      task: "old",
+      after: "card3",
+    };
+    for (const content of [
+      "codex: {}",
+      stringify({ codex: { present: missingHome } }),
+      "codex: [",
+    ]) {
+      await writeFile(homes, content);
+      const before = await snapshot();
+      const expected = await dispatch(options, project.root).catch(
+        (error: Error) => error,
+      );
+      const error = await dispatch(
+        { ...options, resume: "agent-old", newSession: true },
+        project.root,
+      ).catch((error: Error) => error);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Home "present"');
+      expect((error as Error).message).toBe((expected as Error).message);
+      expect(await snapshot()).toEqual(before);
+    }
+    project.roleHome = undefined;
+    await project.configure();
+    await release(1, 2, 3);
+    await project.wait();
+  });
 
   it("runs three cards in order, holds an answer, and wakes once with all results", async () => {
     await gated();
@@ -472,10 +804,22 @@ describe("a managed queue of cards", () => {
     expect((await readHost(project.root, "garden"))?.queue).toEqual([]);
   });
 
-  it.each([false, true])(
-    "recovers a committed queued launch, including a monitor whose supervisor disconnected: %s",
-    async (disconnected) => {
+  it.each([
+    { disconnected: false, claimed: false },
+    { disconnected: true, claimed: false },
+    { disconnected: true, claimed: true },
+  ])(
+    "recovers a committed queued launch (disconnected: $disconnected, claimed before resume: $claimed)",
+    async ({ disconnected, claimed }) => {
+      const recordedHome = join(project.root, "recorded-home");
+      const homes = join(project.root, "homes.yaml");
+      const homeLog = join(project.root, "home-log.jsonl");
+      await mkdir(recordedHome);
+      await writeFile(homes, "invalid: [");
+      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       await gated();
+      project.launchArgs.push(`--fake-home-log=${homeLog}`);
+      await project.configure();
       await project.start("queue");
       await ready();
       // The supervisor may still be delivering card1 to its monitor when the
@@ -512,6 +856,8 @@ describe("a managed queue of cards", () => {
         const agent: AgentRecord = {
           ...previous,
           name: "agent-recovered",
+          home: "recorded",
+          home_path: recordedHome,
           task: card.task,
           pid: null,
           monitor_pid: null,
@@ -537,6 +883,7 @@ describe("a managed queue of cards", () => {
           stdin: invocation.stdin,
           branch: card.branch,
           resumed: false,
+          new_session: "requested",
           sent: {
             file: "recovered.sent.txt",
             excerpt: "card2",
@@ -561,9 +908,47 @@ describe("a managed queue of cards", () => {
         // This is the crash boundary: run.json is committed; host.json still has card2.
       });
       await utimes(beat, 0, 0);
+      if (!launch) throw new Error("Missing launch data.");
+      const task = launch;
+      const pending = task.agent.pending_dispatch;
+      if (!pending) throw new Error("Missing launch journal.");
+      const dispatched = {
+        source: "cli" as const,
+        type: "agent.dispatched" as const,
+        agent: task.agent.name,
+        attempt: task.agent.attempt ?? 1,
+        role: task.agent.role,
+        kind: task.agent.kind,
+        branch: pending.branch,
+        task: task.agent.task ?? null,
+        resumed: pending.resumed,
+        new_session: pending.new_session,
+        sent: pending.sent,
+        ...(task.agent.home ? { home: task.agent.home } : {}),
+        ...(task.agent.model ? { model: task.agent.model } : {}),
+        ...(task.agent.effort ? { effort: task.agent.effort } : {}),
+      };
+      const dispatches = async () =>
+        (await readEvents(project.root, "garden")).filter(
+          (event) =>
+            event.type === "agent.dispatched" &&
+            event.agent === task.agent.name,
+        );
+      // Journal-only recovery must write the event; a live monitor can only
+      // exist after its supervisor has already written it.
+      expect(await dispatches()).toHaveLength(0);
       if (disconnected) {
-        if (!launch) throw new Error("Missing launch data.");
-        const task = launch;
+        // A supervisor consumes the queue entry before publishing the event
+        // and starting the monitor. Only journal-only recovery repairs it.
+        await withRunLock(project.root, async () => {
+          const host = await readHost(project.root, "garden");
+          if (!host || host.queue[0]?.id !== task.agent.queue_id)
+            throw new Error("Missing committed queue entry.");
+          host.queue.shift();
+          host.chain = task.agent.task ?? null;
+          await writeHost(project.root, host);
+        });
+        await appendEvent(project.root, "garden", dispatched);
         const monitor = fork(
           new URL("../src/run/worker.ts", import.meta.url),
           [],
@@ -579,21 +964,62 @@ describe("a managed queue of cards", () => {
           monitor.send(task, (error) => {
             if (error) reject(error);
             else {
-              monitor.disconnect();
+              if (!claimed && monitor.connected) monitor.disconnect();
               resolve();
             }
           });
         });
         monitor.unref();
-        await release(2);
-        // A disconnect can arrive before the child receives its task. Resume
-        // must replay that launch, or leave its surviving monitor in charge.
+        if (claimed) {
+          // Keep card2 gated and observe durable ownership before hostResume.
+          await until(async () =>
+            (await run()).agents.some(
+              (agent) =>
+                agent.name === task.agent.name &&
+                agent.monitor_pid === monitor.pid,
+            ),
+          );
+          const current = (await run()).agents.find(
+            (agent) => agent.name === task.agent.name,
+          );
+          expect(current).toMatchObject({
+            status: "running",
+            monitor_pid: monitor.pid,
+          });
+          expect(current).not.toHaveProperty("pending_dispatch");
+          if (monitor.connected) monitor.disconnect();
+        }
+        // Without the ownership wait, disconnect may precede task delivery.
+        // Recovery must replay the launch or retain its existing monitor.
       }
       await hostResume({ run: "garden" }, project.root);
       await release(2, 3);
       expect((await project.wait()).state).toBe("waiting-user");
       expect(await starts()).toEqual(["1", "2", "3"]);
       expect((await run()).agents).toHaveLength(3);
+      expect(
+        (await run()).agents.find((agent) => agent.name === "agent-recovered"),
+      ).toMatchObject({ home: "recorded", home_path: recordedHome });
+      const received = (await readFile(homeLog, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(received.find((entry) => entry.card === "2").home).toBe(
+        recordedHome,
+      );
+      expect(
+        await readFile(join(directory(), "host.json"), "utf8"),
+      ).not.toContain("home_path");
+      const events = await dispatches();
+      expect(events).toHaveLength(1);
+      expect(events).toMatchObject([
+        {
+          ...dispatched,
+          home: "recorded",
+          resumed: false,
+          new_session: "requested",
+        },
+      ]);
       expect(
         (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
       ).toHaveLength(3);
@@ -616,68 +1042,98 @@ describe("a managed queue of cards", () => {
     expect(await starts()).toEqual(["1", "2"]);
   });
 
-  it("queues a resume with an inherited task and attaches the current diff at launch", async () => {
-    await gated();
-    await project.start("queue");
-    await ready();
-    await withRunLock(project.root, async () => {
-      const record = await run();
-      const previous = record.agents[0];
-      const host = await readHost(project.root, "garden");
-      if (!previous || !host) throw new Error("Missing host.");
-      record.agents.push({
-        ...previous,
-        name: "agent-old",
+  it.each([false, true])(
+    "queues a resume with its recorded home (present: %s) and attaches the current diff at launch",
+    async (hasHome) => {
+      const recordedHome = join(project.root, "recorded-home");
+      const changedHome = join(project.root, "changed-home");
+      const homes = join(project.root, "homes.yaml");
+      await mkdir(recordedHome);
+      await mkdir(changedHome);
+      await writeFile(homes, stringify({ codex: { changed: changedHome } }));
+      vi.stubEnv("FENRIR_HOMES_FILE", homes);
+      vi.stubEnv("CODEX_HOME", "inherited-home");
+      await gated();
+      await project.start("queue");
+      await ready();
+      await withRunLock(project.root, async () => {
+        const record = await run();
+        const previous = record.agents[0];
+        const host = await readHost(project.root, "garden");
+        if (!previous || !host) throw new Error("Missing host.");
+        record.agents.push({
+          ...previous,
+          name: "agent-old",
+          ...(hasHome ? { home: "recorded", home_path: recordedHome } : {}),
+          task: "old",
+          status: "succeeded",
+          session_id: "fake-session",
+          pid: null,
+          monitor_pid: null,
+        });
+        const older = record.agents.at(-1);
+        if (!hasHome && older) delete older.provider;
+        host.delivered.push("agent-old#1");
+        await appendEvent(project.root, "garden", {
+          source: "host",
+          type: "task.added",
+          task: "old",
+          title: "Earlier work",
+          owner: "worker",
+          after: [],
+        });
+        await writeRun(project.root, record);
+        await writeHost(project.root, host);
+      });
+      const options = {
+        run: "garden",
+        role: "worker",
+        branch: "feat/chain",
+        promptFile: "requirement.txt",
+        resume: "agent-old",
+        after: "card3",
+        attachDiff: "HEAD",
+      };
+      project.roleHome = "changed";
+      if (!hasHome) project.launchArgs.push("-cmodel_provider=present");
+      await project.configure();
+      expect(await dispatch(options, project.root)).toBe(
+        "Queued old after card3.",
+      );
+      await expect(dispatch(options, project.root)).rejects.toThrow("already");
+      await release(1, 2, 3);
+      expect((await project.wait()).state).toBe("waiting-user");
+      const resumed = (await run()).agents.find(
+        (agent) => agent.name === "agent-old",
+      );
+      expect(resumed).toMatchObject({
         task: "old",
+        attempt: 2,
         status: "succeeded",
-        session_id: "fake-session",
-        pid: null,
-        monitor_pid: null,
       });
-      host.delivered.push("agent-old#1");
-      await appendEvent(project.root, "garden", {
-        source: "host",
-        type: "task.added",
-        task: "old",
-        title: "Earlier work",
-        owner: "worker",
-        after: [],
-      });
-      await writeRun(project.root, record);
-      await writeHost(project.root, host);
-    });
-    const options = {
-      run: "garden",
-      role: "worker",
-      branch: "feat/chain",
-      promptFile: "requirement.txt",
-      resume: "agent-old",
-      after: "card3",
-      attachDiff: "HEAD",
-    };
-    expect(await dispatch(options, project.root)).toBe(
-      "Queued old after card3.",
-    );
-    await expect(dispatch(options, project.root)).rejects.toThrow("already");
-    await release(1, 2, 3);
-    expect((await project.wait()).state).toBe("waiting-user");
-    const resumed = (await run()).agents.find(
-      (agent) => agent.name === "agent-old",
-    );
-    expect(resumed).toMatchObject({
-      task: "old",
-      attempt: 2,
-      status: "succeeded",
-    });
-    expect(
-      (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
-    ).toHaveLength(4);
-    const event = (await readEvents(project.root, "garden")).find(
-      (event) =>
-        event.type === "agent.dispatched" && event.agent === "agent-old",
-    );
-    expect(event).toMatchObject({ resumed: true, task: "old" });
-  });
+      if (hasHome)
+        expect(resumed).toMatchObject({
+          home: "recorded",
+          home_path: recordedHome,
+        });
+      else expect(resumed).not.toHaveProperty("home_path");
+      const receipt = JSON.parse(
+        await readFile(
+          join(project.root, ".worktree/feat/chain/receipt.json"),
+          "utf8",
+        ),
+      );
+      expect(receipt.home).toBe(hasHome ? recordedHome : "inherited-home");
+      expect(
+        (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
+      ).toHaveLength(4);
+      const event = (await readEvents(project.root, "garden")).find(
+        (event) =>
+          event.type === "agent.dispatched" && event.agent === "agent-old",
+      );
+      expect(event).toMatchObject({ resumed: true, task: "old" });
+    },
+  );
 
   it("validates a queued dispatch immediately and refuses duplicate or non-tail links", async () => {
     await gated();

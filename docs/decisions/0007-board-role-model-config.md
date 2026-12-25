@@ -1,6 +1,6 @@
 # ADR 0007: The board may set a role's model
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0011](0011-account-per-role.md) (the board may also set a role's home)
 - Date: 2026-12-11; amended 2026-12-24 (reasoning effort and the managed host, [#78](https://github.com/Olsondy/fenrir/issues/78), see [Amendment](#amendment-2026-12-24-effort-and-the-managed-host))
 - Amends: [ADR 0004](0004-lite-and-board-no-full-mode.md) ("a local, read-only view"), [ADR 0002](0002-observable-workflow-board.md) (the board serves GET only)
 

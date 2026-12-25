@@ -65,6 +65,37 @@ describe("status agent effort", () => {
     reported_at: null,
   };
 
+  it("shows HOME only when an attempt uses one and omits the JSON key for default accounts", async () => {
+    await writeRun(project.root, { id: "test", agents: [agent] });
+    expect(
+      (await status({ run: "test" }, project.root)).split("\n")[1],
+    ).not.toContain("HOME");
+    expect(
+      JSON.parse(await status({ run: "test", json: true }, project.root))
+        .agents[0],
+    ).not.toHaveProperty("home");
+    await writeRun(project.root, {
+      id: "test",
+      agents: [
+        { ...agent, home: "work" },
+        { ...agent, name: "agent-2", home: null },
+      ],
+    });
+    const lines = (await status({ run: "test" }, project.root)).split("\n");
+    expect(lines[1]?.split("\t").slice(3, 6)).toEqual([
+      "MODEL",
+      "HOME",
+      "STATUS",
+    ]);
+    expect(lines[2]?.split("\t")[4]).toBe("work");
+    expect(lines[3]?.split("\t")[4]).toBe("-");
+    const data = JSON.parse(
+      await status({ run: "test", json: true }, project.root),
+    );
+    expect(data.agents[0].home).toBe("work");
+    expect(data.agents[1]).not.toHaveProperty("home");
+  });
+
   it.each(["claimed", "failed"])(
     "keeps an unclaimed launch recoverable, hides it from status and removes it when %s",
     async (outcome) => {

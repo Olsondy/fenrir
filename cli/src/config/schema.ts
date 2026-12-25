@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export const homeNameSchema = z
+  .string()
+  .refine(
+    (name) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.exec(name)?.[0] === name,
+    "Use 1–64 letters, digits, underscores or hyphens, starting with a letter or digit.",
+  );
+
 const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 /** True for C0 control characters and DEL, which a model name never contains. */
 export function hasControlCharacter(text: string): boolean {
@@ -179,12 +186,21 @@ const roleSchema = z
     packet: z.enum(BUILTIN_ROLE_PACKETS).optional(),
     instructions: nonEmptyString.optional(),
     kind: agentKindSchema,
+    home: homeNameSchema.optional(),
     /** Passed as the vendor's model flag; without it the vendor default applies. */
     model: modelNameSchema.optional(),
     effort: effortSchema.optional(),
     launch_args: z.array(z.string()).default([]),
   })
   .superRefine((role, context) => {
+    if (role.kind === "agy" && role.home !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["home"],
+        message:
+          "agy does not support homes. Remove home or choose codex or claude.",
+      });
+    }
     if ((role.packet === undefined) === (role.instructions === undefined)) {
       context.addIssue({
         code: "custom",
@@ -361,6 +377,7 @@ export type RoleConfig =
       packet: BuiltinRolePacket;
       instructions?: never;
       kind: AgentKind;
+      home?: string;
       model?: string;
       effort?: string;
       launch_args: string[];
@@ -369,6 +386,7 @@ export type RoleConfig =
       instructions: string;
       packet?: never;
       kind: AgentKind;
+      home?: string;
       model?: string;
       effort?: string;
       launch_args: string[];

@@ -94,6 +94,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     branch: z.string(),
     task: z.string().nullable(),
     resumed: z.boolean(),
+    new_session: z.enum(["provider", "home", "requested"]).optional(),
+    home: z.string().optional(),
     /** The role's configured model; absent when the vendor default applies. */
     model: z.string().min(1).optional(),
     effort: z.string().min(1).optional(),

@@ -58,6 +58,40 @@ describe("usage totals", () => {
 });
 
 describe("resume baseline", () => {
+  it("subtracts only usage from the current agent session", () => {
+    const fresh: RunEvent = {
+      at: "2026-01-01T00:00:00.000Z",
+      run: "example",
+      source: "cli",
+      type: "agent.dispatched",
+      agent: "a",
+      attempt: 3,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/task",
+      task: null,
+      resumed: false,
+      new_session: "requested",
+    };
+    const old = [
+      usageEvent("a", 1, { input_tokens: 100 }),
+      usageEvent("a", 2, { input_tokens: 50 }),
+    ];
+    expect(usageBaseline([...old, fresh], "a", 3)).toBeUndefined();
+    const current = [
+      ...old,
+      fresh,
+      usageEvent("a", 3, { input_tokens: 10 }),
+      usageEvent("a", 4, { input_tokens: 20 }),
+    ];
+    expect(usageBaseline(current, "a", 4)).toEqual({ input_tokens: 10 });
+    expect(usageBaseline(current, "a", 5)).toEqual({ input_tokens: 30 });
+    // Future boundaries and another agent's resets cannot alter an earlier baseline.
+    expect(usageBaseline(current, "a", 2)).toEqual({ input_tokens: 100 });
+    expect(
+      usageBaseline([...current, { ...fresh, agent: "b", attempt: 5 }], "a", 5),
+    ).toEqual({ input_tokens: 30 });
+  });
   it("resets only the host session baseline at fresh starts and preserves run totals", () => {
     const envelope = {
       source: "cli" as const,

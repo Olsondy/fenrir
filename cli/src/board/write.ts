@@ -76,15 +76,25 @@ export function parseChangeBody(text: string): {
     typeof body !== "object" ||
     Array.isArray(body) ||
     Object.keys(body).some(
-      (key) => key !== "model" && key !== "effort" && key !== "revision",
+      (key) =>
+        key !== "model" &&
+        key !== "effort" &&
+        key !== "home" &&
+        key !== "revision",
     )
   )
-    throw new WriteRequestError(400, "Send only model, effort and revision.");
+    throw new WriteRequestError(
+      400,
+      "Send only model, effort, home and revision.",
+    );
   const { revision, ...fields } = body as Record<string, unknown>;
   if (typeof revision !== "string" || Object.keys(fields).length === 0)
-    throw new WriteRequestError(400, "Send a revision and model or effort.");
+    throw new WriteRequestError(
+      400,
+      "Send a revision and model, effort or home.",
+    );
   const change: ConfigChange = {};
-  for (const key of ["model", "effort"] as const) {
+  for (const key of ["model", "effort", "home"] as const) {
     if (!Object.hasOwn(fields, key)) continue;
     const value = fields[key];
     if (value !== null && typeof value !== "string")

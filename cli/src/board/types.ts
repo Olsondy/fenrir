@@ -66,6 +66,8 @@ export interface ActivityEntry {
 export type LaneStatus = "starting" | "running" | "succeeded" | "failed";
 
 export interface AgentLane {
+  home: string | null;
+  new_session: "provider" | "home" | "requested" | null;
   /** `${agent}#${attempt}` */
   key: string;
   agent: string;
@@ -328,6 +330,8 @@ export interface BoardOverview {
 }
 
 export interface BoardRoleEntry {
+  home: string | null;
+  homes: string[];
   name: string;
   kind: AgentKind;
   model: string | null;

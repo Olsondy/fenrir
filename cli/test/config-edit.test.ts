@@ -58,6 +58,30 @@ function changedLines(before: string, after: string): string[] {
 }
 
 describe("setConfigFields model preservation", () => {
+  it.each(["\n", "\r\n"])(
+    "splices home insertion, replacement and removal without touching other bytes (%j)",
+    (eol) => {
+      const before = CONFIG.replaceAll("\n", eol);
+      const target = { kind: "role", role: "worker" } as const;
+      const inserted = setConfigFields(before, target, { home: "work" });
+      expect(inserted).toBe(
+        before.replace(
+          `    packet: worker${eol}`,
+          `    home: work${eol}    packet: worker${eol}`,
+        ),
+      );
+      const commented = inserted.replace("home: work", "home: work  # account");
+      expect(setConfigFields(commented, target, { home: "other" })).toBe(
+        commented.replace("home: work", "home: other"),
+      );
+      expect(setConfigFields(commented, target, { home: null })).toBe(before);
+      const flow = "roles: {worker: {kind: codex, packet: worker}}\n";
+      expect(
+        parse(setConfigFields(flow, target, { home: "work" })).roles.worker
+          .home,
+      ).toBe("work");
+    },
+  );
   it("changes only the model line and keeps every comment", () => {
     expect(
       changedLines(
@@ -168,7 +192,45 @@ describe("editConfig model preservation", () => {
     await writeFile(file, CONFIG);
   });
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it("validates homes for the role vendor, allows clearing and keeps model locks independent", async () => {
+    const homes = join(root, "homes.yaml");
+    vi.stubEnv("FENRIR_HOMES_FILE", homes);
+    await writeFile(
+      homes,
+      stringify({ codex: { work: join(root, "account") } }),
+    );
+    const target = { kind: "role", role: "pinned" } as const;
+    const save = async (home: string | null, role: string = target.role) =>
+      editConfig(
+        root,
+        { kind: "role", role },
+        { home },
+        { expectedRevision: configRevision(await readFile(file, "utf8")) },
+      );
+    await save("work");
+    expect(parse(await readFile(file, "utf8")).roles.pinned.home).toBe("work");
+    for (const role of ["pinned", "planner"])
+      await expect(save("missing", role)).rejects.toMatchObject({
+        code: "unknownHome",
+        status: 422,
+      });
+    await expect(save("work", "planner")).rejects.toMatchObject({
+      code: "unknownHome",
+      status: 422,
+    });
+    await writeFile(homes, "codex: [");
+    await expect(save("work")).rejects.toMatchObject({
+      code: "unknownHome",
+      status: 422,
+    });
+    await save("   ");
+    expect(parse(await readFile(file, "utf8")).roles.pinned).not.toHaveProperty(
+      "home",
+    );
   });
 
   it("writes the new model atomically and returns the new revision", async () => {

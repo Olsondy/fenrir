@@ -120,8 +120,17 @@ Checks include:
   - `launch_args` do not set `windows.sandbox`, or set an unknown value;
   - the role may write and uses `unelevated`, where many tests cannot run;
   - the role uses `elevated` and Codex has not set that sandbox up for this
-    user (no `.sandbox/setup_marker.json` in `CODEX_HOME`, by default
-    `~/.codex`).
+    user (no `.sandbox/setup_marker.json` in the role's home, else in
+    `CODEX_HOME`, by default `~/.codex`).
+- [Homes](#homes-an-account-per-role), when this computer defines any or a role
+  names one:
+  - `<kind>.home.<name>` for each home of a vendor the project uses: the
+    directory exists and the CLI is logged in there. A problem is `fail` when a
+    role uses the home, otherwise `warn`.
+  - `role.<role>.home` is `fail` when the role names a home that this computer
+    does not define.
+  - `homes` reports an invalid homes file: `fail` when a role has `home`,
+    otherwise `warn`.
 - `skills.fenrir` and `skills.dev-sop`: `warn` when the copy in
   `~/.agents/skills` is missing or differs from the skills this fenrir
   carries. Run `fenrir setup`. These checks never fail.
@@ -135,7 +144,9 @@ Checks include:
   not submit prompts. A failed status probe is a failure with login/repair
   instructions. Antigravity reports `warn` with `not checked` because there
   is no supported non-billing auth probe. An unavailable binary also leaves
-  its auth and version checks `not checked`.
+  its auth and version checks `not checked`. This is the vendor's default
+  account; the check is left out when every role of the vendor has a `home` and
+  the managed host does not use the vendor.
 - `github.repo`: the project's GitHub repository from its git remotes
   (`origin` first, else the only GitHub remote); `warn` when there is none.
 - `gh auth status`, which must succeed when the project has a GitHub remote:
@@ -193,6 +204,22 @@ builder, keeps the agent name and session id, appends to the existing log, and
 replaces that agent's status and timestamps with the new attempt. Each attempt
 gets a separate final message file. A changed role kind affects new agents;
 it cannot resume a different vendor's session.
+
+A resume stays in the [home](#homes-an-account-per-role) the agent was started
+in. When it cannot succeed, dispatch starts a **new session with the context**
+instead, and says so on stderr:
+
+- **When:** the recorded home's directory is gone, or the role's Codex
+  `model_provider` in `launch_args` differs from the one the agent was started
+  with. Agents recorded by an older fenrir have no provider id and resume as
+  before.
+- **On request:** `--resume <agent> --new-session`, also for an agent without a
+  session id. Use it to move open work to another account.
+- **What the agent gets:** the role instructions, the agent's earlier prompts and
+  replies in order, then the new prompt. Diffs attached to earlier prompts are
+  left out.
+- **What stays:** the agent's name, task and worktree. It is the agent's next
+  attempt, in the home the role names now.
 
 `--task <id>` links the attempt to a task registered with `fenrir task add` in
 the same run; an unknown task is exit 1. A resume stays on the previous
@@ -265,7 +292,9 @@ without it count as 1), `task` is the `--task` id or `null`, and `model` is
 the role's configured model or `null` for the vendor default (absent in older
 records). `effort` is the reasoning effort set in the configuration, also when
 it is set in `launch_args`, or `null` when fenrir knows none (absent in older
-records).
+records). `home` and `home_path` are the name and directory of the home the agent
+runs in, when it has one, and `provider` is the Codex `model_provider` set in
+`launch_args`, or `null`. `home_path` and `provider` appear in no output.
 
 State writers serialize through `.fenrir/runs/.state.lock` and replace JSON files
 atomically. `cli/src/run/store.ts` provides `projectPaths`, `currentRun`,
@@ -304,7 +333,9 @@ running at that moment cannot record their completion.
 
 Text status lists each agent's role, kind, model (`vendor default` when none is
 known; followed by the effort in brackets when fenrir knows it), status, elapsed time, tokens, exit code and log path, then a `Usage:`
-line with the run's total when any agent reported usage. JSON status returns
+line with the run's total when any agent reported usage. When an agent has a
+[home](#homes-an-account-per-role), a `HOME` column gives its name, and JSON has
+`home` on that agent. JSON status returns
 `{ "run": "<run-id>", "agents": [...] }`, with the persisted agent fields plus
 `elapsed` in seconds, `model` (the stream-reported model, else the configured
 one, else `null`), `effort` (or `null`) and `usage` (the attempt's latest usage or `null`), and a
@@ -379,7 +410,7 @@ state, agent state and the workflow phase are computed from it.
 
 | Source | Type | Fields | Written by |
 | --- | --- | --- | --- |
-| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `model?`, `effort?`, `sent?` | dispatch, before the monitor starts |
+| `cli` | `agent.dispatched` | `agent`, `attempt`, `role`, `kind`, `branch`, `task`, `resumed`, `new_session?`, `home?`, `model?`, `effort?`, `sent?` | dispatch, before the monitor starts |
 | `cli` | `agent.started` | `agent`, `attempt`, `pid` | monitor |
 | `cli` | `agent.session` | `agent`, `attempt`, `session_id` | monitor, once per attempt |
 | `agent` | `agent.activity` | `agent`, `attempt`, `kind`, `summary`, `detail?`, `item?`, `state?` | monitor, while the agent runs |
@@ -412,6 +443,10 @@ model the vendor's stream names (Claude Code does; Codex and agy do not).
 set in `launch_args`. It is what fenrir passed on: a vendor may treat a level that
 the model lacks in its own way. Without a setting the field is absent, because
 the vendor's own configuration then decides.
+`agent.dispatched.home` is the name of the [home](#homes-an-account-per-role) the
+agent runs in. `new_session` marks a resume that started a new vendor session
+(`resumed` is then `false`) and says why: `home` (its directory is gone),
+`provider` (the provider id changed) or `requested` (`--new-session`).
 `agent.usage.usage` is the attempt's cumulative usage so far, so the latest
 record replaces earlier ones: `input_tokens` (including cached input),
 `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `context_used`,
@@ -778,8 +813,13 @@ Each has a model and a reasoning effort.
   such as `example-high`, changes to its sibling, such as `example-medium`.
 - **Default** means that fenrir passes nothing and the vendor's own
   configuration decides. fenrir does not read it, so the board does not name it.
-- **What a choice writes.** A choice saves at once, and writes only `model` and
-  `effort` of that role or of `host` in the configuration file in use. Comments
+- **Changing the account.** A role whose vendor has
+  [homes](#homes-an-account-per-role) on this computer has a row with their names
+  and the default account. Agents already started stay in their home; new ones
+  use the choice. The managed host has no such row.
+- **What a choice writes.** A choice saves at once, and writes only `model`,
+  `effort` and `home` of that role, or `model` and `effort` of `host`, in the
+  configuration file in use. Comments
   and every other key are kept. The file belongs to the project, so the choice
   applies to all its runs.
 - **When it applies.** A role uses it from its next dispatch or resume, the
@@ -788,11 +828,12 @@ Each has a model and a reasoning effort.
   locked, each on its own. A hand edit of the file shows up on open pages;
   saving over it is refused and the page reloads the file.
 
-This is the only change the board makes ([ADR 0007](decisions/0007-board-role-model-config.md)).
+This is the only change the board makes ([ADR 0007](decisions/0007-board-role-model-config.md),
+[ADR 0011](decisions/0011-account-per-role.md)).
 It never dispatches, and writes no run state. The write is
 `PATCH /api/config/roles/<role>` or `PATCH /api/config/host` with a JSON body
-`{ "model"?: string | null, "effort"?: string | null, "revision": string }`, with
-at least one of the first two, and must carry:
+`{ "model"?: string | null, "effort"?: string | null, "home"?: string | null, "revision": string }`,
+with at least one of the first three (`home` only for a role), and must carry:
 - the page's origin;
 - the token the server embeds in the page it serves (a new one per start);
 - the revision (sha256) of the file the page last read: 409 when the file
@@ -920,7 +961,7 @@ of the run's branches; one card per run, then specs and issues without a run;
 run summaries carry `title`, `issues`, `branches`, `started_at` and
 `latest_lane`); `GET /api/runs/<id>` (`?until=<n>` for the run as of
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
-`config` or `null`), `effort` and `usage`, and `summary.usage` adds tokens and same-currency
+`config` or `null`), `effort`, `home` (a name or `null`), `new_session` and `usage`, and `summary.usage` adds tokens and same-currency
 cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative
 path>`; `GET /api/runs/<id>/message?agent=<name>&attempt=<n>&side=sent|reply`
 (`text`, `role`, `attached`, `truncated`); `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
@@ -993,6 +1034,8 @@ agents:
     name ends in a level, such as `example-high`.
   - **Codex** has `--effort` in 0.180.0; whether older versions have it was not
     checked.
+- `home` is optional, for `codex` and `claude` roles: the name of the
+  [home](#homes-an-account-per-role), and so the account, the role runs with.
 - `host` is optional and turns on the [managed host](#managed-host).
 - `board.auto_start` is `true` by default, also without a `board` section. `false`
   turns off the [automatic start](#automatic-start) of the board.
@@ -1025,6 +1068,96 @@ Failures throw `ConfigError` with the config file path, failing field paths and
 repair instructions; command handlers should print `error.message` to stderr
 and return exit 1. The loader checks configuration structure and role references;
 filesystem, binary and auth checks belong to `doctor`.
+
+## Homes: an account per role
+
+An agent CLI keeps its login, settings, user-level instructions and sessions in
+one directory, its home. With two homes, two roles of one vendor can use two
+accounts in one run ([ADR 0011](decisions/0011-account-per-role.md)).
+
+Define the homes once per computer, in `~/.fenrir/homes.yaml`:
+
+```yaml
+codex:
+  subscription: ~/.codex-subscription
+  team: ~/.codex-team
+claude:
+  work: ~/.claude-work
+```
+
+Name one in the project's `.fenrir/config.yaml`:
+
+```yaml
+roles:
+  worker:
+    packet: worker
+    kind: codex
+    home: subscription
+    launch_args: [--sandbox, workspace-write]
+```
+
+- **What fenrir does.** It sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for that
+  agent's process only. A role without `home` gets the environment fenrir itself
+  was started with. Antigravity roles and the managed host cannot have a home.
+- **The homes file.** Names are 1–64 letters, digits, `_` or `-`, starting with a
+  letter or digit. Paths are absolute, on Windows with a drive or as a UNC path,
+  or start with `~/`. `FENRIR_HOMES_FILE` names another file.
+- **Shared projects.** The project file holds only the name. On a computer that
+  does not define it, the configuration stays valid, but the role cannot be
+  dispatched.
+- **What is shown.** `status` and the board show the name, never the path. fenrir
+  opens no file in a home.
+
+**Prepare a home.** Create the directory, then log in once with the variable set:
+
+```sh
+mkdir ~/.codex-subscription
+CODEX_HOME=~/.codex-subscription codex login
+```
+
+In PowerShell:
+
+```powershell
+mkdir ~/.codex-subscription
+$env:CODEX_HOME = "$HOME/.codex-subscription"; codex login
+Remove-Item Env:CODEX_HOME
+```
+
+For Claude Code use `CLAUDE_CONFIG_DIR` and `claude auth login`. A new home starts
+without the settings and user-level instructions of the default one; copy what
+the role needs. On Windows, each Codex home needs its own setup of the
+[elevated sandbox](#codexs-sandbox-on-windows). Then run `fenrir doctor`.
+
+**Open sessions.** A session exists only in the home it was started in:
+
+- Changing a role's `home`, or the path behind a name, affects new agents. A
+  resume stays in the agent's own home.
+- `--resume <agent> --new-session` continues the work in the role's present home,
+  for example when the first account has reached its limit.
+- When the home's directory is gone, a resume starts a new session by itself (see
+  [Dispatch and status](#dispatch-and-status)).
+
+### Another provider for one role
+
+When only the provider differs, no second home is needed. Codex takes it from the
+role's `launch_args`:
+
+```yaml
+launch_args:
+  - --sandbox
+  - workspace-write
+  - -c
+  - 'model_provider="acme-relay"'
+  - -c
+  - 'model_providers.acme-relay={name="acme-relay",base_url="http://127.0.0.1:8080/v1",wire_api="responses"}'
+```
+
+- **Use a provider id of your own,** not the name of the gateway behind it. Some
+  gateways move the sessions recorded under their own name to another provider,
+  and Codex then refuses to resume them. fenrir cannot see this, since it does not
+  read Codex's records; continue such an agent with `--new-session`.
+- **Changing the id** makes open sessions impossible to resume. fenrir notices
+  this and starts a new session with the context.
 
 ## Agent adapters
 
@@ -1172,7 +1305,9 @@ worker:
 and tests that start processes work.
 
 - It needs one setup with administrator approval. Start `codex` once in a
-  terminal and accept its sandbox setup; `fenrir doctor` warns until then.
+  terminal and accept its sandbox setup; `fenrir doctor` warns until then. Each
+  [home](#homes-an-account-per-role) needs its own setup: start `codex` with
+  `CODEX_HOME` set to it.
 - Codex can need the setup again, for example when a proxy port in the
   environment changes and the role has no network access. `codex exec` cannot
   ask for the approval: every command then fails with

@@ -10,8 +10,11 @@ export async function probe(
   command: string,
   args: string[],
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ stdout: string; stderr: string }> {
-  const [file = command, ...rest] = await resolveCommand([command, ...args]);
+  const [file = command, ...rest] = await resolveCommand([command, ...args], {
+    env,
+  });
   const execution = execute(file, rest, {
     cwd,
     windowsHide: true,
@@ -19,7 +22,7 @@ export async function probe(
     maxBuffer: 1024 * 1024,
     encoding: "utf8",
     shell: false,
-    env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+    env: { ...env, GH_PROMPT_DISABLED: "1" },
   });
   execution.child.stdin?.end();
   return execution;

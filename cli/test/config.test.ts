@@ -597,6 +597,41 @@ describe("loadConfig", () => {
     await writeFile(configFile, stringify(config));
   }
 
+  it("accepts machine-independent home names and rejects unsupported kinds or invalid names", async () => {
+    const base = validConfig();
+    for (const kind of ["codex", "claude"]) {
+      await writeConfig({
+        ...base,
+        roles: {
+          ...base.roles,
+          worker: { ...base.roles.worker, kind, home: "not-defined-here" },
+        },
+      });
+      expect((await loadConfig(projectRoot)).roles.worker?.home).toBe(
+        "not-defined-here",
+      );
+    }
+    for (const home of ["", " space", "a/b", "x".repeat(65)]) {
+      await writeConfig({
+        ...base,
+        roles: { ...base.roles, worker: { ...base.roles.worker, home } },
+      });
+      await expect(loadConfig(projectRoot)).rejects.toThrow(
+        "roles.worker.home",
+      );
+    }
+    await writeConfig({
+      ...base,
+      roles: {
+        ...base.roles,
+        worker: { ...base.roles.worker, kind: "agy", home: "work" },
+      },
+    });
+    await expect(loadConfig(projectRoot)).rejects.toThrow(
+      "agy does not support homes",
+    );
+  });
+
   it("accepts candidate models per vendor and checks every model name", async () => {
     await writeConfig({
       ...validConfig(),

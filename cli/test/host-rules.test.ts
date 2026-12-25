@@ -126,6 +126,16 @@ const facts = (extra: Partial<MergeFacts> = {}): MergeFacts => ({
 });
 
 describe("next step of a managed run", () => {
+  it("refuses a new session without an agent to continue", () => {
+    expect(
+      queueAfterReason(
+        host(),
+        [],
+        { after: "one", task: "two", branch: "feat/task", newSession: true },
+        "",
+      ),
+    ).toBe("--new-session requires --resume.");
+  });
   it("checks the host before it gets the requirement", () => {
     expect(
       stepFromRun(host({ probed: false, briefed: false }), [], []),
