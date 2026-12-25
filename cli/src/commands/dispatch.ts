@@ -437,8 +437,9 @@ export async function dispatch(
       );
     return { home: role.home, home_path: path };
   };
-  // First dispatches resolve before mutation. Queued resumes decide at launch.
-  const firstHome = options.resume ? undefined : await resolveRoleHome();
+  // First dispatches and requested new sessions validate before queue writes.
+  const firstHome =
+    !options.resume || options.newSession ? await resolveRoleHome() : undefined;
   await requireSignOff(root, id, options.role, config.plan_partner);
   const [instructions, prompt] = await Promise.all([
     readRoleInstructions(root, role),
@@ -453,6 +454,7 @@ export async function dispatch(
     ? resolve(root, command)
     : command;
   const adapter = getAdapter(role.kind, config);
+  const provider = providerInArgs(role.kind, role.launch_args);
   const worktree = await validateBranch(root, options.branch);
   const readState = async () => {
     // Again under the lock: `fenrir host start` may have taken the run meanwhile.
@@ -492,7 +494,6 @@ export async function dispatch(
   const record = async (attached: string): Promise<Prepared> => {
     const directory = runDirectory(root, id);
     const { run, previous, taskId } = await readState();
-    const provider = providerInArgs(role.kind, role.launch_args);
     const newSession = await newSessionReason(
       previous,
       options.newSession,
@@ -620,7 +621,13 @@ export async function dispatch(
     return prepared;
   };
   const prepared = await withDispatchLock(root, async () => {
-    await withRunLock(root, readState);
+    await withRunLock(root, async () => {
+      const { previous } = await readState();
+      // Automatic hand-overs need the recorded agent; queued ones reach this
+      // check only at launch. Refuse bad present homes before worktree writes.
+      if (await newSessionReason(previous, options.newSession, provider))
+        await resolveRoleHome();
+    });
     // Git may take long here, so other processes must be able to use the state.
     await ensureWorktree(root, options.branch);
     const attached =

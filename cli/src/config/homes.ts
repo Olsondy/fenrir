@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
-import { parseDocument } from "yaml";
+import { join, posix, win32 } from "node:path";
+import { isAlias, isMap, isScalar, parseDocument, type YAMLMap } from "yaml";
 import { type AgentKind, codexConfigValue, homeNameSchema } from "./schema.js";
 
 export { homeNameSchema } from "./schema.js";
@@ -29,7 +29,33 @@ export function homesFile(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
 ): string {
-  return env.FENRIR_HOMES_FILE ?? join(home, ".fenrir", "homes.yaml");
+  return env.FENRIR_HOMES_FILE?.trim()
+    ? env.FENRIR_HOMES_FILE
+    : join(home, ".fenrir", "homes.yaml");
+}
+
+/** Resolves a home path without inheriting a drive from the current directory. */
+export function resolveHomePath(
+  value: string,
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (value.includes("\0")) return null;
+  const paths = platform === "win32" ? win32 : posix;
+  if (
+    value.startsWith("~/") ||
+    (platform === "win32" && value.startsWith("~\\"))
+  ) {
+    const relative = value.slice(2);
+    // A drive-relative path (C:account) also discards the supplied home.
+    if (!relative || paths.parse(relative).root !== "") return null;
+    return paths.resolve(home, relative);
+  }
+  const absolute =
+    platform === "win32"
+      ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(value)
+      : paths.isAbsolute(value);
+  return absolute ? paths.normalize(value) : null;
 }
 
 export async function loadHomes(
@@ -48,6 +74,28 @@ export async function loadHomes(
     throw invalid("<root>", `Cannot read homes (${code ?? "unknown error"}).`);
   }
   const document = parseDocument(source);
+  if (document.errors.some((error) => error.code !== "DUPLICATE_KEY"))
+    throw invalid("<root>", "Invalid YAML; check syntax and duplicate keys.");
+  // YAML distinguishes scalar types; our lookup and displayed names use text.
+  const checkDuplicateNames = (mapping: YAMLMap, prefix: string): void => {
+    const seen = new Set<string>();
+    for (const pair of mapping.items) {
+      const key = isAlias(pair.key) ? pair.key.resolve(document) : pair.key;
+      if (!isScalar(key)) continue;
+      const name = String(key.value);
+      const entry = prefix ? `${prefix}.${name}` : name;
+      if (seen.has(name)) throw invalid(entry, "Duplicate entry name.");
+      seen.add(name);
+    }
+  };
+  if (isMap(document.contents)) {
+    checkDuplicateNames(document.contents, "");
+    for (const pair of document.contents.items) {
+      const key = isAlias(pair.key) ? pair.key.resolve(document) : pair.key;
+      if (isScalar(key) && isMap(pair.value))
+        checkDuplicateNames(pair.value, String(key.value));
+    }
+  }
   if (document.errors.length)
     throw invalid("<root>", "Invalid YAML; check syntax and duplicate keys.");
   if (document.contents === null) return {};
@@ -76,20 +124,14 @@ export async function loadHomes(
       const entry = `${kind}.${name}`;
       if (!homeNameSchema.safeParse(name).success)
         throw invalid(entry, "Invalid home name.");
-      if (typeof value !== "string" || value.includes("\0"))
+      const path =
+        typeof value === "string" ? resolveHomePath(value, home) : null;
+      if (path === null)
         throw invalid(
           entry,
-          "Expected an absolute path or a path starting with ~/.",
+          "Expected a fully absolute path, or a home prefix followed by a non-empty subpath.",
         );
-      const expanded =
-        value.startsWith("~/") ||
-        (process.platform === "win32" && value.startsWith("~\\"));
-      if (!expanded && !isAbsolute(value))
-        throw invalid(
-          entry,
-          "Expected an absolute path or a path starting with ~/.",
-        );
-      paths[name] = expanded ? resolve(home, value.slice(2)) : resolve(value);
+      paths[name] = path;
     }
     homes[kind] = paths;
     const entriesInFile =

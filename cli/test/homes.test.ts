@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
+import { resolveHomePath } from "../src/config/homes.js";
 import {
   HOME_VARIABLES,
   homeEnvironment,
@@ -13,6 +14,87 @@ import {
   providerInArgs,
   resolveHome,
 } from "../src/config/index.js";
+
+const homeDirectories = {
+  linux: "/users/example",
+  win32: "C:\\Users\\example",
+};
+const homePaths: {
+  platform: keyof typeof homeDirectories;
+  value: string;
+  expected: string | null;
+}[] = [
+  { platform: "linux", value: "/accounts/work", expected: "/accounts/work" },
+  { platform: "linux", value: "/", expected: "/" },
+  { platform: "linux", value: "~/work", expected: "/users/example/work" },
+  {
+    platform: "linux",
+    value: "~/nested/../work",
+    expected: "/users/example/work",
+  },
+  {
+    platform: "linux",
+    value: "~/C:\\other",
+    expected: "/users/example/C:\\other",
+  },
+  { platform: "linux", value: "~\\work", expected: null },
+  { platform: "linux", value: "~/", expected: null },
+  { platform: "linux", value: "~//tmp/other", expected: null },
+  { platform: "linux", value: "~/\\other", expected: "/users/example/\\other" },
+  { platform: "linux", value: "C:\\accounts\\work", expected: null },
+  { platform: "linux", value: "relative-account", expected: null },
+  { platform: "linux", value: "~other/work", expected: null },
+  { platform: "linux", value: "", expected: null },
+  {
+    platform: "win32",
+    value: "C:\\accounts\\work",
+    expected: "C:\\accounts\\work",
+  },
+  {
+    platform: "win32",
+    value: "D:/accounts/work",
+    expected: "D:\\accounts\\work",
+  },
+  { platform: "win32", value: "C:\\", expected: "C:\\" },
+  {
+    platform: "win32",
+    value: "\\\\server\\share\\work",
+    expected: "\\\\server\\share\\work",
+  },
+  {
+    platform: "win32",
+    value: "//server/share/work",
+    expected: "\\\\server\\share\\work",
+  },
+  {
+    platform: "win32",
+    value: "\\\\server\\share",
+    expected: "\\\\server\\share\\",
+  },
+  { platform: "win32", value: "~/work", expected: "C:\\Users\\example\\work" },
+  { platform: "win32", value: "~\\work", expected: "C:\\Users\\example\\work" },
+  {
+    platform: "win32",
+    value: "~/nested/../work",
+    expected: "C:\\Users\\example\\work",
+  },
+  { platform: "win32", value: "/accounts/work", expected: null },
+  { platform: "win32", value: "\\accounts\\work", expected: null },
+  { platform: "win32", value: "C:accounts\\work", expected: null },
+  { platform: "win32", value: "\\\\server", expected: null },
+  { platform: "win32", value: "//server/", expected: null },
+  { platform: "win32", value: "~/", expected: null },
+  { platform: "win32", value: "~\\", expected: null },
+  { platform: "win32", value: "~//tmp/other", expected: null },
+  { platform: "win32", value: "~/C:\\other", expected: null },
+  { platform: "win32", value: "~\\D:/other", expected: null },
+  { platform: "win32", value: "~/C:other", expected: null },
+  { platform: "win32", value: "~/\\other", expected: null },
+  { platform: "win32", value: "~/\\\\server\\share", expected: null },
+  { platform: "win32", value: "relative-account", expected: null },
+  { platform: "win32", value: "~other/work", expected: null },
+  { platform: "win32", value: "", expected: null },
+];
 
 describe("machine homes", () => {
   let root: string;
@@ -25,6 +107,71 @@ describe("machine homes", () => {
     await rm(root, { recursive: true, force: true });
   });
   const load = () => loadHomes({ FENRIR_HOMES_FILE: file }, root);
+
+  it.each(homePaths)(
+    "validates $platform home path $value",
+    async ({ platform, value, expected }) => {
+      const home = homeDirectories[platform];
+      expect(resolveHomePath(value, home, platform)).toBe(expected);
+      if (platform !== process.platform) return;
+      await writeFile(file, stringify({ codex: { work: value } }));
+      const loaded = loadHomes({ FENRIR_HOMES_FILE: file }, home);
+      if (expected === null) {
+        const error = await loaded.catch((failure: Error) => failure);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain(`${file}: codex.work:`);
+        if (value) expect((error as Error).message).not.toContain(value);
+      } else expect(resolveHome(await loaded, "codex", "work")).toBe(expected);
+    },
+  );
+
+  it.each(["", " ", "\t\n"])(
+    "uses the default homes file for a blank override (%j)",
+    async (override) => {
+      const env = { FENRIR_HOMES_FILE: override };
+      expect(homesFile(env, root)).toBe(homesFile({}, root));
+      await mkdir(join(root, ".fenrir"));
+      await writeFile(
+        homesFile({}, root),
+        stringify({ codex: { work: root } }),
+      );
+      expect(resolveHome(await loadHomes(env, root), "codex", "work")).toBe(
+        root,
+      );
+    },
+  );
+
+  it.each([
+    {
+      source: "codex:\n  1: /first-account\n  '1': /second-account\n",
+      entry: "codex.1",
+    },
+    {
+      source: "claude:\n  01: /first-account\n  '1': /second-account\n",
+      entry: "claude.1",
+    },
+    { source: "1: {}\n'1': {}\n", entry: "1" },
+    { source: "codex: {}\n'codex': {}\n", entry: "codex" },
+    {
+      source: "codex:\n  work: /first-account\n  'work': /second-account\n",
+      entry: "codex.work",
+    },
+    {
+      source:
+        "codex:\n  &name work: /first-account\n  *name : /second-account\n",
+      entry: "codex.work",
+    },
+    { source: "&vendor codex: {}\n*vendor : {}\n", entry: "codex" },
+  ])("rejects duplicate textual keys at $entry", async ({ source, entry }) => {
+    await writeFile(file, source);
+    const error = await load().catch((failure: Error) => failure);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(
+      `${file}: ${entry}: Duplicate entry name.`,
+    );
+    expect((error as Error).message).not.toContain("/first-account");
+    expect((error as Error).message).not.toContain("/second-account");
+  });
 
   it.each([
     "",

@@ -1100,8 +1100,8 @@ roles:
   agent's process only. A role without `home` gets the environment fenrir itself
   was started with. Antigravity roles and the managed host cannot have a home.
 - **The homes file.** Names are 1–64 letters, digits, `_` or `-`, starting with a
-  letter or digit. Paths are absolute or start with `~/`. `FENRIR_HOMES_FILE`
-  names another file.
+  letter or digit. Paths are absolute, on Windows with a drive or as a UNC path,
+  or start with `~/`. `FENRIR_HOMES_FILE` names another file.
 - **Shared projects.** The project file holds only the name. On a computer that
   does not define it, the configuration stays valid, but the role cannot be
   dispatched.

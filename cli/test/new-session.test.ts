@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
@@ -314,25 +314,58 @@ describe("a new session for a finished agent", () => {
     await project.completed("test", first.name);
   });
 
-  it("validates the present home before recording a new attempt", async () => {
-    const first = await project.completed("test", await project.dispatch());
-    const homes = join(project.root, "homes.yaml");
-    vi.stubEnv("FENRIR_HOMES_FILE", homes);
-    await configure("missing");
-    const before = await readFile(join(directory(), "run.json"), "utf8");
-    for (const content of ["codex: {}", "codex: ["]) {
-      await writeFile(homes, content);
-      await expect(
-        project.dispatch({ resume: first.name, newSession: true }),
-      ).rejects.toThrow('Home "missing"');
-      expect(await readFile(join(directory(), "run.json"), "utf8")).toBe(
-        before,
-      );
-      expect(
-        (await readEvents(project.root, "test")).filter(
-          (event) => event.type === "agent.dispatched",
+  it.each(["requested", "home", "provider"] as const)(
+    "refuses unusable present homes before recreating a worktree (%s)",
+    async (reason) => {
+      const homes = join(project.root, "homes.yaml");
+      const oldHome = join(project.root, "old-home");
+      const missingHome = join(project.root, "missing-home");
+      await mkdir(oldHome);
+      await writeFile(homes, stringify({ codex: { old: oldHome } }));
+      vi.stubEnv("FENRIR_HOMES_FILE", homes);
+      await configure("old");
+      const first = await project.completed("test", await project.dispatch());
+      await project.git("worktree", "remove", "--force", first.worktree);
+      if (reason === "home") await rm(oldHome, { recursive: true });
+      if (reason === "provider")
+        project.launchArgs = ["-cmodel_provider=present"];
+      await configure("present");
+      const absent = (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      };
+      const snapshot = async () => ({
+        files: await Promise.all(
+          ["host.json", "run.json", "events.jsonl"].map((file) =>
+            readFile(join(directory(), file), "utf8").catch(absent),
+          ),
         ),
-      ).toHaveLength(1);
-    }
-  });
+        worktree: await readdir(first.worktree).catch(absent),
+        registered: (await project.git("worktree", "list", "--porcelain", "-z"))
+          .stdout,
+      });
+      for (const content of [
+        "codex: {}",
+        stringify({ codex: { present: missingHome } }),
+        "codex: [",
+      ]) {
+        await writeFile(homes, content);
+        const before = await snapshot();
+        expect(before.worktree).toBeNull();
+        const expected = await project
+          .dispatch({ run: "first", branch: "feat/first" })
+          .catch((error: Error) => error);
+        const error = await project
+          .dispatch({
+            resume: first.name,
+            newSession: reason === "requested",
+          })
+          .catch((error: Error) => error);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain('Home "present"');
+        expect((error as Error).message).toBe((expected as Error).message);
+        expect(await snapshot()).toEqual(before);
+      }
+    },
+  );
 });
