@@ -1,5 +1,6 @@
 import { fork } from "node:child_process";
 import {
+  appendFile,
   mkdir,
   readdir,
   readFile,
@@ -16,7 +17,8 @@ import { dispatch } from "../src/commands/dispatch.js";
 import { hostResume, hostStop } from "../src/commands/host.js";
 import { status } from "../src/commands/status.js";
 import { loadConfig } from "../src/config/index.js";
-import { appendEvent, readEvents } from "../src/events/log.js";
+import { appendEvent, formatEvent, readEvents } from "../src/events/log.js";
+import type { NewEvent } from "../src/events/schema.js";
 import { beat, readHost, writeHost } from "../src/host/state.js";
 import { processExists } from "../src/run/process.js";
 import {
@@ -73,6 +75,139 @@ describe("a managed queue of cards", () => {
         )
       );
     });
+
+  it("refuses --after without writes and checks a queued resume again at launch", async () => {
+    await gated();
+    await project.start("queue");
+    await ready();
+    await firstCardSettled();
+    await withRunLock(project.root, async () => {
+      const record = await run();
+      const first = record.agents[0];
+      const host = await readHost(project.root, "garden");
+      if (!first || !host) throw new Error("Missing host or first agent.");
+      record.agents.push({
+        ...first,
+        name: "agent-old",
+        task: "old",
+        attempt: 4,
+        status: "succeeded",
+        session_id: "old-session",
+        pid: null,
+        monitor_pid: null,
+        reported_at: new Date().toISOString(),
+      });
+      host.delivered.push("agent-old#4");
+      await appendEvent(project.root, "garden", {
+        source: "host",
+        type: "task.added",
+        task: "old",
+        title: "Earlier work",
+        owner: "worker",
+        after: [],
+      });
+      await writeRun(project.root, record);
+      await writeHost(project.root, host);
+    });
+    const round = async (attempt: number) => {
+      const events: NewEvent[] = [
+        {
+          source: "cli",
+          type: "agent.dispatched",
+          agent: "agent-old",
+          attempt,
+          role: "worker",
+          kind: "codex",
+          branch: "feat/chain",
+          task: "old",
+          resumed: true,
+        },
+        {
+          source: "cli",
+          type: "agent.exited",
+          agent: "agent-old",
+          attempt,
+          status: "succeeded",
+          exit_code: 0,
+          recovered: false,
+        },
+        {
+          source: "host",
+          type: "task.status",
+          task: "old",
+          status: "rework",
+          note: "Fix the result.",
+        },
+      ];
+      const at = new Date(`2026-01-01T00:00:0${attempt}.000Z`);
+      await appendFile(
+        join(directory(), "events.jsonl"),
+        events.map((event) => formatEvent("garden", event, at)).join(""),
+      );
+    };
+    for (let attempt = 1; attempt <= 4; attempt++) await round(attempt);
+    const options = {
+      run: "garden",
+      role: "worker",
+      branch: "feat/chain",
+      promptFile: "requirement.txt",
+      after: "card3",
+    };
+    const snapshot = () =>
+      Promise.all(
+        ["host.json", "run.json", "events.jsonl"].map((file) =>
+          readFile(join(directory(), file), "utf8"),
+        ),
+      );
+    const before = await snapshot();
+    for (const extra of [
+      { task: "old" },
+      { resume: "agent-old" },
+      { resume: "agent-old", newSession: true },
+    ]) {
+      await expect(
+        dispatch({ ...options, ...extra }, project.root),
+      ).rejects.toThrow("sent back 4 times");
+      expect(await snapshot()).toEqual(before);
+    }
+    await withRunLock(project.root, async () => {
+      await appendEvent(project.root, "garden", {
+        source: "host",
+        type: "task.added",
+        task: "question",
+        title: "How to proceed?",
+        owner: "user",
+        after: ["old"],
+      });
+      const host = await readHost(project.root, "garden");
+      if (!host) throw new Error("Missing host.");
+      host.user_answers.push({
+        task: "question",
+        at: "2026-01-01T00:00:04.000Z",
+      });
+      await writeHost(project.root, host);
+    });
+    expect(
+      await dispatch({ ...options, resume: "agent-old" }, project.root),
+    ).toBe("Queued old after card3.");
+    await round(5);
+    await release(1, 2, 3);
+    expect((await project.wait()).state).toBe("waiting-user");
+    expect(await starts()).toEqual(["1", "2", "3"]);
+    expect(
+      (await run()).agents.find((agent) => agent.name === "agent-old")?.attempt,
+    ).toBe(4);
+    const events = await readEvents(project.root, "garden");
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "agent.dispatched" && event.agent === "agent-old",
+      ),
+    ).toHaveLength(5);
+    const news = (await project.prompts()).at(-1)?.prompt;
+    expect(news).toContain("sent back 5 times");
+    expect(news).toContain("Tasks not started: old");
+  });
 
   it.each(["requested", "home", "provider"] as const)(
     "decides a queued %s hand-over at launch and keeps the agent's task",

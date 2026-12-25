@@ -225,6 +225,22 @@ instead, and says so on stderr:
 the same run; an unknown task is exit 1. A resume stays on the previous
 attempt's task: omitting `--task` keeps it, naming a different one is exit 1.
 
+A task that was sent back more than three times gets no further agent until the
+user has decided how to go on. Dispatch exits 1 and writes nothing; this holds
+for a new agent, `--resume`, `--new-session` and `--after`.
+
+- **What counts:** a `rework` recorded after an attempt of the task succeeded,
+  whoever recorded it. Failed attempts and a second `rework` before the next
+  successful attempt do not count. `rework` itself can always be recorded.
+- **What lifts it:** the answer to a question in a task added with
+  `--owner user --after <task>`, newer than the latest send-back that counts. In
+  a [managed run](#managed-host) that is an answer passed on with
+  `fenrir host answer`; otherwise the question's task set to `done`.
+- **For how long:** until the task is sent back again. Then a new answer is
+  needed.
+
+The limit is fixed; there is no configuration key.
+
 The prompt (role instructions, then the prompt file) reaches the agent on its
 stdin, which is then closed; nothing about it goes on the command line, so its
 size is not limited by the platform.

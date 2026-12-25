@@ -9,6 +9,7 @@ import type { TurnResult } from "./turn.js";
 
 export const summaryLimit = 6_000;
 const reminderLimit = 2;
+const reworkLimit = 3;
 
 /** Why the host's next turn starts. */
 export type Wake =
@@ -248,6 +249,59 @@ export function missingSignoff(
   if (asked && host.user_answers.some((answer) => answer.at >= asked))
     return undefined;
   return "The user has not signed off the plan. Mark the phase signoff, set a task owned by the user to waiting-user with the plan summary in --note, and end your turn. This holds also when no decision is open.";
+}
+
+/** undefined when the task may be dispatched, otherwise the error message. */
+export function missingReworkAnswer(
+  host: Pick<HostRecord, "user_answers"> | null,
+  events: readonly RunEvent[],
+  task: string,
+): string | undefined {
+  const owners = new Map<string, string | null>();
+  let succeeded = false;
+  let count = 0;
+  let latest = -1;
+  for (const [index, event] of events.entries()) {
+    if (event.type === "agent.dispatched")
+      owners.set(`${event.agent}#${event.attempt}`, event.task);
+    else if (
+      event.type === "agent.exited" &&
+      event.status === "succeeded" &&
+      owners.get(`${event.agent}#${event.attempt}`) === task
+    )
+      succeeded = true;
+    else if (
+      event.type === "task.status" &&
+      event.task === task &&
+      event.status === "rework" &&
+      succeeded
+    ) {
+      count++;
+      latest = index;
+      succeeded = false;
+    }
+  }
+  const asked = events[latest];
+  if (count <= reworkLimit || !asked) return undefined;
+  const questions = new Set(
+    reduceTasks(events)
+      .filter((entry) => entry.owner === "user" && entry.after.includes(task))
+      .map((entry) => entry.id),
+  );
+  const answered = host
+    ? host.user_answers.some(
+        (answer) => questions.has(answer.task) && answer.at >= asked.at,
+      )
+    : events
+        .slice(latest + 1)
+        .some(
+          (event) =>
+            event.type === "task.status" &&
+            event.status === "done" &&
+            questions.has(event.task),
+        );
+  if (answered) return undefined;
+  return `Task "${task}" has been sent back ${count} times. Ask the user in a task added with --owner user --after ${task}, set it to waiting-user, and dispatch after the answer.`;
 }
 
 /** A new level needs a user answer after the last event that recorded one. */

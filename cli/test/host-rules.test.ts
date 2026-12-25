@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { RunEvent } from "../src/events/schema.js";
+import type { NewEvent, RunEvent } from "../src/events/schema.js";
 import type { Task } from "../src/events/tasks.js";
 import type { MergeFacts, PullRequest } from "../src/host/merge.js";
 import { commitsBehind, pullRequests } from "../src/host/merge.js";
 import {
   closingGaps,
   missingLevelAgreement,
+  missingReworkAnswer,
   missingSignoff,
   needsFreshSession,
   probeCommands,
@@ -587,6 +588,222 @@ describe("sign-off", () => {
     expect(missingSignoff(answer(late), [phase("plan", early)])).toBeDefined();
     expect(missingSignoff(answer(late), [asked])).toBeUndefined();
   });
+});
+
+describe("rework answers", () => {
+  function log() {
+    const events: RunEvent[] = [];
+    const add = (event: NewEvent) => {
+      events.push({
+        ...event,
+        run: "garden",
+        at: new Date(Date.parse(now) + events.length).toISOString(),
+      });
+    };
+    const question = (task = "question", owner = "user", after = ["card"]) =>
+      add({
+        source: "host",
+        type: "task.added",
+        task,
+        title: task,
+        owner,
+        after,
+      });
+    const status = (task: string, status: "rework" | "done") =>
+      add({ source: "host", type: "task.status", task, status });
+    const attempt = (
+      task = "card",
+      status: "succeeded" | "failed" = "succeeded",
+    ) => {
+      const attempt = events.length + 1;
+      add({
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "worker",
+        attempt,
+        role: "worker",
+        kind: "codex",
+        branch: "feat/garden",
+        task,
+        resumed: true,
+      });
+      add({
+        source: "cli",
+        type: "agent.exited",
+        agent: "worker",
+        attempt,
+        status,
+        exit_code: status === "succeeded" ? 0 : 1,
+        recovered: false,
+      });
+    };
+    const rounds = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        attempt();
+        status("card", "rework");
+      }
+    };
+    const last = () => {
+      const event = events.at(-1);
+      if (!event) throw new Error("Missing event.");
+      return event;
+    };
+    return { events, add, question, status, attempt, rounds, last };
+  }
+
+  it.each(["light", "full"] as const)(
+    "allows three send-backs and refuses the fourth at level %s",
+    (level) => {
+      const { events, add, rounds } = log();
+      add({
+        source: "cli",
+        type: "host.started",
+        branch: "feat/garden",
+        resumed: false,
+        level,
+      });
+      for (const current of [host(), null]) {
+        expect(missingReworkAnswer(current, [], "card")).toBeUndefined();
+        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+      }
+      rounds(3);
+      for (const current of [host(), null])
+        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+      rounds(1);
+      for (const current of [host(), null]) {
+        const reason = missingReworkAnswer(current, events, "card");
+        expect(reason).toContain('Task "card"');
+        expect(reason).toContain("4 times");
+        expect(reason).toContain("--owner user --after card");
+        expect(reason).toContain("waiting-user");
+      }
+    },
+  );
+
+  it("counts only successful exits attributed by agent and attempt, regardless of who sent work back", () => {
+    const { events, add, rounds, attempt, status } = log();
+    status("card", "rework");
+    rounds(3);
+    status("card", "rework");
+    attempt("card", "failed");
+    status("card", "rework");
+    attempt("other");
+    status("other", "rework");
+    status("card", "rework");
+    add({
+      source: "cli",
+      type: "agent.exited",
+      agent: "unknown",
+      attempt: 1,
+      status: "succeeded",
+      exit_code: 0,
+      recovered: false,
+    });
+    status("card", "rework");
+    for (const current of [host(), null])
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    for (const [attempt, task] of [
+      [101, "card"],
+      [102, "other"],
+    ] as const)
+      add({
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "worker",
+        attempt,
+        role: "worker",
+        kind: "codex",
+        branch: "feat/garden",
+        task,
+        resumed: true,
+      });
+    add({
+      source: "cli",
+      type: "agent.exited",
+      agent: "worker",
+      attempt: 101,
+      status: "succeeded",
+      exit_code: 0,
+      recovered: false,
+    });
+    add({
+      source: "host",
+      type: "task.status",
+      task: "card",
+      status: "rework",
+      by: "ci",
+    });
+    for (const current of [host(), null]) {
+      expect(missingReworkAnswer(current, events, "card")).toContain("4 times");
+      expect(missingReworkAnswer(current, events, "other")).toBeUndefined();
+    }
+  });
+
+  it("requires a managed answer to a related user task at or after the latest counted send-back", () => {
+    const { events, rounds, question, status, last } = log();
+    question();
+    question("unrelated", "user", ["other"]);
+    question("host-question", "host");
+    const early = last().at;
+    rounds(4);
+    const latest = last().at;
+    status("question", "done");
+    for (const user_answers of [
+      [],
+      [{ task: "question", at: early }],
+      [{ task: "unrelated", at: latest }],
+      [{ task: "host-question", at: latest }],
+      [{ task: "missing", at: latest }],
+    ])
+      expect(
+        missingReworkAnswer(host({ user_answers }), events, "card"),
+      ).toContain("4 times");
+    expect(
+      missingReworkAnswer(
+        host({ user_answers: [{ task: "question", at: latest }] }),
+        events,
+        "card",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("uses log position for unmanaged answers and ignores unrelated or earlier done records", () => {
+    const { events, rounds, question, status, last } = log();
+    question();
+    question("unrelated", "user", ["other"]);
+    question("host-question", "host");
+    status("question", "done");
+    rounds(4);
+    status("unrelated", "done");
+    status("host-question", "done");
+    expect(missingReworkAnswer(null, events, "card")).toContain("4 times");
+    status("question", "done");
+    const done = last();
+    done.at = now;
+    expect(missingReworkAnswer(null, events, "card")).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    "allows retries after an answer but needs another answer on send-back five (managed: %s)",
+    (managed) => {
+      const { events, rounds, question, status, attempt, last } = log();
+      question();
+      rounds(4);
+      status("question", "done");
+      const current = managed
+        ? host({ user_answers: [{ task: "question", at: last().at }] })
+        : null;
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+      attempt("card", "failed");
+      status("card", "rework");
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+      rounds(1);
+      expect(missingReworkAnswer(current, events, "card")).toContain("5 times");
+      status("question", "done");
+      current?.user_answers.push({ task: "question", at: last().at });
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    },
+  );
 });
 
 describe("level agreement", () => {

@@ -2,11 +2,14 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
+import { hostAnswer } from "../src/commands/host.js";
 import { status } from "../src/commands/status.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { watch } from "../src/commands/watch.js";
 import { HOME_VARIABLES } from "../src/config/homes.js";
-import { readEvents } from "../src/events/log.js";
+import { appendEvents, readEvents } from "../src/events/log.js";
+import type { NewEvent } from "../src/events/schema.js";
+import { writeHost } from "../src/host/state.js";
 import {
   readRun,
   readRunOrEmpty,
@@ -38,6 +41,184 @@ describe("dispatch, status and watch with a fake adapter", () => {
     if (reviewer !== undefined) config.roles.reviewer.home = reviewer;
     await writeFile(file, stringify(config));
   }
+
+  it.each([false, true])(
+    "refuses dispatch and resumes without writes after four send-backs (managed: %s)",
+    async (managed) => {
+      await taskAdd(
+        "card",
+        { run: "test", title: "Work", owner: "worker" },
+        root,
+      );
+      const history: NewEvent[] = [];
+      for (let attempt = 1; attempt <= 3; attempt++)
+        history.push(
+          {
+            source: "cli",
+            type: "agent.dispatched",
+            agent: "earlier",
+            attempt,
+            role: "worker",
+            kind: "codex",
+            branch: "feat/task",
+            task: "card",
+            resumed: false,
+          },
+          {
+            source: "cli",
+            type: "agent.exited",
+            agent: "earlier",
+            attempt,
+            status: "succeeded",
+            exit_code: 0,
+            recovered: false,
+          },
+          {
+            source: "host",
+            type: "task.status",
+            task: "card",
+            status: "rework",
+            note: "Fix the result.",
+          },
+        );
+      await appendEvents(root, "test", history);
+      if (managed) {
+        const at = new Date().toISOString();
+        await writeHost(root, {
+          run: "test",
+          branch: "feat/task",
+          base: "main",
+          base_commit: "a".repeat(40),
+          head: "b".repeat(40),
+          after_run: null,
+          session_id: null,
+          state: "blocked",
+          supervisor: null,
+          turns: 0,
+          turn_limit: 30,
+          turn: null,
+          turn_news: null,
+          probed: true,
+          briefed: true,
+          resumed: false,
+          queue: [],
+          chain_results: [],
+          chain: null,
+          queue_break: null,
+          fresh: false,
+          delivered: [],
+          answers: [],
+          answered: [],
+          user_answers: [],
+          checks_reported: null,
+          reminders: 0,
+          denied: [],
+          message: "",
+          reason: "no-progress",
+          note: null,
+          stop: null,
+          started_at: at,
+          updated_at: at,
+        });
+        await appendEvents(root, "test", [
+          {
+            source: "cli",
+            type: "host.started",
+            branch: "feat/task",
+            resumed: false,
+            level: "full",
+          },
+          { source: "host", type: "phase.marked", phase: "build" },
+        ]);
+      }
+      const first = await project.completed(
+        "test",
+        await project.dispatch({ task: "card" }),
+      );
+      await taskSet(
+        "card",
+        "rework",
+        { run: "test", note: "Fourth send-back." },
+        root,
+      );
+      const directory = join(root, ".fenrir/runs/test");
+      const snapshot = () =>
+        Promise.all([
+          ...[
+            "events.jsonl",
+            "run.json",
+            ...(managed ? ["host.json"] : []),
+          ].map((file) => readFile(join(directory, file), "utf8")),
+          readdir(join(root, ".worktree/feat")),
+          readFile(join(first.worktree, "receipt.json"), "utf8"),
+        ]);
+      const refuse = async (count: number) => {
+        const before = await snapshot();
+        for (const options of [
+          { branch: "feat/refused", task: "card" },
+          { resume: first.name },
+          { resume: first.name, newSession: true },
+        ] as const) {
+          const result = project.dispatch(options);
+          await expect(result).rejects.toThrow(`sent back ${count} times`);
+          await expect(result).rejects.toThrow("--owner user --after card");
+          expect(await snapshot()).toEqual(before);
+        }
+        await expect(
+          readdir(join(root, ".worktree/feat/refused")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      };
+      await refuse(4);
+      await taskAdd(
+        "question",
+        {
+          run: "test",
+          title: "How to proceed?",
+          owner: "user",
+          after: ["card"],
+        },
+        root,
+      );
+      await writeFile(join(root, "answer.txt"), "Try the revised approach.");
+      const answer = async () => {
+        await taskSet(
+          "question",
+          "waiting-user",
+          { run: "test", note: "How should the work continue?" },
+          root,
+        );
+        if (managed)
+          await hostAnswer(
+            { run: "test", task: "question", file: "answer.txt" },
+            root,
+          );
+        else await taskSet("question", "done", { run: "test" }, root);
+      };
+      if (managed) {
+        await taskSet("question", "done", { run: "test" }, root);
+        await expect(project.dispatch({ resume: first.name })).rejects.toThrow(
+          "sent back 4 times",
+        );
+      }
+      await answer();
+      await project.completed(
+        "test",
+        await project.dispatch({ resume: first.name }),
+      );
+      await taskSet(
+        "card",
+        "rework",
+        { run: "test", note: "Fifth send-back." },
+        root,
+      );
+      await refuse(5);
+      await answer();
+      await project.completed(
+        "test",
+        await project.dispatch({ resume: first.name, newSession: true }),
+      );
+    },
+  );
 
   it.each(["codex", "claude"] as const)(
     "isolates two %s roles and resumes from recorded homes despite changed or removed settings",
