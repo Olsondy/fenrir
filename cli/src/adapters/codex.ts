@@ -23,6 +23,12 @@ import type {
   StreamParserOptions,
 } from "./types.js";
 
+function eventError(event: { error?: unknown; message?: unknown }): string {
+  return (
+    nonEmpty(errorText(event.error)) || nonEmpty(errorText(event.message)) || ""
+  );
+}
+
 export function createCodexAdapter(command = "codex"): Adapter {
   function build(
     prompt: string,
@@ -81,12 +87,14 @@ export function createCodexAdapter(command = "codex"): Adapter {
       let failed = false;
       let finalMessage = "";
       let failureMessage = "";
+      let lastError = "";
       for (const event of events(output)) {
         if (event.type === "turn.started") {
           completed = false;
           failed = false;
           finalMessage = "";
           failureMessage = "";
+          lastError = "";
         } else if (event.type === "item.completed") {
           const item = record(event.item);
           if (item?.type === "agent_message") {
@@ -94,17 +102,25 @@ export function createCodexAdapter(command = "codex"): Adapter {
           }
         } else if (event.type === "turn.completed") {
           completed = true;
-        } else if (event.type === "turn.failed" || event.type === "error") {
+        } else if (event.type === "turn.failed") {
           failed = true;
-          failureMessage = errorText(event.error) || errorText(event.message);
+          failureMessage = eventError(event) || failureMessage;
+        } else if (event.type === "error") {
+          completed = false;
+          lastError = eventError(event) || lastError;
         }
       }
       const message = nonEmpty(finalMessage);
+      const reason = failed
+        ? failureMessage || lastError
+        : !completed
+          ? lastError
+          : "";
       return {
         ok: exitCode === 0 && completed && !failed && !!message,
         finalMessage:
+          reason ||
           message ||
-          failureMessage ||
           (exitCode !== 0 ? output.trim() : emptyResponseMessage("codex")),
       };
     },
@@ -137,6 +153,18 @@ export function createCodexAdapter(command = "codex"): Adapter {
     createActivityParser: () => ({
       parse(line) {
         const event = parseJsonRecord(line);
+        if (event?.type === "error") {
+          const message = eventError(event);
+          return message
+            ? [
+                {
+                  kind: "message",
+                  summary: singleLine(message),
+                  state: "failed",
+                },
+              ]
+            : [];
+        }
         if (
           event?.type !== "item.started" &&
           event?.type !== "item.completed"

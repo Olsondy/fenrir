@@ -454,6 +454,233 @@ describe("command contracts", () => {
   );
 });
 
+describe("Codex reconnect recovery", () => {
+  const codex = getAdapter("codex");
+  const started = { type: "turn.started" };
+  const completed = { type: "turn.completed" };
+  const message = {
+    type: "item.completed",
+    item: { type: "agent_message", text: "Done" },
+  };
+  const interim = {
+    type: "item.completed",
+    item: { type: "agent_message", text: "Working" },
+  };
+  const reconnects = [
+    { type: "error", message: "Retry one" },
+    { type: "error", message: "Retry two" },
+  ];
+  const lastError = { type: "error", message: "Link closed" };
+  const failed = {
+    type: "turn.failed",
+    error: { message: "Request failed" },
+  };
+  const stream = (events: object[]) =>
+    events.map((event) => JSON.stringify(event)).join("\n");
+
+  it.each([0, 1, null])(
+    "judges a completed reconnected turn with exit %s by its final message",
+    (exitCode) => {
+      const output = stream([started, ...reconnects, message, completed]);
+      const expected = { ok: exitCode === 0, finalMessage: "Done" };
+      expect(codex.parseResult(exitCode, output)).toEqual(expected);
+      expect(codex.parseResult(exitCode, output)).toEqual(expected);
+    },
+  );
+
+  it.each([undefined, "", " \n"])(
+    "reports an empty completed response after reconnecting with text %j",
+    (text) => {
+      const output = stream([
+        started,
+        ...reconnects,
+        ...(text === undefined
+          ? []
+          : [{ ...message, item: { ...message.item, text } }]),
+        completed,
+      ]);
+      expect(codex.parseResult(0, output)).toEqual({
+        ok: false,
+        finalMessage: "codex returned an empty response.",
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "turn failure",
+      ending: [lastError, failed],
+      reason: "Request failed",
+    },
+    { name: "interrupted stream", ending: [lastError], reason: "Link closed" },
+    {
+      name: "failure without a message",
+      ending: [lastError, { type: "turn.failed" }],
+      reason: "Link closed",
+    },
+    {
+      name: "unreadable later errors",
+      ending: [
+        lastError,
+        { type: "error", message: " \n" },
+        { type: "turn.failed", error: {} },
+      ],
+      reason: "Link closed",
+    },
+    {
+      name: "completion after failure",
+      ending: [lastError, failed, completed],
+      reason: "Request failed",
+    },
+    {
+      name: "unreadable repeated failure",
+      ending: [failed, { type: "turn.failed", error: {} }, completed],
+      reason: "Request failed",
+    },
+    {
+      name: "error after completion",
+      ending: [completed, lastError],
+      reason: "Link closed",
+    },
+    {
+      name: "nested error message",
+      ending: [{ type: "error", error: { message: "Nested cause" } }],
+      reason: "Nested cause",
+    },
+  ])(
+    "reports the reason for $name over an interim reply",
+    ({ ending, reason }) => {
+      expect(
+        codex.parseResult(
+          0,
+          stream([started, ...reconnects, interim, ...ending]),
+        ),
+      ).toEqual({ ok: false, finalMessage: reason });
+    },
+  );
+
+  it("accepts completion after a later error and ignores malformed lines", () => {
+    const output = stream([
+      started,
+      ...reconnects,
+      interim,
+      completed,
+      lastError,
+      message,
+      completed,
+    ]);
+    expect(codex.parseResult(0, `notice\n${output}\n{"type":`)).toEqual({
+      ok: true,
+      finalMessage: "Done",
+    });
+  });
+
+  it.each([
+    {
+      first: [message, completed],
+      last: [interim, lastError, failed],
+      ok: false,
+      finalMessage: "Request failed",
+    },
+    {
+      first: [...reconnects, interim, lastError, failed],
+      last: [message, completed],
+      ok: true,
+      finalMessage: "Done",
+    },
+    {
+      first: [lastError, failed],
+      last: [interim],
+      ok: false,
+      finalMessage: "Working",
+    },
+    {
+      first: [message, completed],
+      last: [],
+      ok: false,
+      finalMessage: "codex returned an empty response.",
+    },
+  ])(
+    "resets all state for the last turn: $finalMessage",
+    ({ first, last, ok, finalMessage }) => {
+      expect(
+        codex.parseResult(0, stream([started, ...first, started, ...last])),
+      ).toEqual({ ok, finalMessage });
+    },
+  );
+
+  it("keeps item errors as activities without failing the turn", () => {
+    const warning = {
+      type: "item.completed",
+      item: { type: "error", message: "Tool warning" },
+    };
+    expect(
+      codex.parseResult(0, stream([started, warning, message, completed])),
+    ).toEqual({ ok: true, finalMessage: "Done" });
+    expect(codex.createActivityParser().parse(JSON.stringify(warning))).toEqual(
+      [{ kind: "message", summary: "Tool warning", state: "failed" }],
+    );
+  });
+
+  it("reports each reconnect as a single-line activity in both parsers", () => {
+    const activityParser = codex.createActivityParser();
+    const streamParser = codex.createStreamParser();
+    for (const event of [
+      ...reconnects,
+      { type: "error", message: "Link\r\npaused\nagain" },
+    ]) {
+      const line = JSON.stringify(event);
+      const expected = [
+        {
+          kind: "message",
+          summary: event.message.replace(/[\r\n]+/g, " "),
+          state: "failed",
+        },
+      ];
+      expect(activityParser.parse(line)).toEqual(expected);
+      expect(streamParser.parse(line)).toEqual({ activities: expected });
+    }
+  });
+
+  it.each([
+    { error: { message: "Nested\ncause" } },
+    { error: "String\ncause" },
+    { error: { message: " \n" }, message: { message: "Fallback\ncause" } },
+    { error: { message: "First\ncause" }, message: "Other cause" },
+  ])("reads top-level error messages consistently: %j", (fields) => {
+    const line = JSON.stringify({ type: "error", ...fields });
+    const result = codex.parseResult(0, line);
+    const expected = [
+      {
+        kind: "message",
+        summary: result.finalMessage.replace(/[\r\n]+/g, " "),
+        state: "failed",
+      },
+    ];
+    expect(result.ok).toBe(false);
+    expect(codex.createActivityParser().parse(line)).toEqual(expected);
+    expect(codex.createStreamParser().parse(line)).toEqual({
+      activities: expected,
+    });
+  });
+
+  it.each([
+    { type: "error" },
+    { type: "error", message: " \n" },
+    { type: "error", error: {}, message: 42 },
+    failed,
+  ])(
+    "emits no activity for an unreadable error or turn failure: %j",
+    (event) => {
+      const line = JSON.stringify(event);
+      expect(codex.createActivityParser().parse(line)).toEqual([]);
+      expect(codex.createStreamParser().parse(line)).toEqual({
+        activities: [],
+      });
+    },
+  );
+});
+
 describe("terminal event validation", () => {
   const codex = getAdapter("codex");
 

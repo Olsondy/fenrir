@@ -1284,11 +1284,15 @@ The prompt on stdin, per vendor:
   combined with stream-json input.
 
 Codex also receives `-c check_for_update_on_startup=false`. Its recoverable error
-items (for example config warnings) do not indicate a failed turn; terminal
-`error` or `turn.failed` events do. For multiple turns, the last turn and latest
-completed agent message determine the result. Claude uses its final `result`
-record; agy uses the last `result` event's `status: SUCCESS` and `response`
-(the single record of the older `--output-format json` is still accepted).
+items (for example config warnings) do not indicate a failed turn. An `error`
+event, such as a lost connection, fails the turn only when no `turn.completed`
+follows it; `turn.failed` always does. The final message of a failed turn is the
+message of `turn.failed` or else the last `error`, also when the agent had sent
+an interim message. Each `error` event shows in the activity. For multiple turns,
+the last turn and latest completed agent message determine the result. Claude
+uses its final `result` record; agy uses the last `result` event's
+`status: SUCCESS` and `response` (the single record of the older
+`--output-format json` is still accepted).
 
 Success also requires a non-empty final message for every vendor: the host
 acts on that message (plan, receipt, review), so an empty one is a failure.
