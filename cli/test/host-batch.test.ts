@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mark, taskBatch } from "../src/commands/task.js";
-import { eventsFile, readEvents } from "../src/events/log.js";
+import { appendEvent, eventsFile, readEvents } from "../src/events/log.js";
 import { type HostRecord, writeHost } from "../src/host/state.js";
 import { setupHostProject } from "./helpers/host-project.js";
 import { within } from "./helpers/timing.js";
@@ -140,6 +140,48 @@ describe("batch sign-off rules", () => {
       );
     },
   );
+
+  it.each(["lite", "full"] as const)(
+    "uses the recorded level for build and honors an explicit sign-off at %s",
+    async (level) => {
+      await appendEvent(project.root, "garden", {
+        source: "cli",
+        type: "host.started",
+        branch: host.branch,
+        resumed: false,
+        level,
+      });
+      const build = () => mark("build", { run: "garden" }, project.root);
+      if (level === "lite") {
+        await expect(batch("mark signoff\nmark build")).rejects.toThrow(
+          "Line 2:",
+        );
+        expect(await build()).toContain("phase build");
+      } else {
+        await expect(build()).rejects.toThrow("not signed off");
+      }
+      await mark("signoff", { run: "garden" }, project.root);
+      await expect(build()).rejects.toThrow("not signed off");
+      host.user_answers.push({
+        task: "signoff",
+        at: new Date().toISOString(),
+      });
+      await writeHost(project.root, host);
+      expect(await batch("mark build")).toContain("phase build");
+    },
+  );
+
+  it("applies an approved level set on the build mark itself", async () => {
+    host.user_answers.push({
+      task: "level",
+      at: new Date().toISOString(),
+    });
+    await writeHost(project.root, host);
+    expect(await batch("mark build --level lite")).toContain("phase build");
+    await expect(
+      mark("build", { run: "garden", level: "full" }, project.root),
+    ).rejects.toThrow("only with the user's agreement");
+  });
 
   it("requires an answer after the latest sign-off and cannot reuse it for a batch's new sign-off", async () => {
     host.user_answers = [{ task: "signoff", at: "2000-01-01T00:00:00.000Z" }];

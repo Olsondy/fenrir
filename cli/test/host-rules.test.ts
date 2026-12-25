@@ -651,39 +651,41 @@ describe("rework answers", () => {
     return { events, add, question, status, attempt, rounds, last };
   }
 
-  it.each(["lite", "full"] as const)(
-    "allows three send-backs and refuses the fourth at level %s",
-    (level) => {
-      const { events, add, rounds } = log();
-      add({
-        source: "cli",
-        type: "host.started",
-        branch: "feat/garden",
-        resumed: false,
-        level,
-      });
-      for (const current of [host(), null]) {
-        expect(missingReworkAnswer(current, [], "card")).toBeUndefined();
-        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
-      }
-      rounds(3);
-      for (const current of [host(), null])
-        expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
-      rounds(1);
-      for (const current of [host(), null]) {
-        const reason = missingReworkAnswer(current, events, "card");
-        expect(reason).toContain('Task "card"');
-        expect(reason).toContain("4 times");
-        expect(reason).toContain("--owner user --after card");
-        expect(reason).toContain("waiting-user");
-        if (current) expect(reason).not.toContain("done");
-        else
-          expect(reason).toContain(
-            "after the user's answer, set the question's task to done",
-          );
-      }
-    },
-  );
+  it.each([
+    ["lite", 1],
+    ["full", 3],
+  ] as const)("allows %s tasks %s automatic send-backs", (level, limit) => {
+    const { events, add, rounds } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level,
+    });
+    for (const current of [host(), null]) {
+      expect(missingReworkAnswer(current, [], "card")).toBeUndefined();
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    }
+    rounds(limit);
+    for (const current of [host(), null])
+      expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    rounds(1);
+    for (const current of [host(), null]) {
+      const reason = missingReworkAnswer(current, events, "card");
+      expect(reason).toContain(
+        level === "lite" ? "The lite run" : 'Task "card"',
+      );
+      expect(reason).toContain(`${limit + 1} times`);
+      expect(reason).toContain("--owner user --after card");
+      expect(reason).toContain("waiting-user");
+      if (current) expect(reason).not.toContain("done");
+      else
+        expect(reason).toContain(
+          "after the user's answer, set the question's task to done",
+        );
+    }
+  });
 
   it("counts only successful exits attributed by agent and attempt, regardless of who sent work back", () => {
     const { events, add, rounds, attempt, status } = log();
@@ -742,6 +744,48 @@ describe("rework answers", () => {
       expect(missingReworkAnswer(current, events, "card")).toContain("4 times");
       expect(missingReworkAnswer(current, events, "other")).toBeUndefined();
     }
+  });
+
+  it("counts lite send-backs across the run without blocking a new reviewer", () => {
+    const { events, add, attempt, rounds, status } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level: "lite",
+    });
+    rounds(1);
+    expect(missingReworkAnswer(host(), events, "other")).toBeUndefined();
+    attempt("other");
+    status("other", "rework");
+    expect(missingReworkAnswer(host(), events, "other")).toContain(
+      "--after other",
+    );
+    expect(missingReworkAnswer(host(), events, "review")).toBeUndefined();
+  });
+
+  it("allows a user-approved second lite correction and asks again on the third", () => {
+    const { events, add, rounds, question, status, last } = log();
+    add({
+      source: "cli",
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+      level: "lite",
+    });
+    rounds(2);
+    question();
+    expect(missingReworkAnswer(host(), events, "card")).toContain("2 times");
+    status("question", "done");
+    const current = host({
+      user_answers: [{ task: "question", at: last().at }],
+    });
+    expect(missingReworkAnswer(current, events, "card")).toBeUndefined();
+    expect(missingReworkAnswer(null, events, "card")).toBeUndefined();
+    rounds(1);
+    expect(missingReworkAnswer(current, events, "card")).toContain("3 times");
+    expect(missingReworkAnswer(null, events, "card")).toContain("3 times");
   });
 
   it("requires a managed answer to a related user task at or after the latest counted send-back", () => {

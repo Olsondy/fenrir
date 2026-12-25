@@ -253,6 +253,71 @@ if (prompt.startsWith("This turn only checks")) {
     add("merge", "user");
     ask("merge", "Continue?");
   }
+} else if (script.startsWith("lite-")) {
+  const code = script === "lite-code";
+  const dispatch = (task, card) => {
+    const file = path.join(directory, `${task}.md`);
+    fs.writeFileSync(file, `[chain-card:${card}] ${task}\n`);
+    fenrir(
+      "dispatch",
+      "--run",
+      run,
+      "--role",
+      "builder",
+      "--branch",
+      branch,
+      "--prompt-file",
+      file,
+      "--task",
+      task,
+    );
+  };
+  if (prompt.includes("<fenrir-skill>")) {
+    fenrir("mark", "build", "--run", run);
+    add("card", "builder");
+    dispatch("card", 1);
+  } else if (prompt.includes('"task":"card"')) {
+    set("card", "done");
+    const worktree = path.join(root, ".worktree", branch);
+    const file = code ? "change.js" : "change.md";
+    fs.writeFileSync(
+      path.join(worktree, file),
+      code ? "console.log(1);\n" : "# Change\n",
+    );
+    git("-C", worktree, "add", "-f", file);
+    git("-C", worktree, "commit", "-m", "feat: change");
+    const head = git("-C", worktree, "rev-parse", "HEAD").toString().trim();
+    fs.writeFileSync(path.join(root, "pr-head"), head);
+    add("ci", "host");
+    if (code) {
+      add("review", "builder");
+      fenrir("mark", "review", "--run", run);
+      dispatch("review", 2);
+    }
+    fenrir("mark", "ci", "--run", run);
+  } else if (prompt.includes('"task":"review"')) {
+    fenrir(
+      "task",
+      "set",
+      "--run",
+      run,
+      "review",
+      "done",
+      "--verdict",
+      "passed",
+    );
+  } else if (
+    prompt.includes("pull request #7") &&
+    prompt.includes("- tests: passed")
+  ) {
+    set("ci", "done");
+    fenrir("mark", "merge", "--run", run);
+    add("merge", "user");
+    ask("merge", "Merge the lite PR?");
+  } else if (prompt.includes("answered task merge")) {
+    set("merge", "done");
+    fs.writeFileSync(path.join(directory, "summary.md"), "Changed one file.\n");
+  }
 } else if (prompt.includes("<fenrir-skill>")) {
   if (script.startsWith("fresh")) {
     fs.writeFileSync(path.join(directory, "plan.md"), "The approved plan.\n");

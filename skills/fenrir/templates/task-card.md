@@ -1,6 +1,6 @@
 # Task card <n>: <title>
 
-Run: <run id> · Branch: <feature branch> · Plan: .fenrir/runs/<run id>/plan.md (summary below; you cannot read it)
+Run: <run id> · Branch: <feature branch>
 
 ## Goal
 One paragraph: what this piece does and who calls it.
@@ -9,7 +9,13 @@ One paragraph: what this piece does and who calls it.
 Exact signatures, types, CLI flags, file formats or endpoints. The worker implements these as written.
 
 ## Acceptance criteria
-- Each one checkable by reading the diff or running a command.
+- State what counts as done in terms you can check in the diff or with a command.
+
+## Failure and recovery
+- State what happens on failure, interruption and restart, empty or missing values, and a repeated action. Say which cases do not apply.
+
+## Out of scope
+- List what this card does not change.
 
 ## Change together
 Every sibling place that must change in the same step: other callers, variants, docs, tests, config, examples.

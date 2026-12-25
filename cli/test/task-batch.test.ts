@@ -359,6 +359,16 @@ describe("task batch", () => {
     });
   });
 
+  it("uses the lite merge decision to close a review that requested a correction", async () => {
+    await batch(
+      'mark build --level lite\nadd review --title Review --owner worker\nset review done --verdict needs_changes --note "Fix"\nadd merge --title Merge --owner user --after review',
+    );
+    await expect(batch("mark merge")).rejects.toThrow(
+      "Finish the corrections and ask the user in a task added with --owner user --after review",
+    );
+    expect(await batch("set merge done\nmark merge")).toContain("phase merge");
+  });
+
   it("does not load configuration without add, and names only the last phase", async () => {
     await taskAdd("a", { run: "example", title: "A", owner: "worker" }, root);
     await rm(join(root, ".fenrir/config.yaml"));

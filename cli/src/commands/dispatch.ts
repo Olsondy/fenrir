@@ -231,7 +231,7 @@ async function recordFailedStart(
   });
 }
 
-/** Only the plan partner works before the user has signed off the plan. */
+/** Only the plan partner can dispatch before a managed run enters build. */
 async function requireSignOff(
   root: string,
   id: string,
@@ -244,7 +244,7 @@ async function requireSignOff(
   );
   if (!signedOff)
     throw new Error(
-      `Run "${id}" is not in the build phase. Get the user's sign-off, then run fenrir mark --run ${id} build.`,
+      `Run "${id}" is not in the build phase. Run fenrir mark --run ${id} build after any required sign-off.`,
     );
 }
 

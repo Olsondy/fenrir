@@ -19,12 +19,17 @@ The workflow is fenrir. Its levels are `lite` for the short process and `full` f
 
 ### The lite process
 
-1. The host writes a short plan and the user signs off. The plan partner writes no independent plan.
-2. One card goes to the worker. The host checks the result once, after the worker hands it over.
-3. The review role reviews once. Only a `high` finding sends work back after review and calls for a second review.
-4. Open the pull request, run CI and ask the user to agree to the merge.
+1. Ask for sign-off on a short host plan only when options would make a difference the user notices, the ticket lacks acceptance criteria, or existing data, configuration or commands change. A new or clearly rearranged screen is such an option and gets a prototype. Otherwise dispatch the card at once. The plan partner writes no independent plan.
+2. One card goes to the worker. The host checks the diff and runs the affected checks itself.
+3. After the host check passes, skip review for changes limited to docs, text, styles or tests. Give other code changes one review alongside CI. Review code changed to resolve a merge conflict again.
+4. For each finding, name what the user does and what goes wrong. Use the same rule for the host check and review. Send it back only for a wrong result in normal use, data loss, a hang, a security problem, a missed acceptance criterion or a failing required check. List all other findings in the PR with their scenario, or say they have none.
+5. Group all qualifying findings known at the time in one automatic send-back for the run. Ask the user if a qualifying finding remains or appears afterwards. The author fixes the work. Get the user's agreement before every merge.
 
-A broken acceptance criterion or a real defect in the host's check also sends the card back. The host lists smaller findings in the PR. They stay open unless the user asks to fix them. The full process keeps its handling of findings.
+Full runs and runs without a recorded level keep their plans, sign-off, review and handling of findings.
+
+### Cards at both levels
+
+State what counts as done and what is out of scope. Cover failure, interruption and restart, empty or missing values, and repeated actions.
 
 ### Tests at both levels
 
@@ -34,5 +39,5 @@ A broken acceptance criterion or a real defect in the host's check also sends th
 
 ## Consequences
 
-- An unexpected regression may first show up in CI and send a card back.
+- An unexpected regression may first show up in CI. Rare defects can stay open if the user agrees to merge.
 - In the next lite runs, compare worker time, time from sign-off to the merge question, and failures found only by CI with #96.

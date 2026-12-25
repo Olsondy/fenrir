@@ -225,9 +225,10 @@ instead, and says so on stderr:
 the same run; an unknown task is exit 1. A resume stays on the previous
 attempt's task: omitting `--task` keeps it, naming a different one is exit 1.
 
-A task that was sent back more than three times gets no further agent until the
-user has decided how to go on. Dispatch exits 1 and writes nothing; this holds
-for a new agent, `--resume`, `--new-session` and `--after`.
+Dispatch requires the user's decision on the second send-back in a `lite`
+run, or the fourth send-back of a `full` or unlevelled card. It exits 1
+and writes nothing until that answer is recorded. This holds for a new agent,
+`--resume`, `--new-session` and `--after`.
 
 - **What counts:** a `rework` recorded after an attempt of the task succeeded,
   whoever recorded it. Failed attempts and a second `rework` before the next
@@ -527,17 +528,28 @@ initial level with `host start --level`. The latest record wins. `status` and
 the board show it. Changing the level of a managed run is exit 1 until the user
 has answered a question after the last level was recorded.
 
-At `lite`, the host writes a short plan for sign-off, gives one card to the
-worker, checks the result once and requests one review. Only a `high` review
-finding calls for a second review. The PR lists smaller findings. At `full`,
-the host and a partner write independent plans and the host may use up to four
-cards. Both levels run affected tests locally and the full suite in CI. When
-there is no CI, the host runs the suite before merge. See the
+At `lite`, the host dispatches one card. It asks for plan sign-off when there
+are options the user would notice, the ticket lacks acceptance criteria, or
+existing data, configuration or commands change. After the host's check,
+docs, text, style and test changes go straight to CI. Other code changes get one
+review alongside CI. Code changed to resolve a merge conflict is reviewed again.
+
+The host can send back one correction automatically across its checks and
+review. A finding needs a user scenario that shows a wrong result in normal
+use, data loss, a hang, a security problem or a missed acceptance criterion.
+A failing required check also goes back.
+List other findings in the PR with their scenario or note that they have none.
+
+At `full` and without a recorded level, the host and a partner write
+independent plans, the user signs off and the host can use up to four cards.
+Both levels run affected tests locally and the full suite in CI. Without CI
+the host runs the suite before merge. The user agrees to every merge. See the
 [skill](../skills/fenrir/SKILL.md) and [ADR 0012](decisions/0012-lite-and-full.md).
 
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and
-`--after <that review>` must be `done`.
+`--after <that review>` must be `done`. When a `lite` review requested a
+correction, use the user's merge decision for that task.
 
 With several [managed hosts](#managed-host) (`host.max_open` above 1), `mark
 merge` of a managed run is also exit 1 while its branch lacks the latest commit
@@ -698,9 +710,15 @@ blocked before it gets the requirement. Common causes:
 - A hook in the user's Claude Code settings rewrites commands, so `Bash(git:*)`
   no longer matches. `note` shows the rewritten form to allow.
 
-**Sign-off.** In a managed run, `fenrir mark build` is exit 1 until the user has
-answered a task after the phase `signoff` was marked, and only the plan partner
-can be dispatched before `build`.
+**Sign-off.** A managed `lite` run can mark `build` without marking `signoff`
+when the skill does not require a plan. If it marks `signoff`, or the run is
+`full` or unlevelled, `fenrir mark build` requires a user answer after the
+`signoff` mark. Only the plan partner can be dispatched before `build`.
+
+**Review and CI.** A managed host can dispatch review in the same turn that
+opens the PR. The supervisor delivers the review result and then reports CI
+for the PR commit. Without a review, it reports CI after the PR opens. Wait
+for both when review is required before asking for the merge.
 
 **Events.** `wait` blocks until the front has something to do and prints one JSON
 object with `run`, `title` (from `fenrir mark --title`, or null), `state`,
@@ -1066,7 +1084,8 @@ agents:
 - `board.auto_start` is `true` by default, also without a `board` section. `false`
   turns off the [automatic start](#automatic-start) of the board.
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
-  be an integer from 1 to 2.
+  be an integer from 1 to 2. The `lite` workflow uses the review rules in the
+  [skill](../skills/fenrir/SKILL.md).
 - `verification` maps command names to non-empty shell command strings or
   non-empty arrays of command strings. It defaults to `{}`. List scoped test
   commands for local checks and the full suite separately.
