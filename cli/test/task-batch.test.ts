@@ -78,15 +78,25 @@ async function cli(text: string | Buffer, args: string[] = []) {
 }
 
 describe("task batch", () => {
-  it("records levels through mark and batch without a managed host", async () => {
+  it("records canonical levels through mark and batch, including the legacy alias", async () => {
     const first = await runCli(
       ["mark", "plan", "--run", "example", "--level", "light"],
       root,
     );
     expect(first).toMatchObject({ code: 0, stderr: "" });
-    expect((await cli("mark review --level full\nmark ci")).code).toBe(0);
-    expect(await readEvents(root, "example")).toMatchObject([
-      { type: "phase.marked", level: "light" },
+    expect(
+      (await cli("mark build --level light\nmark review --level full\nmark ci"))
+        .code,
+    ).toBe(0);
+    const log = await readFile(eventsFile(root, "example"), "utf8");
+    expect(
+      log
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toMatchObject([
+      { type: "phase.marked", level: "lite" },
+      { type: "phase.marked", level: "lite" },
       { type: "phase.marked", level: "full" },
       { type: "phase.marked", phase: "ci" },
     ]);
@@ -94,16 +104,16 @@ describe("task batch", () => {
 
   it("rejects invalid levels without creating a run in either form", async () => {
     const result = await runCli(
-      ["mark", "plan", "--run", "example", "--level", "lite"],
+      ["mark", "plan", "--run", "example", "--level", "quick"],
       root,
     );
     expect(result.code).toBe(1);
     expect(result.stderr.trim()).toBe(
-      'Invalid level "lite". Use light or full.',
+      'Invalid level "quick". Use lite or full.',
     );
     await expect(
-      batch("mark plan --level light\nmark review --level lite"),
-    ).rejects.toThrow('Line 2: Invalid level "lite". Use light or full.');
+      batch("mark plan --level lite\nmark review --level quick"),
+    ).rejects.toThrow('Line 2: Invalid level "quick". Use lite or full.');
     await expect(access(join(root, ".fenrir/runs/example"))).rejects.toThrow();
   });
 
@@ -463,7 +473,7 @@ describe("task batch", () => {
       ["set", "a rework --note Fix --by b --ref proof.txt"],
       [
         "mark",
-        "review --note Review --title Title --issue 64 --issue 65 --level light",
+        "review --note Review --title Title --issue 64 --issue 65 --level lite",
       ],
     ] as const) {
       const command = entryCommand(kind);

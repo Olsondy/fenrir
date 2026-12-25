@@ -72,7 +72,7 @@ describe("board run level", () => {
         source: "host",
         type: "phase.marked",
         phase: "plan",
-        level: "light",
+        level: "lite",
       }),
       event(2, {
         source: "host",
@@ -92,7 +92,7 @@ describe("board run level", () => {
     for (const [until, level] of [
       null,
       null,
-      "light",
+      "lite",
       "full",
       "full",
     ].entries()) {

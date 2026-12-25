@@ -544,7 +544,7 @@ describe("sign-off", () => {
       at: now,
       branch: "feat/garden",
       resumed: false,
-      level: "light",
+      level: "lite",
     };
     const answered = host({
       answers: [{ task: "signoff", text: "change it" }],
@@ -651,7 +651,7 @@ describe("rework answers", () => {
     return { events, add, question, status, attempt, rounds, last };
   }
 
-  it.each(["light", "full"] as const)(
+  it.each(["lite", "full"] as const)(
     "allows three send-backs and refuses the fourth at level %s",
     (level) => {
       const { events, add, rounds } = log();
@@ -819,11 +819,11 @@ describe("level agreement", () => {
     at: now,
     branch: "feat/garden",
     resumed: false,
-    level: "light",
+    level: "lite",
   };
 
   it("allows repeating the level without an answer", () => {
-    expect(missingLevelAgreement(host(), [recorded], "light")).toBeUndefined();
+    expect(missingLevelAgreement(host(), [recorded], "lite")).toBeUndefined();
   });
 
   it.each(["2025-12-31T23:59:59.000Z", now])(
@@ -839,10 +839,8 @@ describe("level agreement", () => {
   it("requires any answer for the first level and a new answer after each recorded level", () => {
     const at = "2026-01-01T00:00:01.000Z";
     const answered = host({ user_answers: [{ task: "approve", at }] });
-    expect(missingLevelAgreement(host(), [], "light")).toContain(
-      "waiting-user",
-    );
-    expect(missingLevelAgreement(answered, [], "light")).toBeUndefined();
+    expect(missingLevelAgreement(host(), [], "lite")).toContain("waiting-user");
+    expect(missingLevelAgreement(answered, [], "lite")).toBeUndefined();
     expect(missingLevelAgreement(answered, [recorded], "full")).toBeUndefined();
     const changed: RunEvent = {
       source: "host",
@@ -853,7 +851,7 @@ describe("level agreement", () => {
       level: "full",
     };
     expect(
-      missingLevelAgreement(answered, [recorded, changed], "light"),
+      missingLevelAgreement(answered, [recorded, changed], "lite"),
     ).toBeDefined();
   });
 });

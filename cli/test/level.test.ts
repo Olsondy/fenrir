@@ -53,7 +53,7 @@ describe("run level", () => {
     ];
     const before = structuredClone(events);
     expect(runLevel(Object.freeze(events))).toBe("full");
-    expect(runLevel(events.slice(0, 1))).toBe("light");
+    expect(runLevel(events.slice(0, 1))).toBe("lite");
     expect(events).toEqual(before);
   });
 
@@ -68,7 +68,7 @@ describe("run level", () => {
           branch: "feat/garden",
           resumed: false,
           phase: "plan",
-          level: "lite",
+          level: "quick",
         }).success,
       ).toBe(false);
     },

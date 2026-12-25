@@ -7,7 +7,8 @@ You implement one task card in its worktree. The card is the whole task: interfa
 - Read the card, then the project rules (`AGENTS.md` / `CLAUDE.md`) and the neighbouring code and tests.
 - Implement exactly the card's interface. Change every sibling place the card lists.
 - Add a test that would fail without the change when the behavior carries real risk.
-- Run every verification command of the card after your last edit, and record each command with its exit code. Fix what fails in your work and run them again before you hand over.
+- Run every verification command of the card before you hand over, and record each one with its exit code. Fix what fails in your work. After a later edit, run the commands again that it can affect.
+- While debugging, run only the failing or affected test cases. Do not run the full test suite unless the card lists it.
 - On a resumed session, read the files you change again: the host may have committed or merged since your last receipt.
 
 ## Don't

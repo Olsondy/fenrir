@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { status, usageLine } from "../src/commands/status.js";
-import { appendEvent } from "../src/events/log.js";
+import { appendEvent, eventsFile } from "../src/events/log.js";
 import {
   type AgentRecord,
   readRun,
@@ -13,23 +13,31 @@ import { setupDispatchProject } from "./helpers/dispatch-project.js";
 
 describe("status agent effort", () => {
   const project = setupDispatchProject();
-  it("omits a missing level and shows the latest recorded one after Run", async () => {
+  it("omits a missing level, reads a legacy level as lite and shows a later change", async () => {
     await writeRun(project.root, { id: "test", agents: [] });
     const before = await status({ run: "test" }, project.root);
     expect(before.split("\n")[1]).not.toContain("Level:");
     expect(
       JSON.parse(await status({ run: "test", json: true }, project.root)),
     ).not.toHaveProperty("level");
-    await appendEvent(project.root, "test", {
-      source: "cli",
-      type: "host.started",
-      branch: "feat/test",
-      resumed: false,
-      level: "light",
-    });
+    await writeFile(
+      eventsFile(project.root, "test"),
+      `${JSON.stringify({
+        source: "cli",
+        type: "host.started",
+        run: "test",
+        at: "2026-01-01T00:00:00.000Z",
+        branch: "feat/test",
+        resumed: false,
+        level: "light",
+      })}\n`,
+    );
     expect(
       (await status({ run: "test" }, project.root)).split("\n").slice(0, 2),
-    ).toEqual(["Run: test", "Level: light"]);
+    ).toEqual(["Run: test", "Level: lite"]);
+    expect(
+      JSON.parse(await status({ run: "test", json: true }, project.root)),
+    ).toHaveProperty("level", "lite");
     await appendEvent(project.root, "test", {
       source: "host",
       type: "phase.marked",

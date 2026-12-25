@@ -103,7 +103,7 @@ host
   .requiredOption("--branch <branch>", "Feature branch of the run")
   .requiredOption("--prompt-file <file>", "The requirement")
   .option("--after-run <id>", "Finished run whose summary the host reads")
-  .option("--level <light|full>", "Run level")
+  .option("--level <lite|full>", "Run level")
   .action(async (options) => console.log(await hostStart(options)));
 
 host

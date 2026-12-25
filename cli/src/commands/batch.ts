@@ -54,7 +54,7 @@ export function entryCommand(kind: EntryKind): Command {
           "Record the workflow phase: plan, signoff, build, review, ci or merge",
         )
         .option("--note <text>", "Context for the phase change")
-        .option("--level <light|full>", "Run level")
+        .option("--level <lite|full>", "Run level")
         .option(
           "--issue <n>",
           "GitHub issue this run works on (repeat for several)",

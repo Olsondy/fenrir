@@ -652,7 +652,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
 
   it("queues corrections in the first fresh session's turn receiving the results", async () => {
     await gated();
-    await project.start("queue-fresh-corrections", "light");
+    await project.start("queue-fresh-corrections", "lite");
     await ready("waiting-user");
     await project.signOff();
     await release(1, 2, 3);

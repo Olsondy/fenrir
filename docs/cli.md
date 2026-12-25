@@ -150,7 +150,7 @@ Checks include:
 - `github.repo`: the project's GitHub repository from its git remotes
   (`origin` first, else the only GitHub remote); `warn` when there is none.
 - `gh auth status`, which must succeed when the project has a GitHub remote:
-  lite pushes and opens pull requests through `gh`, and the board reads
+  fenrir pushes and opens pull requests through `gh`, and the board reads
   specs through it. Without a GitHub remote it reports `warn` with
   `not checked`. Authentication probe stdout/stderr is discarded; reports
   contain only a bounded failure reason and repair steps.
@@ -522,11 +522,18 @@ requirement's title, both for the tracking board; numbers are positive
 integers, deduplicated and sorted, and a blank title is exit 1. The latest
 mark that carries a title or issues replaces the earlier value.
 
-`--level light|full` records the level of the run
-([ADR 0010](decisions/0010-light-and-full-process.md)); a managed run gets it from
-`host start --level`. The latest record wins. `status` and the board show it. In a
-managed run, a different level than the recorded one is exit 1 until the user has
-answered a question after that record.
+`--level lite|full` records the level of the run. In a managed run, set the
+initial level with `host start --level`. The latest record wins. `status` and
+the board show it. Changing the level of a managed run is exit 1 until the user
+has answered a question after the last level was recorded.
+
+At `lite`, the host writes a short plan for sign-off, gives one card to the
+worker, checks the result once and requests one review. Only a `high` review
+finding calls for a second review. The PR lists smaller findings. At `full`,
+the host and a partner write independent plans and the host may use up to four
+cards. Both levels run affected tests locally and the full suite in CI. When
+there is no CI, the host runs the suite before merge. See the
+[skill](../skills/fenrir/SKILL.md) and [ADR 0012](decisions/0012-lite-and-full.md).
 
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and
@@ -589,7 +596,7 @@ inherits the context of the one before it
 ([ADR 0009](decisions/0009-managed-host.md)).
 
 ```sh
-fenrir host start --run example --branch feat/example --prompt-file requirement.md --level light
+fenrir host start --run example --branch feat/example --prompt-file requirement.md --level lite
 fenrir host start --run second --branch feat/second --prompt-file next.md --level full --after-run example
 fenrir host wait --run example --timeout 600
 fenrir host answer --run example --task signoff --file answer.md
@@ -1013,8 +1020,11 @@ review:
   role: reviewer
   max_cycles: 2
 verification:
+  lint: pnpm lint
   type_check: pnpm type-check
-  full: [pnpm lint, pnpm type-check, pnpm test, pnpm build]
+  test_cart: pnpm exec vitest run test/cart.test.ts
+  test_all: pnpm test
+  build: pnpm build
 skills:
   optional:
     - name: task-splitter
@@ -1056,9 +1066,10 @@ agents:
 - `board.auto_start` is `true` by default, also without a `board` section. `false`
   turns off the [automatic start](#automatic-start) of the board.
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
-  be an integer from 1 to 2, as specified for lite mode in ADR 0001.
+  be an integer from 1 to 2.
 - `verification` maps command names to non-empty shell command strings or
-  non-empty arrays of command strings. It defaults to `{}`.
+  non-empty arrays of command strings. It defaults to `{}`. List scoped test
+  commands for local checks and the full suite separately.
 - `runs` was removed: fenrir does not decide what Git tracks. A config that
   still has a `runs` section fails with instructions to delete it.
 - `skills.optional` defaults to `[]`. Every entry requires non-empty `name`,
@@ -1349,9 +1360,9 @@ the host commits.
 
 ## Development checks
 
-From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm test` and
-`pnpm build`. CI runs these checks on Node 22, on Ubuntu and Windows, for every
-PR and push to main.
+From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm build` and
+the affected tests. CI runs the full suite with `pnpm test` alongside the
+other checks on Node 22, on Ubuntu and Windows, for every PR and push to main.
 For scoped tests, use `pnpm --dir cli exec vitest run test/config.test.ts`.
 
 `pnpm test` may take 12 minutes, on CI and locally. A run that reaches this limit

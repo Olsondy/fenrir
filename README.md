@@ -9,7 +9,7 @@
 
 A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/Antigravity) to plan, build and review each other's work on the same project. Each vendor does what it is best at, and no agent approves its own work.
 
-> Status: early. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) runs lite mode and `fenrir board`, a local read-only view of runs and GitHub tickets; see [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md). `skills/dev-sop-herdr` is the frozen first version.
+> Status: early. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) runs a requirement from the plan to the merge and includes `fenrir board`, a local read-only view of runs and GitHub tickets. `skills/dev-sop-herdr` is the frozen first version.
 
 [中文说明](README.zh-CN.md)
 
@@ -17,7 +17,7 @@ A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/
 
 ```text
 skills/dev-sop-herdr/   First version: fixed roles (prd/design/frontend/backend/review), runs agents in Herdr panes, GitHub Issues as tickets
-skills/fenrir/          New version: lite-mode host skill and role packets for the fenrir CLI; see skills/fenrir/SKILL.md
+skills/fenrir/          New version: host skill and role packets for the fenrir CLI; see skills/fenrir/SKILL.md
 cli/                   TypeScript CLI (@olsondy/fenrir); see docs/cli.md for setup
 docs/decisions/         Architecture decision records
 install.sh              Copies the skills into ~/.agents/skills (for contributors; `fenrir setup` does the same)

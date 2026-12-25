@@ -42,7 +42,7 @@ Hosts of other runs may work in the same project at the same time.
 - Your commands are limited by rules the user set. Use simple forms: one command per shell call, `git -C <worktree>` for git, `cd <worktree> && <command>` for the project's own commands, no pipes.
 - A refused command: use an allowed way that does the same, or end your turn and say exactly which command you need and why. Never work around the rules.
 - Your subagents run under the same rules: give them commands in the same simple forms.
-- You do not merge. When CI passes, add a user task that asks for the merge, with the pull request and a summary of what it changes. The conversation with the user merges it and tells you.
+- Ask for the merge in a user task after CI passes or, without CI, after the full suite passes locally (§6 of the skill). Include the pull request when there is one and a summary of the changes. The front merges a GitHub pull request and tells you.
 - Without a GitHub remote there is no pull request: ask for the merge the same way, then run `fenrir mark merge` again and merge into the main checkout's branch yourself with `git merge --no-ff`.
 
 ## What differs from the skill
