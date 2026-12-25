@@ -676,6 +676,11 @@ describe("rework answers", () => {
         expect(reason).toContain("4 times");
         expect(reason).toContain("--owner user --after card");
         expect(reason).toContain("waiting-user");
+        if (current) expect(reason).not.toContain("done");
+        else
+          expect(reason).toContain(
+            "after the user's answer, set the question's task to done",
+          );
       }
     },
   );

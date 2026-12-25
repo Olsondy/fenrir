@@ -301,7 +301,10 @@ export function missingReworkAnswer(
             questions.has(event.task),
         );
   if (answered) return undefined;
-  return `Task "${task}" has been sent back ${count} times. Ask the user in a task added with --owner user --after ${task}, set it to waiting-user, and dispatch after the answer.`;
+  const next = host
+    ? "dispatch after the answer"
+    : "after the user's answer, set the question's task to done and dispatch";
+  return `Task "${task}" has been sent back ${count} times. Ask the user in a task added with --owner user --after ${task}, set it to waiting-user, and ${next}.`;
 }
 
 /** A new level needs a user answer after the last event that recorded one. */
