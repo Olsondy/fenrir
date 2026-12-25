@@ -105,11 +105,13 @@ export async function status(
     ...(hosted ? [hosted] : []),
   ]);
   const agents = run.agents.map((agent) => {
+    const { home, ...summary } = agentSummary(agent);
     const reported = usageByAttempt.get(
       attemptKey(agent.name, agent.attempt ?? 1),
     );
     return {
-      ...agentSummary(agent),
+      ...summary,
+      ...(home == null ? {} : { home }),
       model: reported?.model ?? agent.model ?? null,
       effort: agent.effort ?? null,
       usage: reported?.usage ?? null,
@@ -151,6 +153,8 @@ export async function status(
     ["EXIT CODE", (agent) => String(agent.exit_code ?? "-")],
     ["LOG", (agent) => agent.log],
   ];
+  if (agents.some((agent) => agent.home != null))
+    columns.splice(4, 0, ["HOME", (agent) => agent.home ?? "-"]);
   return [
     `Run: ${id}`,
     ...(level === null ? [] : [`Level: ${level}`]),

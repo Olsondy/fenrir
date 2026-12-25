@@ -572,6 +572,8 @@ export async function startBoardServer(
     try {
       checkWriteRequest(req, writeToken);
       const { change, revision } = parseChangeBody(await readBody(req));
+      if (target.kind === "host" && Object.hasOwn(change, "home"))
+        throw new WriteRequestError(400, "The host does not support home.");
       await editConfig(options.root, target, change, {
         expectedRevision: revision,
       });

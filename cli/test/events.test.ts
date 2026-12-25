@@ -87,6 +87,18 @@ describe("event log", () => {
     turn: 1,
   } as const satisfies NewEvent;
 
+  it.each(["requested", "home", "provider"] as const)(
+    "retains the new session reason in dispatched events (%s)",
+    (new_session) => {
+      const line = formatEvent("example", { ...dispatched, new_session });
+      expect(eventSchema.parse(JSON.parse(line))).toMatchObject({
+        type: "agent.dispatched",
+        resumed: false,
+        new_session,
+      });
+    },
+  );
+
   it("reads legacy dispatch and host turn logs without effort or host model", async () => {
     const directory = join(root, ".fenrir/runs/legacy");
     await mkdir(directory, { recursive: true });

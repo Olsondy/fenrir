@@ -7,7 +7,7 @@ const args = process.argv.slice(2);
 const scenario = JSON.parse(process.env.FENRIR_DOCTOR_SCENARIO || "{}");
 appendFileSync(
   process.env.FENRIR_DOCTOR_CALLS,
-  `${JSON.stringify({ kind, args, cwd: process.cwd() })}\n`,
+  `${JSON.stringify({ kind, args, cwd: process.cwd(), ...(scenario.recordHomes ? { home: kind === "codex" ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR, prompt: process.env.GH_PROMPT_DISABLED } : {}) })}\n`,
 );
 
 if (args.length === 1 && args[0] === "--version" && kind !== "gh") {

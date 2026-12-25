@@ -78,7 +78,34 @@ export function levelChoice(entry: BoardRoleEntry): LevelChoice {
   return { current: entry.effort, options, in_model: false, locked };
 }
 
-export type ConfigChange = { model?: string | null; effort?: string | null };
+export type ConfigChange = {
+  model?: string | null;
+  effort?: string | null;
+  home?: string | null;
+};
+
+/** The home buttons; null when the row is not shown. */
+export function homeChoice(entry: BoardRoleEntry): {
+  current: string | null;
+  options: (string | null)[];
+  missing: boolean;
+} | null {
+  if (entry.homes.length === 0 && entry.home === null) return null;
+  const missing = entry.home !== null && !entry.homes.includes(entry.home);
+  return {
+    current: entry.home,
+    options: [null, ...entry.homes, ...(missing ? [entry.home] : [])],
+    missing,
+  };
+}
+
+/** What to save when choosing another home; null when nothing changes. */
+export function homeChange(
+  entry: BoardRoleEntry,
+  home: string | null,
+): ConfigChange | null {
+  return home === entry.home ? null : { home };
+}
 
 /** What to save when choosing another model. */
 export function modelChange(

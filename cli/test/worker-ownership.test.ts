@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import { runWorker, type WorkerTask } from "../src/run/worker.js";
 
 vi.mock("../src/run/store.js", { spy: true });
 vi.mock("../src/run/detached.js", { spy: true });
+vi.mock("node:child_process", { spy: true });
 
 describe("attempt ownership after a duplicate monitor start", () => {
   let root: string;
@@ -63,6 +65,30 @@ describe("attempt ownership after a duplicate monitor start", () => {
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
   });
+
+  it.each([false, true])(
+    "passes env to spawn only for a recorded home (present: %s)",
+    async (hasHome) => {
+      if (hasHome) {
+        agent.home = "account";
+        agent.home_path = join(root, "account");
+      }
+      task.command = [process.execPath, "-e", "process.stdout.write('{}\\n')"];
+      await save();
+      // The test runner owns this IPC channel, not a detached monitor.
+      const send = process.send
+        ? vi.spyOn(process, "send").mockImplementation(() => true)
+        : undefined;
+      try {
+        await runWorker(task);
+      } finally {
+        send?.mockRestore();
+      }
+      const options = vi.mocked(spawn).mock.calls.at(-1)?.[2];
+      if (hasHome) expect(options?.env?.CODEX_HOME).toBe(agent.home_path);
+      else expect(options).not.toHaveProperty("env");
+    },
+  );
 
   it.each([
     { monitor_pid: owner },

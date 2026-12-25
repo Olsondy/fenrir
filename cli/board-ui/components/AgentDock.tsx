@@ -51,8 +51,16 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
         <span class="vendor">{lane.kind}</span>
         <StatusToken status={token} label={t(`lane.${lane.status}`)} />
         {lane.attempt > 1 && (
-          <span class="vendor" title={t("resumed")}>
+          <span
+            class="vendor"
+            title={
+              lane.new_session
+                ? t(`newSession.${lane.new_session}`)
+                : t("resumed")
+            }
+          >
             #{lane.attempt}
+            {lane.new_session && ` ${t("newSession")}`}
           </span>
         )}
         <span class="time">
@@ -81,6 +89,11 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
         >
           {modelAndEffort(lane.model || t("vendorDefault"), lane.effort)}
         </span>
+        {lane.home && (
+          <span class="home" title={t("roleModels.home")}>
+            {lane.home}
+          </span>
+        )}
         {u &&
           (u.input_tokens !== undefined || u.output_tokens !== undefined) && (
             <span title={t("usageTitle")}>

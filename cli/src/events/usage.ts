@@ -74,15 +74,25 @@ export function sumUsage(usages: readonly TokenUsage[]): RunUsage | null {
 
 /**
  * What a resumed attempt's vendor session already counted: the sum of the
- * agent's earlier attempts' latest usage.
+ * agent's earlier attempts' latest usage since this vendor session began.
  */
 export function usageBaseline(
   events: readonly RunEvent[],
   agent: string,
   attempt: number,
 ): TokenUsage | undefined {
+  const sessionStart = events.reduce(
+    (start, event) =>
+      event.type === "agent.dispatched" &&
+      event.agent === agent &&
+      event.attempt <= attempt &&
+      event.new_session !== undefined
+        ? Math.max(start, event.attempt)
+        : start,
+    1,
+  );
   const earlier = [...attemptUsage(events)].flatMap(([key, entry]) => {
-    for (let previous = 1; previous < attempt; previous += 1) {
+    for (let previous = sessionStart; previous < attempt; previous += 1) {
       if (key === attemptKey(agent, previous) && entry.usage) {
         return [entry.usage];
       }

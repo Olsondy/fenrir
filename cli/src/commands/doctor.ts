@@ -11,7 +11,12 @@ import { detectRepo } from "../board/github.js";
 import {
   CONFIG_PATH,
   type FenrirConfig,
+  HOME_VARIABLES,
+  type Homes,
+  homeEnvironment,
+  homesFile,
   loadConfigWithMeta,
+  loadHomes,
 } from "../config/index.js";
 import { resolveRoleFile, shadowedPacket } from "../config/roles.js";
 import { isRelativeCommandPath } from "../run/paths.js";
@@ -121,6 +126,34 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
   }
 
   if (config) {
+    let homes: Homes | undefined;
+    try {
+      homes = await loadHomes();
+    } catch (error) {
+      add(
+        "homes",
+        Object.values(config.roles).some((role) => role.home !== undefined)
+          ? "fail"
+          : "warn",
+        error instanceof Error
+          ? error.message
+          : `Cannot read a valid homes file. Fix ${homesFile()} and rerun doctor.`,
+      );
+    }
+    if (homes) {
+      for (const [name, role] of Object.entries(config.roles)) {
+        if (role.home === undefined) continue;
+        if (
+          role.kind === "agy" ||
+          !Object.hasOwn(homes[role.kind] ?? {}, role.home)
+        )
+          add(
+            `role.${name}.home`,
+            "fail",
+            `Home "${role.home}" is not defined for ${role.kind}. Define it in ${homesFile()}.`,
+          );
+      }
+    }
     for (const [name, role] of Object.entries(config.roles)) {
       try {
         const resolved = resolveRoleFile(root, role);
@@ -169,12 +202,23 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
     }
 
     if (process.platform === "win32") {
-      const prepared = await elevatedSandboxPrepared();
       for (const [name, role] of Object.entries(config.roles)) {
         if (role.kind !== "codex") continue;
+        const path =
+          role.home === undefined ? undefined : homes?.codex?.[role.home];
+        const prepared =
+          role.home !== undefined && path === undefined
+            ? false
+            : await elevatedSandboxPrepared(path);
         const diagnosis = diagnoseCodexSandbox(role.launch_args, prepared);
         if (diagnosis)
-          add(`sandbox.${name}`, diagnosis.status, diagnosis.message);
+          add(
+            `sandbox.${name}`,
+            diagnosis.status,
+            role.home === undefined
+              ? diagnosis.message
+              : `Home "${role.home}": ${diagnosis.message}`,
+          );
       }
     }
 
@@ -189,6 +233,13 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       const adapter = getAdapter(kind, {
         agents: { ...config.agents, [kind]: { command } },
       });
+      const defaultAuth =
+        config.host?.kind === kind ||
+        Object.values(config.roles).some(
+          (role) => role.kind === kind && role.home === undefined,
+        );
+      const entries = kind === "agy" ? [] : Object.entries(homes?.[kind] ?? {});
+      let runnable = true;
       try {
         const version = await adapter.version();
         add(`${kind}.binary`, "ok", `${configured} runs (${version}).`);
@@ -214,14 +265,65 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
           "warn",
           "not checked: version unavailable. Fix the binary check and rerun doctor.",
         );
-        add(
-          `${kind}.auth`,
-          "warn",
-          "not checked: binary unavailable. Fix the binary check and rerun doctor.",
-        );
-        continue;
+        if (defaultAuth)
+          add(
+            `${kind}.auth`,
+            "warn",
+            "not checked: binary unavailable. Fix the binary check and rerun doctor.",
+          );
+        runnable = false;
       }
 
+      if (kind !== "agy") {
+        for (const [name, path] of entries) {
+          const check = `${kind}.home.${name}`;
+          const severity = Object.values(config.roles).some(
+            (role) => role.kind === kind && role.home === name,
+          )
+            ? "fail"
+            : "warn";
+          const login = `Run ${configured} ${kind === "claude" ? "auth login" : "login"} with ${HOME_VARIABLES[kind]} set to the directory of home "${name}".`;
+          if (!runnable) {
+            add(
+              check,
+              "warn",
+              `not checked: binary unavailable. Fix the binary check and rerun doctor. ${login}`,
+            );
+            continue;
+          }
+          try {
+            if (!(await stat(path)).isDirectory())
+              throw new Error("Expected a directory.");
+          } catch {
+            add(
+              check,
+              severity,
+              `Home directory is missing or unusable. Create the directory or fix entry ${kind}.${name} in ${homesFile()}.`,
+            );
+            continue;
+          }
+          try {
+            await probe(
+              command,
+              kind === "claude" ? ["auth", "status"] : ["login", "status"],
+              root,
+              homeEnvironment(kind, path),
+            );
+            add(
+              check,
+              "ok",
+              "Home directory exists and authentication status probe succeeded.",
+            );
+          } catch (error) {
+            add(
+              check,
+              severity,
+              `Authentication status probe failed (${failure(error)}). ${login}`,
+            );
+          }
+        }
+      }
+      if (!runnable || !defaultAuth) continue;
       if (kind === "agy") {
         add(
           "agy.auth",

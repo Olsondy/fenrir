@@ -1,9 +1,11 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
 import { status } from "../src/commands/status.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { watch } from "../src/commands/watch.js";
+import { HOME_VARIABLES } from "../src/config/homes.js";
 import { readEvents } from "../src/events/log.js";
 import {
   readRun,
@@ -27,6 +29,131 @@ describe("dispatch, status and watch with a fake adapter", () => {
   beforeEach(() => {
     root = project.root;
   });
+
+  async function setHomes(worker?: string, reviewer?: string) {
+    const file = join(root, ".fenrir/config.yaml");
+    const config = parse(await readFile(file, "utf8"));
+    if (worker === undefined) delete config.roles.worker.home;
+    else config.roles.worker.home = worker;
+    if (reviewer !== undefined) config.roles.reviewer.home = reviewer;
+    await writeFile(file, stringify(config));
+  }
+
+  it.each(["codex", "claude"] as const)(
+    "isolates two %s roles and resumes from recorded homes despite changed or removed settings",
+    async (kind) => {
+      const file = join(root, "homes.yaml");
+      const firstPath = join(root, "first-home");
+      const secondPath = join(root, "second-home");
+      await mkdir(firstPath);
+      await mkdir(secondPath);
+      await writeFile(
+        file,
+        stringify({ [kind]: { first: firstPath, second: secondPath } }),
+      );
+      vi.stubEnv("FENRIR_HOMES_FILE", file);
+      vi.stubEnv(HOME_VARIABLES[kind], "inherited-home");
+      project.launchArgs = kind === "codex" ? ["-cmodel_provider=relay"] : [];
+      await project.configure(kind, kind);
+      await setHomes("first", "second");
+      const first = await project.completed("test", await project.dispatch());
+      const second = await project.completed(
+        "test",
+        await project.dispatch({ role: "reviewer", branch: "feat/review" }),
+      );
+      const receipt = async (worktree: string) =>
+        JSON.parse(await readFile(join(worktree, "receipt.json"), "utf8"));
+      expect((await receipt(first.worktree)).home).toBe(firstPath);
+      expect((await receipt(second.worktree)).home).toBe(secondPath);
+      expect(first).toMatchObject({
+        home: "first",
+        home_path: firstPath,
+        provider: kind === "codex" ? "relay" : null,
+      });
+      expect(process.env[HOME_VARIABLES[kind]]).toBe("inherited-home");
+      expect(await readdir(firstPath)).toEqual([]);
+      expect(await readdir(secondPath)).toEqual([]);
+      expect((await receipt(first.worktree)).args).not.toContain(firstPath);
+      const events = await readEvents(root, "test");
+      expect(
+        events.filter((event) => event.type === "agent.dispatched"),
+      ).toMatchObject([{ home: "first" }, { home: "second" }]);
+      expect(JSON.stringify(events)).not.toContain(firstPath);
+      const summary = await status({ run: "test", json: true }, root);
+      expect(summary).not.toContain(firstPath);
+      expect(summary).not.toContain("home_path");
+      expect(summary).not.toContain('"provider"');
+
+      for (const change of ["remap", "remove", "invalid"] as const) {
+        await setHomes(change === "remap" ? "second" : undefined);
+        if (change === "remap")
+          await writeFile(file, stringify({ [kind]: { first: secondPath } }));
+        if (change === "remove") await rm(file);
+        if (change === "invalid") await writeFile(file, "codex: [");
+        const resumed = await project.completed(
+          "test",
+          await project.dispatch({ resume: first.name }),
+        );
+        expect(resumed).toMatchObject({ home: "first", home_path: firstPath });
+        expect((await receipt(first.worktree)).home).toBe(firstPath);
+      }
+    },
+  );
+
+  it("does not read homes or adopt a newly configured home when resuming an older record", async () => {
+    const file = join(root, "homes.yaml");
+    vi.stubEnv("FENRIR_HOMES_FILE", file);
+    vi.stubEnv("CODEX_HOME", "inherited-home");
+    await writeFile(file, "invalid: [");
+    const first = await project.completed("test", await project.dispatch());
+    expect(first).not.toHaveProperty("home");
+    expect(first).not.toHaveProperty("home_path");
+    await setHomes("new-home");
+    const resumed = await project.completed(
+      "test",
+      await project.dispatch({ resume: first.name }),
+    );
+    expect(resumed).not.toHaveProperty("home");
+    expect(resumed).not.toHaveProperty("home_path");
+    const receipt = JSON.parse(
+      await readFile(join(first.worktree, "receipt.json"), "utf8"),
+    );
+    expect(receipt.home).toBe("inherited-home");
+    for (const event of await readEvents(root, "test"))
+      expect(event).not.toHaveProperty("home");
+  });
+
+  it.each(["undefined", "missing", "file", "invalid"])(
+    "refuses a %s home before writing any dispatch state",
+    async (failure) => {
+      const file = join(root, "homes.yaml");
+      const privatePath = join(root, "private-account");
+      vi.stubEnv("FENRIR_HOMES_FILE", file);
+      if (failure === "file") await writeFile(privatePath, "");
+      await writeFile(
+        file,
+        failure === "invalid"
+          ? "codex: ["
+          : stringify({
+              codex: failure === "undefined" ? {} : { account: privatePath },
+            }),
+      );
+      await setHomes("account");
+      const error = await project.dispatch().catch((failure: Error) => failure);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Home "account"');
+      expect((error as Error).message).toContain('role "worker"');
+      expect((error as Error).message).toContain(file);
+      expect((error as Error).message).not.toContain(privatePath);
+      await expect(
+        readdir(join(root, ".fenrir/runs/test")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(readdir(join(root, ".worktree"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readEvents(root, "test")).toEqual([]);
+    },
+  );
 
   it.each(["codex", "claude", "agy"])(
     "uses the current %s model and effort on dispatch and resume, preserving earlier events",

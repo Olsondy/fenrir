@@ -1,6 +1,6 @@
 # ADR 0006: Project configuration lives in `.fenrir/`, role packets come from the installed package
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0011](0011-account-per-role.md) (homes are defined per computer, outside the project)
 - Date: 2026-12-10
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (configuration path), [ADR 0003](0003-project-owns-run-directory-tracking.md) (what `.fenrir/` holds)
 

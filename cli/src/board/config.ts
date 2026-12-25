@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import { parseDocument } from "yaml";
+import { type Homes, homeNames, loadHomes } from "../config/homes.js";
 import { type AgentKind, configRevision, findConfig } from "../config/index.js";
 import {
   configSchema,
@@ -124,14 +125,23 @@ export async function readRoleConfig(
       host: null,
       error: parsed.error.issues[0]?.message ?? "Invalid config.",
     };
+  // Invalid local homes must never prevent the project board from loading.
+  let homes: Homes;
+  try {
+    homes = await loadHomes();
+  } catch {
+    homes = {};
+  }
   const entry = (
     name: string,
     role: {
       kind: AgentKind;
       model?: string | undefined;
       effort?: string | undefined;
+      home?: string | undefined;
       launch_args: string[];
     },
+    host = false,
   ): BoardRoleEntry => {
     const candidates = [...new Set(parsed.data.agents[role.kind].models)];
     const listed = [
@@ -154,6 +164,8 @@ export async function readRoleConfig(
     return {
       name,
       kind: role.kind,
+      home: host ? null : (role.home ?? null),
+      homes: host ? [] : homeNames(homes, role.kind),
       model: configuredModel(role.kind, settings) ?? null,
       effort:
         configuredEffort(role.kind, settings) ?? modelEffort?.effort ?? null,
@@ -174,7 +186,7 @@ export async function readRoleConfig(
     roles: Object.entries(parsed.data.roles).map(([name, role]) =>
       entry(name, role),
     ),
-    host: parsed.data.host ? entry("host", parsed.data.host) : null,
+    host: parsed.data.host ? entry("host", parsed.data.host, true) : null,
     error: null,
   };
 }

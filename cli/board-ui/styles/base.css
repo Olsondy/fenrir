@@ -582,6 +582,13 @@ html[data-motion="live"] .phases li.now::before {
   color: var(--text-3);
   border-style: dashed;
 }
+.lane-meta .home {
+  color: var(--cobalt);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 1px 7px;
+  overflow-wrap: anywhere;
+}
 .lane .scan {
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--run), transparent)

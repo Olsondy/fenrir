@@ -1,6 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
 import { readRun, readRunOrEmpty } from "../src/run/store.js";
 import type { CliResult } from "./helpers/cli.js";
 import {
@@ -24,6 +25,75 @@ describe("dispatch, status and watch with a fake adapter", () => {
     expect(result.code).toBe(0);
     return project.completed(id, result.stdout.trim());
   }
+
+  it.each(["requested", "home", "provider"] as const)(
+    "prints only the agent name to stdout and one explanation to stderr (%s)",
+    async (reason) => {
+      const homes = join(root, "homes.yaml");
+      const oldHome = join(root, "old-home");
+      await mkdir(oldHome);
+      await writeFile(homes, stringify({ codex: { account: oldHome } }));
+      vi.stubEnv("FENRIR_HOMES_FILE", homes);
+      const configFile = join(root, ".fenrir/config.yaml");
+      const config = parse(await readFile(configFile, "utf8"));
+      config.roles.worker.home = "account";
+      await writeFile(configFile, stringify(config));
+      const first = await completed(
+        "test",
+        await project.cli(project.dispatchArgs()),
+      );
+      if (reason === "home") await rm(oldHome, { recursive: true });
+      delete config.roles.worker.home;
+      if (reason === "provider")
+        config.roles.worker.launch_args = ["-cmodel_provider=present"];
+      await writeFile(configFile, stringify(config));
+      const result = await project.cli(
+        project.dispatchArgs("feat/task", [
+          "--resume",
+          first.name,
+          ...(reason === "requested" ? ["--new-session"] : []),
+        ]),
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe(`${first.name}\n`);
+      expect(result.stderr.trim().split("\n")).toHaveLength(1);
+      expect(result.stderr).toContain("Started a new session");
+      expect(result.stderr).toContain(
+        reason === "requested" ? "--new-session" : reason,
+      );
+      if (reason === "home") expect(result.stderr).toContain('home "account"');
+      expect(result.stdout + result.stderr).not.toContain(oldHome);
+      expect((await project.completed("test", first.name)).attempt).toBe(2);
+    },
+  );
+
+  it("sets a home only in the launched agent and keeps its path out of CLI output", async () => {
+    const homes = join(root, "homes.yaml");
+    const home = join(root, "account");
+    await mkdir(home);
+    await writeFile(homes, stringify({ codex: { account: home } }));
+    vi.stubEnv("FENRIR_HOMES_FILE", homes);
+    vi.stubEnv("CODEX_HOME", "caller-home");
+    const configFile = join(root, ".fenrir/config.yaml");
+    const config = parse(await readFile(configFile, "utf8"));
+    config.roles.worker.home = "account";
+    await writeFile(configFile, stringify(config));
+    const result = await project.cli(project.dispatchArgs());
+    expect(result.stdout + result.stderr).not.toContain(home);
+    const agent = await completed("test", result);
+    expect(agent).toMatchObject({ home: "account", home_path: home });
+    const receipt = JSON.parse(
+      await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+    );
+    expect(receipt.home).toBe(home);
+    expect(process.env.CODEX_HOME).toBe("caller-home");
+    const snapshot = await project.cli(["status", "--run", "test", "--json"]);
+    expect(snapshot.code).toBe(0);
+    expect(snapshot.stdout + snapshot.stderr).not.toContain(home);
+    expect(snapshot.stdout).not.toContain("home_path");
+    expect(snapshot.stdout).not.toContain('"provider"');
+    expect(JSON.parse(snapshot.stdout).agents[0].home).toBe("account");
+  });
 
   it("detaches, streams logs and session ids, persists completion after the caller exits", async () => {
     const gate = join(root, "release");
@@ -211,6 +281,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
   });
 
   it.each([
+    [["--new-session"], "--new-session requires --resume"],
     [["--run", "../escape"], "Invalid run or agent id"],
     [["--resume", "unknown"], "Unknown agent"],
     [["--role", "missing"], "Unknown role"],

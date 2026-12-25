@@ -20,10 +20,23 @@ try {
 } catch {
   stdin = "";
 }
-const receipt = { args, kind, cwd: process.cwd(), stdin };
+const receipt = {
+  args,
+  kind,
+  cwd: process.cwd(),
+  stdin,
+  home:
+    process.env[kind === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] ?? null,
+};
 const card = /\[chain-card:(\d)(?::(\w+))?\]/.exec(stdin);
 const chainLog = option("--fake-chain-log");
 if (card && chainLog) fs.appendFileSync(chainLog, `${card[1]}\n`);
+const homeLog = option("--fake-home-log");
+if (homeLog)
+  fs.appendFileSync(
+    homeLog,
+    `${JSON.stringify({ card: card?.[1], home: receipt.home })}\n`,
+  );
 const resumed =
   args.includes("resume") ||
   args.includes("--resume") ||

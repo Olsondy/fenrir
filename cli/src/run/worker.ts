@@ -6,6 +6,7 @@ import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import type { StreamParser } from "../adapters/index.js";
 import { getAdapter } from "../adapters/index.js";
+import { homeEnvironment } from "../config/homes.js";
 import { type AttemptRecorder, attemptRecorder } from "../events/attempt.js";
 import { excerptOf } from "../events/excerpt.js";
 import { appendEvent } from "../events/log.js";
@@ -123,6 +124,9 @@ async function execute(
     shell: false,
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
+    ...(agent.home && agent.home_path
+      ? { env: homeEnvironment(agent.kind, agent.home_path) }
+      : {}),
   });
   // The prompt goes on stdin, which is then closed: an agent reading stdin
   // sees end of input. An agent that exits before reading it closes the pipe

@@ -116,9 +116,17 @@ export function latestLink(
 export function queueAfterReason(
   host: HostRecord,
   agents: readonly AgentRecord[],
-  card: { after: string; task: string; branch: string; resume?: string },
+  card: {
+    after: string;
+    task: string;
+    branch: string;
+    resume?: string;
+    newSession?: boolean;
+  },
   worktree: string,
 ): string | undefined {
+  if (card.newSession && !card.resume)
+    return "--new-session requires --resume.";
   if (host.stop !== null) return "The host is stopping.";
   const news =
     host.state === "running" && host.turn_news?.turn === host.turns

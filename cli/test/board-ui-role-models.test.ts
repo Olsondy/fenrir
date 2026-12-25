@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  homeChange,
+  homeChoice,
   levelChange,
   levelChoice,
   levelInModel,
@@ -21,6 +23,8 @@ import { eventSchema } from "../src/events/schema.js";
 const entry = (over: Partial<BoardRoleEntry> = {}): BoardRoleEntry => ({
   name: "planner",
   kind: "agy",
+  home: null,
+  homes: [],
   model: null,
   effort: null,
   efforts: [],
@@ -46,6 +50,33 @@ const doc = (content: string | null) => ({
 });
 
 describe("role models", () => {
+  it("offers local homes in order and keeps a missing configured home visible", () => {
+    expect(homeChoice(entry())).toBeNull();
+    expect(homeChoice(entry({ home: "missing" }))).toEqual({
+      current: "missing",
+      options: [null, "missing"],
+      missing: true,
+    });
+    const role = entry({
+      kind: "codex",
+      home: "second",
+      homes: ["first", "second"],
+    });
+    expect(homeChoice(role)).toEqual({
+      current: "second",
+      options: [null, "first", "second"],
+      missing: false,
+    });
+    expect(homeChoice({ ...role, home: "missing" })?.options).toEqual([
+      null,
+      "first",
+      "second",
+      "missing",
+    ]);
+    expect(homeChange(role, "second")).toBeNull();
+    expect(homeChange(role, "first")).toEqual({ home: "first" });
+    expect(homeChange(role, null)).toEqual({ home: null });
+  });
   it("reads the write token only when the page carries a hex one", () => {
     expect(readWriteToken(doc("abc123") as never)).toBe("abc123");
     expect(readWriteToken(doc(null) as never)).toBeNull();

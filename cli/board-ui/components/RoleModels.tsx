@@ -4,6 +4,8 @@ import type { BoardRoleConfig, BoardRoleEntry } from "../../src/board/types.js";
 import { useT } from "../lib/i18n.js";
 import {
   type ConfigChange,
+  homeChange,
+  homeChoice,
   levelChange,
   levelChoice,
   menuGroups,
@@ -174,6 +176,7 @@ function Row({
   const t = useT(),
     pick = useRef<HTMLButtonElement>(null),
     level = levelChoice(entry),
+    home = homeChoice(entry),
     label = entry.model ?? t("roleModels.default"),
     readOnly = editable ? undefined : t("roleModels.readOnly"),
     vendorDecides = t("roleModels.vendorDecides", { kind: entry.kind });
@@ -269,6 +272,40 @@ function Row({
           )}
         </div>
       </div>
+      {home && (
+        <div class="rm-ctl" title={readOnly}>
+          <span class="rm-label">{t("roleModels.home")}</span>
+          <div class="rm-slot">
+            {/* biome-ignore lint/a11y/useSemanticElements: A fieldset cannot be laid out as one inline segment. */}
+            <div
+              class="rm-seg"
+              role="group"
+              aria-label={t("roleModels.homeAria", { role: name })}
+            >
+              {home.options.map((option) => (
+                <button
+                  key={option ?? ""}
+                  type="button"
+                  class={
+                    home.missing && option === home.current ? "gone" : undefined
+                  }
+                  aria-pressed={option === home.current}
+                  disabled={!editable}
+                  onClick={() => onSave(homeChange(entry, option))}
+                >
+                  {option ?? t("roleModels.default")}
+                </button>
+              ))}
+            </div>
+            <Info text={t("roleModels.homeSessions")} />
+          </div>
+        </div>
+      )}
+      {home?.missing && (
+        <div class="rm-note err" role="status">
+          {t("roleModels.homeMissing", { home: home.current ?? "" })}
+        </div>
+      )}
       {state?.phase === "error" && (
         <div class="rm-note err" role="alert">
           <span>
@@ -294,8 +331,8 @@ function Row({
 }
 
 /**
- * The panel with the model and effort of the managed host and every role;
- * editable on the live board. It stays mounted while closed, so that a save
+ * The panel with the model and effort of the managed host and every role, and
+ * the account of a role whose vendor has homes on this computer; editable on the live board. It stays mounted while closed, so that a save
  * that fails after closing is still shown when it opens again.
  */
 export function RoleModels({

@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { cli } from "./helpers/cli.js";
 
 describe("fenrir CLI", () => {
+  it("documents new sessions and automatic hand-over in dispatch help", async () => {
+    const result = await cli(["dispatch", "--help"], process.cwd());
+    expect(result.code).toBe(0);
+    const help = result.stdout.replace(/\s+/g, " ");
+    expect(help).toContain("--new-session");
+    expect(help).toContain("requires --resume");
+    expect(help).toContain("home or provider changed");
+  });
   it("lists every command and exits successfully for --help", async () => {
     const result = await cli(["--help"], process.cwd());
     expect(result.code).toBe(0);

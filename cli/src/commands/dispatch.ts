@@ -4,11 +4,19 @@ import {
   readdir,
   readFile,
   realpath,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
-import { configuredEffort, loadConfig } from "../config/index.js";
+import {
+  configuredEffort,
+  homesFile,
+  loadConfig,
+  loadHomes,
+  providerInArgs,
+  resolveHome,
+} from "../config/index.js";
 import { readRoleInstructions } from "../config/roles.js";
 import { excerptOf } from "../events/excerpt.js";
 import { appendEvent, readEvents } from "../events/log.js";
@@ -24,6 +32,7 @@ import {
   writeHost,
 } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
+import { buildHandover } from "../run/handover.js";
 import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
 import { selectRun } from "../run/select.js";
@@ -51,6 +60,7 @@ export interface DispatchOptions {
   promptFile: string;
   run?: string;
   resume?: string;
+  newSession?: boolean;
   task?: string;
   /** A base to diff against: status, commits and diff are appended to the prompt. */
   attachDiff?: string;
@@ -62,12 +72,50 @@ interface QueueStart {
   supervisor: string;
 }
 
-type Sent = NonNullable<
-  Extract<NewEvent, { type: "agent.dispatched" }>["sent"]
->;
+type Dispatched = Extract<NewEvent, { type: "agent.dispatched" }>;
+type Sent = NonNullable<Dispatched["sent"]>;
+type NewSession = Dispatched["new_session"];
 
 interface Prepared extends WorkerTask {
   sent: Sent;
+  newSession?: NewSession;
+  previousHome?: string | null;
+}
+
+async function newSessionReason(
+  previous: AgentRecord | undefined,
+  requested: boolean | undefined,
+  provider: string | null,
+): Promise<NewSession> {
+  if (!previous) return undefined;
+  if (requested) return "requested";
+  if (previous.home_path) {
+    try {
+      if (!(await stat(previous.home_path)).isDirectory()) return "home";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return "home";
+      throw new Error(
+        `Cannot check home "${previous.home ?? "unknown"}" (${code ?? "unknown error"}).`,
+      );
+    }
+  }
+  if (previous.provider !== undefined && previous.provider !== provider)
+    return "provider";
+  return undefined;
+}
+
+function reportNewSession(prepared: Prepared): void {
+  if (!prepared.newSession) return;
+  const reason =
+    prepared.newSession === "requested"
+      ? "requested with --new-session"
+      : prepared.newSession === "home"
+        ? `home "${prepared.previousHome ?? "unknown"}" is no longer available`
+        : "the provider changed";
+  process.stderr.write(
+    `Started a new session for ${prepared.agent.name}: ${reason}.\n`,
+  );
 }
 
 /** Checks the branch name and returns its worktree path. Needs no lock. */
@@ -222,7 +270,7 @@ async function readDispatchState(
   if (previous) {
     if (previous.status === "running")
       throw new Error(`Agent "${previous.name}" is still running.`);
-    if (!previous.session_id)
+    if (!previous.session_id && !options.newSession)
       throw new Error(`Agent "${previous.name}" has no session id to resume.`);
     if (previous.role !== options.role || previous.kind !== kind)
       throw new Error("Resume requires the original role and agent kind.");
@@ -342,6 +390,8 @@ export async function dispatch(
   cwd = process.cwd(),
   queued?: QueueStart,
 ): Promise<string> {
+  if (options.newSession && !options.resume)
+    throw new Error("--new-session requires --resume.");
   if (options.resume) validateId(options.resume);
   if (options.task) validateId(options.task, "task");
   if (options.after !== undefined) validateId(options.after, "task");
@@ -362,6 +412,33 @@ export async function dispatch(
     throw new Error(
       `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
     );
+  const resolveRoleHome = async () => {
+    if (role.home === undefined) return undefined;
+    const label = `Home "${role.home}" for role "${options.role}" in ${homesFile()}`;
+    let path: string;
+    try {
+      path = resolveHome(await loadHomes(), role.kind, role.home);
+    } catch (error) {
+      throw new Error(
+        `${label}: ${error instanceof Error ? error.message : "Cannot load homes. Fix the homes file."}`,
+      );
+    }
+    let directory = false;
+    try {
+      directory = (await stat(path)).isDirectory();
+    } catch (error) {
+      throw new Error(
+        `${label}: Cannot access the directory (${(error as NodeJS.ErrnoException).code ?? "unknown error"}). Create a readable directory or fix the homes file.`,
+      );
+    }
+    if (!directory)
+      throw new Error(
+        `${label}: Not a directory. Create a directory or fix the homes file.`,
+      );
+    return { home: role.home, home_path: path };
+  };
+  // First dispatches resolve before mutation. Queued resumes decide at launch.
+  const firstHome = options.resume ? undefined : await resolveRoleHome();
   await requireSignOff(root, id, options.role, config.plan_partner);
   const [instructions, prompt] = await Promise.all([
     readRoleInstructions(root, role),
@@ -399,6 +476,9 @@ export async function dispatch(
           branch: options.branch,
           promptFile: resolve(cwd, options.promptFile),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.newSession === undefined
+            ? {}
+            : { newSession: options.newSession }),
           ...(options.attachDiff === undefined
             ? {}
             : { attachDiff: options.attachDiff }),
@@ -412,6 +492,14 @@ export async function dispatch(
   const record = async (attached: string): Promise<Prepared> => {
     const directory = runDirectory(root, id);
     const { run, previous, taskId } = await readState();
+    const provider = providerInArgs(role.kind, role.launch_args);
+    const newSession = await newSessionReason(
+      previous,
+      options.newSession,
+      provider,
+    );
+    const home = newSession ? await resolveRoleHome() : firstHome;
+    const previousHome = previous?.home;
     await mkdir(join(directory, "logs"), { recursive: true });
     await mkdir(join(directory, "messages"), { recursive: true });
     const name = previous?.name ?? `agent-${randomUUID()}`;
@@ -419,7 +507,7 @@ export async function dispatch(
       name,
       role: options.role,
       kind: role.kind,
-      session_id: previous?.session_id ?? null,
+      session_id: newSession ? null : (previous?.session_id ?? null),
       pid: null,
       monitor_pid: null,
       worktree,
@@ -433,13 +521,27 @@ export async function dispatch(
       task: taskId,
       model: role.model ?? null,
       effort: configuredEffort(role.kind, role) ?? null,
+      ...(previous && !newSession
+        ? {
+            ...(previous.home === undefined ? {} : { home: previous.home }),
+            ...(previous.home_path === undefined
+              ? {}
+              : { home_path: previous.home_path }),
+          }
+        : home),
+      provider,
       final_message_file: join(
         directory,
         "messages",
         `${name}-${randomUUID()}.txt`,
       ),
     };
-    const head = `${instructions.trim()}\n\n`;
+    const events = previous ? await readEvents(root, id).catch(() => []) : [];
+    const handover =
+      newSession && previous
+        ? await buildHandover(directory, events, name, previous.attempt ?? 1)
+        : "";
+    const head = `${instructions.trim()}\n\n${handover}`;
     const taskPrompt = `${head}${prompt}${attached}`;
     // Kept as sent: the prompt file may be rewritten or lie outside the project.
     const sent: Sent = {
@@ -458,27 +560,29 @@ export async function dispatch(
       outputFile: agent.final_message_file,
     };
     // The prompt goes on stdin: argv stays short whatever the prompt's size.
-    const invocation = previous?.session_id
-      ? adapter.buildResumeInvocation(
-          previous.session_id,
-          taskPrompt,
-          adapterOptions,
-        )
-      : adapter.buildInvocation(taskPrompt, adapterOptions);
+    const invocation =
+      !newSession && previous?.session_id
+        ? adapter.buildResumeInvocation(
+            previous.session_id,
+            taskPrompt,
+            adapterOptions,
+          )
+        : adapter.buildInvocation(taskPrompt, adapterOptions);
     if (previous) {
       delete previous.queue_id;
       delete previous.pending_dispatch;
+      if (newSession) {
+        delete previous.home;
+        delete previous.home_path;
+      }
       Object.assign(previous, agent);
     } else run.agents.push(agent);
     // The resumed vendor session reports some totals including earlier attempts.
     // Usage is observation: an unreadable event log only loses the baseline.
-    const baseline = previous
-      ? usageBaseline(
-          await readEvents(root, id).catch(() => []),
-          name,
-          agent.attempt ?? 1,
-        )
-      : undefined;
+    const baseline =
+      previous && !newSession
+        ? usageBaseline(events, name, agent.attempt ?? 1)
+        : undefined;
     const prepared: Prepared = {
       root,
       run: id,
@@ -486,6 +590,8 @@ export async function dispatch(
       command: invocation.argv,
       stdin: invocation.stdin,
       sent,
+      ...(newSession ? { newSession } : {}),
+      ...(newSession && previousHome !== undefined ? { previousHome } : {}),
       ...(baseline ? { usageBaseline: baseline } : {}),
     };
     if (queued) {
@@ -496,7 +602,8 @@ export async function dispatch(
         ...(baseline ? { usageBaseline: baseline } : {}),
         sent,
         branch: options.branch,
-        resumed: Boolean(options.resume),
+        resumed: Boolean(options.resume) && !newSession,
+        ...(newSession ? { new_session: newSession } : {}),
       };
       // A resume copied the record before its durable launch data was added.
       if (previous) Object.assign(previous, agent);
@@ -526,9 +633,10 @@ export async function dispatch(
     return prepared;
   });
   if (queued) {
+    reportNewSession(prepared);
     return prepared.agent.name;
   }
-  const { sent, ...task } = prepared;
+  const { sent, newSession, previousHome: _previousHome, ...task } = prepared;
   const attempt = { agent: task.agent.name, attempt: task.agent.attempt ?? 1 };
   let dispatched = false;
   try {
@@ -541,13 +649,16 @@ export async function dispatch(
       kind: task.agent.kind,
       branch: options.branch,
       task: task.agent.task ?? null,
-      resumed: Boolean(options.resume),
+      resumed: Boolean(options.resume) && !newSession,
+      ...(newSession ? { new_session: newSession } : {}),
       ...(task.agent.model ? { model: task.agent.model } : {}),
       ...(task.agent.effort ? { effort: task.agent.effort } : {}),
+      ...(task.agent.home ? { home: task.agent.home } : {}),
       sent,
     });
     dispatched = true;
     await startWorker(task);
+    reportNewSession(prepared);
   } catch (error) {
     // Events before the published state, as in the monitor. A monitor that
     // received the task records its own exit before it reports the error;
@@ -622,9 +733,11 @@ export async function startQueuedAgent(
       branch: pending.branch,
       task: agent.task ?? null,
       resumed: pending.resumed,
+      ...(pending.new_session ? { new_session: pending.new_session } : {}),
       sent: pending.sent,
       ...(agent.model ? { model: agent.model } : {}),
       ...(agent.effort ? { effort: agent.effort } : {}),
+      ...(agent.home ? { home: agent.home } : {}),
     });
   }
   try {

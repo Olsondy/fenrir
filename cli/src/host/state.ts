@@ -33,6 +33,7 @@ const queuedCardSchema = z.object({
   branch: z.string(),
   promptFile: z.string(),
   resume: z.string().optional(),
+  newSession: z.boolean().optional(),
   attachDiff: z.string().optional(),
 });
 export type QueuedCard = z.infer<typeof queuedCardSchema>;

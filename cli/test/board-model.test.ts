@@ -23,6 +23,43 @@ function at(second: number): string {
 }
 
 describe("board run level", () => {
+  it.each(["provider", "home", "requested"] as const)(
+    "reads attempt homes and new_session %s from dispatch events",
+    (reason) => {
+      const dispatch = event(1, {
+        source: "cli",
+        type: "agent.dispatched",
+        agent: "builder",
+        attempt: 1,
+        role: "worker",
+        kind: "codex",
+        branch: "feat/example",
+        task: null,
+        resumed: false,
+        home: "work",
+        new_session: reason,
+      });
+      const source = snapshot([dispatch]);
+      expect(buildRunDetail(source).lanes[0]).toMatchObject({
+        home: "work",
+        new_session: reason,
+      });
+      expect(buildRunDetail(replayLog(source)).lanes[0]).toMatchObject({
+        home: "work",
+        new_session: reason,
+      });
+      const fallback = buildRunDetail(
+        snapshot([], {
+          id: "example",
+          agents: [agentRecord({ home: "other" })],
+        }),
+      );
+      expect(fallback.lanes[0]).toMatchObject({
+        home: "other",
+        new_session: null,
+      });
+    },
+  );
   it("uses only the events included in replay and preserves levels across omitted values", () => {
     const source = snapshot([
       event(0, {
@@ -1465,6 +1502,8 @@ describe("board model", () => {
       activities: [],
       activity_total: 0,
       from_run_json: true,
+      home: null,
+      new_session: null,
       model: null,
       effort: null,
       model_source: null,
