@@ -60,6 +60,19 @@ describe("a managed queue of cards", () => {
       const host = await readHost(project.root, "garden");
       return host?.state === state && host.queue.length === 2;
     });
+  const firstCardSettled = async () =>
+    until(async () => {
+      const first = (await run()).agents[0];
+      return (
+        !!first?.session_id &&
+        (await readEvents(project.root, "garden")).some(
+          (event) =>
+            event.type === "agent.activity" &&
+            event.agent === first.name &&
+            event.state === "completed",
+        )
+      );
+    });
 
   it.each(["requested", "home", "provider"] as const)(
     "decides a queued %s hand-over at launch and keeps the agent's task",
@@ -187,7 +200,13 @@ describe("a managed queue of cards", () => {
     await project.start("queue");
     await ready();
     for (const card of [1, 2, 3]) {
-      await until(async () => (await starts()).includes(String(card)));
+      // The fake agent writes its receipt before it reports a session id.
+      await until(async () =>
+        (await run()).agents.some(
+          (agent) => agent.task === `card${card}` && !!agent.session_id,
+        ),
+      );
+      expect(await starts()).toContain(String(card));
       const receipt = JSON.parse(
         await readFile(
           join(project.root, ".worktree/feat/chain/receipt.json"),
@@ -233,7 +252,7 @@ describe("a managed queue of cards", () => {
     await gated();
     await project.start("queue");
     await ready();
-    await until(async () => !!(await run()).agents[0]?.session_id);
+    await firstCardSettled();
     await appendEvent(project.root, "garden", {
       source: "host",
       type: "task.added",
@@ -293,12 +312,7 @@ describe("a managed queue of cards", () => {
     await gated();
     await project.start("queue");
     await ready();
-    await until(async () =>
-      (await readEvents(project.root, "garden")).some(
-        (event) =>
-          event.type === "agent.activity" && event.state === "completed",
-      ),
-    );
+    await firstCardSettled();
     await withRunLock(project.root, async () => {
       const record = await run();
       const first = record.agents[0];
@@ -790,9 +804,13 @@ describe("a managed queue of cards", () => {
     expect((await readHost(project.root, "garden"))?.queue).toEqual([]);
   });
 
-  it.each([false, true])(
-    "recovers a committed queued launch, including a monitor whose supervisor disconnected: %s",
-    async (disconnected) => {
+  it.each([
+    { disconnected: false, claimed: false },
+    { disconnected: true, claimed: false },
+    { disconnected: true, claimed: true },
+  ])(
+    "recovers a committed queued launch (disconnected: $disconnected, claimed before resume: $claimed)",
+    async ({ disconnected, claimed }) => {
       const recordedHome = join(project.root, "recorded-home");
       const homes = join(project.root, "homes.yaml");
       const homeLog = join(project.root, "home-log.jsonl");
@@ -890,9 +908,47 @@ describe("a managed queue of cards", () => {
         // This is the crash boundary: run.json is committed; host.json still has card2.
       });
       await utimes(beat, 0, 0);
+      if (!launch) throw new Error("Missing launch data.");
+      const task = launch;
+      const pending = task.agent.pending_dispatch;
+      if (!pending) throw new Error("Missing launch journal.");
+      const dispatched = {
+        source: "cli" as const,
+        type: "agent.dispatched" as const,
+        agent: task.agent.name,
+        attempt: task.agent.attempt ?? 1,
+        role: task.agent.role,
+        kind: task.agent.kind,
+        branch: pending.branch,
+        task: task.agent.task ?? null,
+        resumed: pending.resumed,
+        new_session: pending.new_session,
+        sent: pending.sent,
+        ...(task.agent.home ? { home: task.agent.home } : {}),
+        ...(task.agent.model ? { model: task.agent.model } : {}),
+        ...(task.agent.effort ? { effort: task.agent.effort } : {}),
+      };
+      const dispatches = async () =>
+        (await readEvents(project.root, "garden")).filter(
+          (event) =>
+            event.type === "agent.dispatched" &&
+            event.agent === task.agent.name,
+        );
+      // Journal-only recovery must write the event; a live monitor can only
+      // exist after its supervisor has already written it.
+      expect(await dispatches()).toHaveLength(0);
       if (disconnected) {
-        if (!launch) throw new Error("Missing launch data.");
-        const task = launch;
+        // A supervisor consumes the queue entry before publishing the event
+        // and starting the monitor. Only journal-only recovery repairs it.
+        await withRunLock(project.root, async () => {
+          const host = await readHost(project.root, "garden");
+          if (!host || host.queue[0]?.id !== task.agent.queue_id)
+            throw new Error("Missing committed queue entry.");
+          host.queue.shift();
+          host.chain = task.agent.task ?? null;
+          await writeHost(project.root, host);
+        });
+        await appendEvent(project.root, "garden", dispatched);
         const monitor = fork(
           new URL("../src/run/worker.ts", import.meta.url),
           [],
@@ -908,15 +964,33 @@ describe("a managed queue of cards", () => {
           monitor.send(task, (error) => {
             if (error) reject(error);
             else {
-              monitor.disconnect();
+              if (!claimed && monitor.connected) monitor.disconnect();
               resolve();
             }
           });
         });
         monitor.unref();
-        await release(2);
-        // A disconnect can arrive before the child receives its task. Resume
-        // must replay that launch, or leave its surviving monitor in charge.
+        if (claimed) {
+          // Keep card2 gated and observe durable ownership before hostResume.
+          await until(async () =>
+            (await run()).agents.some(
+              (agent) =>
+                agent.name === task.agent.name &&
+                agent.monitor_pid === monitor.pid,
+            ),
+          );
+          const current = (await run()).agents.find(
+            (agent) => agent.name === task.agent.name,
+          );
+          expect(current).toMatchObject({
+            status: "running",
+            monitor_pid: monitor.pid,
+          });
+          expect(current).not.toHaveProperty("pending_dispatch");
+          if (monitor.connected) monitor.disconnect();
+        }
+        // Without the ownership wait, disconnect may precede task delivery.
+        // Recovery must replay the launch or retain its existing monitor.
       }
       await hostResume({ run: "garden" }, project.root);
       await release(2, 3);
@@ -936,14 +1010,15 @@ describe("a managed queue of cards", () => {
       expect(
         await readFile(join(directory(), "host.json"), "utf8"),
       ).not.toContain("home_path");
-      expect(
-        (await readEvents(project.root, "garden")).filter(
-          (event) =>
-            event.type === "agent.dispatched" &&
-            event.agent === "agent-recovered",
-        ),
-      ).toMatchObject([
-        { home: "recorded", resumed: false, new_session: "requested" },
+      const events = await dispatches();
+      expect(events).toHaveLength(1);
+      expect(events).toMatchObject([
+        {
+          ...dispatched,
+          home: "recorded",
+          resumed: false,
+          new_session: "requested",
+        },
       ]);
       expect(
         (await project.prompts())[2]?.prompt.match(/Agent agent-/g),
