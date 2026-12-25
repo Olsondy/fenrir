@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   cli:
+    # Keep the run limit in cli/scripts/run-tests.mjs below this so its report appears.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

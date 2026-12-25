@@ -26,7 +26,7 @@ import { PROJECT_ENV, RUN_ENV } from "../../src/run/select.js";
 import { readRunOrEmpty } from "../../src/run/store.js";
 import { fenrirCliCommand } from "./cli.js";
 import { createRepoTemplate, type RepoTemplate } from "./git-repo.js";
-import { within, withinSeconds } from "./timing.js";
+import { testTimeoutMs, within, withinSeconds } from "./timing.js";
 
 const exec = promisify(execFile);
 const fakeAgent = fileURLToPath(
@@ -36,7 +36,7 @@ const fakeHost = fileURLToPath(
   new URL("../fixtures/fake-host.cjs", import.meta.url),
 );
 
-export function setupHostProject() {
+export function setupHostProject(budget = testTimeoutMs) {
   const project = {
     root: "",
     launchArgs: [] as string[],
@@ -101,7 +101,7 @@ export function setupHostProject() {
     },
     async wait(): Promise<HostEvent> {
       const result = await hostWait(
-        { run: "garden", timeout: withinSeconds(0.8) },
+        { run: "garden", timeout: withinSeconds(0.8, budget) },
         project.root,
       );
       if (result.code === 3)
@@ -124,7 +124,7 @@ export function setupHostProject() {
     },
     async waitOther(run: string): Promise<HostEvent> {
       const result = await hostWait(
-        { run, timeout: withinSeconds(0.8) },
+        { run, timeout: withinSeconds(0.8, budget) },
         project.root,
       );
       if (result.code === 3) throw new Error(result.message);
