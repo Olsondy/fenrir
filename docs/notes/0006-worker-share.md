@@ -17,7 +17,7 @@ The skill asked for this. It gave the host the frontend, small changes and every
 
 - **Whoever writes the code tests it and fixes it.** The worker's session still holds the context of its code; the host would have to read it again.
 - **The host edits a card's files only where behavior does not change.** A limit in lines was rejected: three lines can be the critical logic. No limit at all was rejected too: a typo would cost a whole resume.
-- **The host takes over after two resumes for the same finding.** Asking the user every time would stop the run for something that the host can settle. A fresh worker would have to read everything again.
+- **The user decides after two resumes for the same finding, or more than three send-backs of one card.** At first the host took over after two resumes, so that the run would not stop. [Issue #93](https://github.com/Olsondy/fenrir/issues/93) changed that: more rounds rarely help a worker whose model has become worse, and every round, like a takeover, grows the host's conversation, the most expensive part of a run. The CLI enforces only the total per card, because it cannot tell whether two findings are the same.
 - **The visible interface stays with the host.** It is adjusted against screenshots of the prototype, which a headless worker may not be able to see. The logic behind it goes to the worker.
 - **Cards run one after another.** Two agents cannot work in one worktree, so cards side by side need a branch, a worktree and a dependency install each, and the host has to join them. The checks before the merge and at the end of a run know only the run's own branch: a card branch that nobody joined would go unnoticed. That needs a change to the CLI first.
 
@@ -32,6 +32,6 @@ The run that added the rules followed them, on Windows on 2026-12-24 with a Code
 
 This was mostly a change of text. It says little about the worker's share in a run that is mostly code.
 
-## Why the CLI did not change
+## Why sending work back needed no change to the CLI
 
 A finished task can be set to `rework`, and `fenrir dispatch --resume` continues its agent. A resume must stay on its task, so a fix by the worker reopens the card's task instead of getting one of its own. A test in `cli/test/dispatch.test.ts` covers the whole sequence up to `fenrir mark merge`.

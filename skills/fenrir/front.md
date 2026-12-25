@@ -33,6 +33,8 @@ Run `fenrir host wait --run <id>` as a background job, one for each open run. Wi
   ```
 
   Never answer for the user, not even when the recommendation is obvious.
+
+  When a card was sent back too often and the user picks another model, effort or account, change the role in `.fenrir/config.yaml` before you pass the answer on, and say in it what you changed. When they pick stopping the run, use `fenrir host stop` (§3) instead of an answer.
 - `blocked` (exit code 2): tell the user `reason`, `note` and `denied`, and what you suggest. The host's permissions in `.fenrir/config.yaml` change only with the user's consent. Then `fenrir host resume --run <id>`.
 - `interrupted` (exit code 2): the supervisor is gone, for example after a restart. `fenrir host resume --run <id>`.
 - `closed`: read `summary_file` and report the result.

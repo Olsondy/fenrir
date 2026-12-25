@@ -239,7 +239,17 @@ A finding in work that a card owns goes back to the worker that wrote it, whoeve
    ```
 
 - **What you may edit in a card's files:** only what changes no behavior, such as a typo, a comment or formatting. Add a line about it to the receipt copy. A one-line change of logic or of a test goes back.
-- **The same finding is still open after two resumes:** check first whether the card or the requirement is at fault. When the requirement is unclear, ask the user. Otherwise fix it yourself and record the reason in `plan.md`.
+- **Stop and ask the user** when the same finding is still open after two resumes, or when `fenrir dispatch` refuses the card because it was sent back more than three times:
+  1. Record the `rework` as in step 2, unless it is recorded already. Do not resume the worker.
+  2. Ask in a new task, `--owner user --after <card-task>`, set to `waiting-user`. Its title says that the card was sent back too often, and how many times.
+  3. The note says what is still wrong, what was tried, which model and effort did it, whether the card or the requirement may be at fault, and your recommendation. It offers these ways to go on:
+     - another model, effort or account for the role, in a new session: the role is changed in the config first, then resume with `--new-session`;
+     - correct the card;
+     - you finish the work yourself;
+     - one more round with the same worker;
+     - stop the run.
+  4. Do what the user chose, without a second `rework` for the same finding, and record the choice in `plan.md`. One answer allows one round: when the card has to be sent back again, ask again.
+  - Without the user's choice, do not finish the work yourself, split it off, or register it as another task.
 - **The session cannot be resumed**, or the agent's account has reached its limit and the user has given the role another one: resume with `--new-session` added. The agent goes on in a new session that gets its earlier prompts and replies.
 - **The worker's sandbox blocks the fix:** do the blocked step yourself and record it in the receipt copy.
 

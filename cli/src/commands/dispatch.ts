@@ -23,7 +23,7 @@ import { appendEvent, readEvents } from "../events/log.js";
 import type { NewEvent } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
-import { queueAfterReason } from "../host/rules.js";
+import { missingReworkAnswer, queueAfterReason } from "../host/rules.js";
 import {
   isFinished,
   readHost,
@@ -280,11 +280,10 @@ async function readDispatchState(
       );
   }
   const taskId = options.task ?? previous?.task ?? null;
+  const events = taskId !== null ? await readEvents(root, id) : [];
   if (
     taskId !== null &&
-    !reduceTasks(await readEvents(root, id)).some(
-      (entry) => entry.id === taskId,
-    )
+    !reduceTasks(events).some((entry) => entry.id === taskId)
   )
     throw new Error(
       `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
@@ -292,6 +291,10 @@ async function readDispatchState(
   if (previous && !samePath(previous.worktree, worktree))
     throw new Error("Resume requires the original worktree branch.");
   const host = await readHost(root, id);
+  if (taskId !== null) {
+    const reason = missingReworkAnswer(host, events, taskId);
+    if (reason) throw new Error(reason);
+  }
   if (
     host?.turn_news &&
     !turnAlive(host) &&
