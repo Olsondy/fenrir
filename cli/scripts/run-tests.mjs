@@ -146,6 +146,8 @@ async function run(limit) {
   function killTree() {
     if (!child.pid) return Promise.resolve();
     if (process.platform === "win32") {
+      if (child.exitCode !== null || child.signalCode !== null)
+        return Promise.resolve();
       return new Promise((resolve) => {
         // Bound our wait independently of taskkill's own exit and output handles.
         const deadline = setTimeout(resolve, 5000);
@@ -155,7 +157,7 @@ async function run(limit) {
           { windowsHide: true, timeout: 5000 },
           (error) => {
             clearTimeout(deadline);
-            if (error)
+            if (error && child.exitCode === null && child.signalCode === null)
               process.stderr.write(
                 `Unable to kill test tree: ${error.message}\n`,
               );

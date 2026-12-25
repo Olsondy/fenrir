@@ -10,12 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   afterAll,
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -61,33 +60,13 @@ async function killTree(pid: number) {
 describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
   let state: string;
   let children: ChildProcess[];
-  let cacheSnapshot: Awaited<ReturnType<typeof fixtureCaches>>;
-
-  async function fixtureCaches() {
-    const entries: { path: string; modified: number; size: number }[] = [];
-    async function visit(path: string) {
-      const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      });
-      if (!info) return;
-      entries.push({ path, modified: info.mtimeMs, size: info.size });
-      if (info.isDirectory()) {
-        for (const name of (await readdir(path)).sort())
-          await visit(join(path, name));
-      }
-    }
-    for (const name of [".vitest", "node_modules"])
-      await visit(join(fixtures, name));
-    return entries;
-  }
-
-  beforeAll(async () => {
-    cacheSnapshot = await fixtureCaches();
-  });
 
   afterAll(async () => {
-    expect(await fixtureCaches()).toEqual(cacheSnapshot);
+    for (const name of [".vitest", "node_modules"]) {
+      await expect(lstat(join(fixtures, name))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
   });
 
   beforeEach(async () => {
@@ -104,12 +83,11 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
         }
       }
       await writeFile(join(state, "stop-descendant"), "");
-      for (const name of await readdir(state)) {
+      for (const name of (await readdir(state)).sort()) {
         if (!name.endsWith(".pid")) continue;
-        const pid = Number(await readFile(join(state, name), "utf8"));
-        if (!Number.isInteger(pid) || pid <= 0)
-          throw new Error(`Bad PID in ${name}`);
         try {
+          const pid = await readyPid(name.slice(0, -".pid".length));
+          if (pid === undefined) continue;
           if (name === "descendant.pid") {
             await until(() => !alive(pid), hookTimeoutMs);
           } else if (alive(pid)) {
@@ -132,6 +110,7 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
     mode: string,
     runLimit = String(within(0.8, longTestTimeoutMs)),
     args: string[] = [],
+    preload?: string,
   ) {
     // Isolate nested runs from the outer worker, watchdog and CI job files.
     const env = Object.fromEntries(
@@ -144,7 +123,15 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
     );
     const child = spawn(
       process.execPath,
-      [script, "--config", config, "--configLoader", "native", ...args],
+      [
+        ...(preload ? ["--import", pathToFileURL(preload).href] : []),
+        script,
+        "--config",
+        config,
+        "--configLoader",
+        "native",
+        ...args,
+      ],
       {
         cwd: cli,
         env: {
@@ -200,7 +187,26 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
   }
 
   async function pid(name: string) {
-    return Number(await readFile(join(state, `${name}.pid`), "utf8"));
+    const raw = (await readFile(join(state, `${name}.pid`), "utf8")).trim();
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value <= 0)
+      throw new RangeError(
+        `Invalid PID in ${name}.pid: expected a positive whole number.`,
+      );
+    return value;
+  }
+
+  async function readyPid(name: string) {
+    try {
+      return await pid(name);
+    } catch (error) {
+      if (
+        error instanceof RangeError ||
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+      )
+        return undefined;
+      throw error;
+    }
   }
 
   async function until(
@@ -214,6 +220,74 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
       await setTimeout(within(0.001));
     }
   }
+
+  it.each([
+    ["win-exited", 0, false],
+    ["win-signaled", 0, false],
+    ["win-living", 1, true],
+    ["win-exits-during-kill", 1, false],
+    ["posix-exited", 1, false],
+    ["posix-missing", 1, false],
+  ] as const)(
+    "handles tree termination after child exit (%s)",
+    async (mode, attempts, failed) => {
+      const output = await start(
+        mode,
+        undefined,
+        [],
+        join(fixtures, "kill-tree-preload.mjs"),
+      ).result;
+      expect(output.code, output.stderr).toBe(143);
+      const calls = JSON.parse(
+        await readFile(join(state, "kill-attempts.json"), "utf8"),
+      );
+      expect(calls).toHaveLength(attempts);
+      if (attempts) {
+        expect(calls[0]).toEqual(
+          mode.startsWith("win")
+            ? { command: "taskkill", args: ["/PID", "4242", "/T", "/F"] }
+            : { command: "kill", args: [-4242, "SIGKILL"] },
+        );
+      }
+      if (failed) {
+        expect(output.stderr).toContain(
+          "Unable to kill test tree: simulated taskkill failure",
+        );
+      } else {
+        expect(output.stderr).not.toContain("Unable to kill test tree");
+      }
+    },
+  );
+
+  it("validates PID files before signaling or cleanup", async () => {
+    const path = join(state, "validation.pid");
+    try {
+      expect(await readyPid("validation")).toBeUndefined();
+      for (const raw of [
+        "",
+        " ",
+        "0",
+        "-1",
+        "1.5",
+        "NaN",
+        "Infinity",
+        "1e3",
+        "not-a-pid",
+        "9007199254740992",
+      ]) {
+        await writeFile(path, raw);
+        await expect(pid("validation")).rejects.toThrow(
+          "Invalid PID in validation.pid: expected a positive whole number.",
+        );
+        expect(await readyPid("validation")).toBeUndefined();
+      }
+      await writeFile(path, String(process.pid));
+      expect(await pid("validation")).toBe(process.pid);
+      expect(await readyPid("validation")).toBe(process.pid);
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
 
   it("reports blocked files with -- arguments, removes completed files, and kills workers", async () => {
     const trailingArgs = ["--reporter", "json"];
@@ -288,9 +362,11 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
     expect(output.stdout).toContain(`${"x".repeat(256 * 1024)}tail\n`);
     expect(output.stderr).toContain(`${"x".repeat(256 * 1024)}tail\n`);
     expect(output.stderr).not.toContain("Test run reached its limit");
+    // A worker can die after opening a PID file and before writing its PID.
+    await writeFile(join(state, "000-incomplete.pid"), "");
   });
 
-  it("still reports and exits when Vitest's main thread blocks after the last file", async () => {
+  it("limits a blocked main thread with detached output pipes", async () => {
     const output = await start("passed", String(limit), [
       "--reporter",
       join(cli, "test/fixtures/run-tests/blocked-main-reporter.mjs"),
@@ -302,6 +378,10 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
     );
     expect(output.stderr).toContain("No test file is open");
     expect(output.stderr).toContain("Files not started: 0");
+    expect(output.stdout).toContain("descendant stdout ready");
+    expect(output.stderr).toContain("descendant stderr ready");
+    if (process.platform !== "win32")
+      expect(alive(await pid("descendant"))).toBe(true);
     await until(async () => !alive(await pid("vitest")));
   });
 
@@ -362,20 +442,21 @@ describe("the test run watchdog", { timeout: longTestTimeoutMs }, () => {
     ["SIGTERM", 143],
   ] as const)("ends the entire tree on %s", async (signal, code) => {
     const { child, result } = start("hang");
+    let pids: number[] = [];
     await until(async () => {
-      const files = await readdir(state);
-      return (
-        files.includes("blocked.pid") &&
-        files.includes("waiting.pid") &&
-        files.includes("passed")
+      const values = await Promise.all(
+        ["vitest", "blocked", "waiting"].map(readyPid),
       );
+      if (values.some((value) => value === undefined)) return false;
+      pids = values.filter((value) => value !== undefined);
+      return (await readdir(state)).includes("passed");
     });
     child.kill(signal);
     const output = await result;
     expect(output.code, output.stderr).toBe(code);
     expect(output.stderr).not.toContain("Test run reached its limit");
-    for (const name of ["vitest", "blocked", "waiting"]) {
-      await until(async () => !alive(await pid(name)));
+    for (const pid of pids) {
+      await until(() => !alive(pid));
     }
   });
 });
