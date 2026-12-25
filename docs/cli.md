@@ -1354,6 +1354,14 @@ From the repository root, run `pnpm lint`, `pnpm type-check`, `pnpm test` and
 PR and push to main.
 For scoped tests, use `pnpm --dir cli exec vitest run test/config.test.ts`.
 
+`pnpm test` may take 12 minutes, on CI and locally. A run that reaches this limit
+is stopped with everything it started and fails. Before that it prints the test
+files that were still open, with their running tests when these are known: look
+for the cause of a hang there. If no file was open, Vitest itself did not start
+or did not exit. On a computer that needs more time, set `TEST_RUN_LIMIT_MS` to
+the limit in milliseconds. Scoped tests started with `vitest run` have no such
+limit.
+
 To check that the suite also passes on a busy machine, run it beside one busy
 process per logical processor:
 

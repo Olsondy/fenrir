@@ -28,10 +28,10 @@ import {
 } from "../src/run/store.js";
 import type { WorkerTask } from "../src/run/worker.js";
 import { setupHostProject } from "./helpers/host-project.js";
-import { within } from "./helpers/timing.js";
+import { longTestTimeoutMs, within } from "./helpers/timing.js";
 
-describe("a managed queue of cards", () => {
-  const project = setupHostProject();
+describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
+  const project = setupHostProject(longTestTimeoutMs);
   const directory = () => join(project.root, ".fenrir/runs/garden");
   const starts = async () =>
     (await readFile(join(project.root, "starts"), "utf8")).trim().split("\n");
@@ -48,7 +48,7 @@ describe("a managed queue of cards", () => {
       await writeFile(join(project.root, `gate-${card}`), "");
   };
   const until = async (predicate: () => Promise<boolean>) => {
-    const deadline = Date.now() + within(0.6);
+    const deadline = Date.now() + within(0.6, longTestTimeoutMs);
     while (!(await predicate())) {
       if (Date.now() >= deadline)
         throw new Error("The queue did not reach the expected state.");

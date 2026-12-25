@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   hookTimeoutMs,
+  longTestTimeoutMs,
   testTimeoutMs,
   within,
   withinSeconds,
@@ -24,6 +25,15 @@ describe("test time budgets", () => {
       expect(() => withinSeconds(fraction)).toThrow(RangeError);
     },
   );
+
+  it("derives longer waits from an explicit budget", () => {
+    expect(longTestTimeoutMs).toBe(3 * testTimeoutMs);
+    expect(within(0.8, longTestTimeoutMs)).toBe(72_000);
+    expect(withinSeconds(0.8, longTestTimeoutMs)).toBe("72");
+    expect(withinSeconds(0.0001, longTestTimeoutMs)).toBe("1");
+    expect(() => within(1, longTestTimeoutMs)).toThrow(RangeError);
+    expect(() => withinSeconds(0, longTestTimeoutMs)).toThrow(RangeError);
+  });
 
   it("derives every test wait from the shared budget", async () => {
     const directory = new URL("./", import.meta.url);
