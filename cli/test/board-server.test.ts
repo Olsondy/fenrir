@@ -37,6 +37,7 @@ import {
 import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import type { BoardOverview, RunDetail } from "../src/board/types.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
+import { loadConfig } from "../src/config/index.js";
 import { EFFORT_LEVELS } from "../src/config/schema.js";
 import { appendEvent, eventsFile } from "../src/events/log.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
@@ -1521,6 +1522,183 @@ d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
     await board?.close();
     board = undefined;
     expect(await listing(join(root, ".fenrir/runs"))).toEqual(runs);
+  });
+});
+
+describe("board settings", () => {
+  const route = "/api/config/settings";
+  const file = () => join(root, ".fenrir/config.yaml");
+  const host = "host:\n  kind: claude\n  launch_args: [--allowedTools, Read]\n";
+  const save = async (change: object, rev?: string) =>
+    patch(
+      route,
+      JSON.stringify({ ...change, revision: rev ?? (await revision()) }),
+    );
+
+  it("shows the configuration in use with its defaults, but no verification commands", async () => {
+    await appendFile(
+      file(),
+      `${host}  max_open: 3
+verification:
+  secret-check: example-check
+agents:
+  codex:
+    command: ./example-codex
+    models: [model-a]
+skills:
+  optional:
+    - { name: example, source: example/skills, fallback: Go on without it. }
+`,
+    );
+    await start();
+    const { body } = await get("/api/overview");
+    const { settings } = (JSON.parse(body) as BoardOverview).roles_config;
+    expect(settings).toMatchObject({
+      values: {
+        "host.max_open": 3,
+        "host.max_turns": 30,
+        "sub_tickets.max_parallel": 2,
+        "sub_tickets.max_count": 4,
+        "board.auto_start": true,
+      },
+      defaults: [
+        "host.max_turns",
+        "sub_tickets.max_parallel",
+        "sub_tickets.max_count",
+        "board.auto_start",
+        "agents.claude.command",
+        "agents.agy.command",
+      ],
+      host_launch_args: ["--allowedTools", "Read"],
+      agents: [
+        { kind: "claude", command: "claude", models: [] },
+        { kind: "codex", command: "./example-codex", models: ["model-a"] },
+        { kind: "agy", command: "agy", models: [] },
+      ],
+      skills: [
+        {
+          name: "example",
+          source: "example/skills",
+          fallback: "Go on without it.",
+        },
+      ],
+    });
+    expect(settings?.roles[0]).toMatchObject({
+      name: "worker",
+      kind: "codex",
+      plan_partner: true,
+      reviewer: true,
+    });
+    expect(body).not.toContain("example-check");
+    // Only the live server asks for them; a static export reads the default.
+    expect((await readRoleConfig(root, new Map())).settings).toBeNull();
+  });
+
+  it("changes each listed setting, which the next reader of the file uses", async () => {
+    await appendFile(file(), host);
+    await startWritable();
+    const expected = parse(await readFile(file(), "utf8"));
+    for (const [key, value] of [
+      ["host.max_open", 10],
+      ["host.max_turns", 500],
+      ["sub_tickets.max_parallel", 1],
+      ["sub_tickets.max_count", 20],
+      ["review.max_cycles", 2],
+      ["board.auto_start", false],
+    ] as const) {
+      const response = await save({ [key]: value });
+      expect(response.status, response.body).toBe(200);
+      const { settings } = JSON.parse(response.body).roles_config;
+      expect(settings.values[key]).toBe(value);
+      expect(settings.defaults).not.toContain(key);
+      const [section, name] = key.split(".") as [string, string];
+      expected[section] = { ...expected[section], [name]: value };
+      expect(parse(await readFile(file(), "utf8"))).toEqual(expected);
+    }
+    expect(await loadConfig(root)).toMatchObject({
+      host: { max_open: 10, max_turns: 500 },
+      sub_tickets: { max_parallel: 1, max_count: 20 },
+      review: { max_cycles: 2 },
+      board: { auto_start: false },
+    });
+  });
+
+  it("refuses every other field, value and request without changing any bytes", async () => {
+    await appendFile(file(), host);
+    const rev = await startWritable();
+    const before = await readFile(file());
+    const refused: [number, object][] = [
+      ...[
+        "host.launch_args",
+        "host.kind",
+        "host.model",
+        "roles.worker.launch_args",
+        "roles.worker.kind",
+        "plan_partner",
+        "review.role",
+        "verification.test",
+        "agents.codex.command",
+        "agents.codex.models",
+        "skills.optional",
+        "board",
+        "__proto__x",
+      ].map((key): [number, object] => [400, { [key]: 1 }]),
+      [400, { "review.max_cycles": 1, "review.role": "worker" }],
+      [400, {}],
+      ...[null, "2", [2], { value: 2 }].map((value): [number, object] => [
+        400,
+        { "host.max_open": value },
+      ]),
+      ...[
+        ["host.max_open", [0, 11, 1.5, true]],
+        ["host.max_turns", [0, 501]],
+        ["sub_tickets.max_parallel", [0, 11]],
+        ["sub_tickets.max_count", [0, 21]],
+        ["review.max_cycles", [0, 3]],
+        ["board.auto_start", [0, 1]],
+      ].flatMap(([key, values]) =>
+        (values as unknown[]).map((value): [number, object] => [
+          422,
+          { [key as string]: value },
+        ]),
+      ),
+      // One bad value keeps the good one out too.
+      [422, { "host.max_open": 2, "host.max_turns": 0 }],
+    ];
+    for (const [status, change] of refused) {
+      const response = await save(change, rev);
+      expect(response.status, JSON.stringify(change)).toBe(status);
+      expect(await readFile(file())).toEqual(before);
+    }
+    const body = JSON.stringify({ "host.max_open": 2, revision: rev });
+    for (const [status, headers] of [
+      [403, { Origin: "http://evil.example" }],
+      [403, { "X-Fenrir-Token": null }],
+      [403, { Host: "evil.example:80" }],
+      [415, { "Content-Type": "text/plain" }],
+    ] as const) {
+      expect((await patch(route, body, headers)).status).toBe(status);
+      expect(await readFile(file())).toEqual(before);
+    }
+    for (const method of ["POST", "PUT", "DELETE"])
+      expect((await get(route, { method })).status).toBe(405);
+  });
+
+  it("reports a file changed by hand as a conflict and creates no host section", async () => {
+    const rev = await startWritable();
+    const missing = await save({ "host.max_open": 2 }, rev);
+    expect(missing.status).toBe(404);
+    expect(JSON.parse(missing.body).code).toBe("hostMissing");
+    await appendFile(file(), "board:\n  auto_start: false\n");
+    const before = await readFile(file());
+    const conflict = await save({ "review.max_cycles": 2 }, rev);
+    expect(conflict.status).toBe(409);
+    expect(
+      JSON.parse(conflict.body).roles_config.settings.values[
+        "board.auto_start"
+      ],
+    ).toBe(false);
+    expect(await readFile(file())).toEqual(before);
   });
 });
 

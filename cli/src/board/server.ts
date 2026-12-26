@@ -12,8 +12,8 @@ import { createAgyAdapter, getAdapter } from "../adapters/index.js";
 import {
   type AgentKind,
   ConfigEditError,
-  type ConfigTarget,
   editConfig,
+  editSettings,
 } from "../config/index.js";
 import { modelNameSchema } from "../config/schema.js";
 import { isRelativeCommandPath } from "../run/paths.js";
@@ -57,8 +57,10 @@ import {
   checkWriteRequest,
   configTarget,
   parseChangeBody,
+  parseSettingsBody,
   readBody,
   WriteRequestError,
+  type WriteTarget,
 } from "./write.js";
 
 /** Where specs come from; the default reads GitHub through gh. */
@@ -170,6 +172,7 @@ export class BoardState {
     revision: null,
     roles: [],
     host: null,
+    settings: null,
     error: null,
   };
   private readonly specJson = new Map<number, string>();
@@ -181,6 +184,8 @@ export class BoardState {
       kind: AgentKind,
       command: string,
     ) => readonly string[],
+    /** Launch args and commands too; never for a page that may be shared. */
+    private readonly withSettings = false,
   ) {}
 
   /** Refresh every run; returns the ids whose detail changed and whether the overview did. */
@@ -233,6 +238,7 @@ export class BoardState {
         [...this.runs.values()].flatMap((run) => run.snapshot.events),
       ),
       this.listedModels,
+      this.withSettings,
     );
     return { runs: changed, overview: this.refreshOverview() };
   }
@@ -446,7 +452,7 @@ export async function startBoardServer(
     }
     return listing.models;
   };
-  const state = new BoardState(options.root, warn, listedModels);
+  const state = new BoardState(options.root, warn, listedModels, true);
   const clients = new Set<Client>();
   let writeChain: Promise<void> = Promise.resolve();
   const writeToken = randomBytes(32).toString("hex");
@@ -493,7 +499,7 @@ export async function startBoardServer(
       return error(res, 400, "Malformed request target.", head);
     }
     const parts = url.pathname.split("/").filter(Boolean);
-    let target: ConfigTarget | null;
+    let target: WriteTarget | null;
     try {
       target = configTarget(url.pathname);
     } catch (cause) {
@@ -579,23 +585,31 @@ export async function startBoardServer(
     }
   };
 
-  /** Update the model and effort of an existing role or managed host (ADR 0007). */
+  /** Update a role, the managed host or one of the listed settings (ADR 0007). */
   const patchConfig = async (
     req: IncomingMessage,
     res: ServerResponse,
-    target: ConfigTarget,
+    target: WriteTarget,
   ): Promise<void> => {
     const reply = (status: number, body: unknown) => {
       if (!res.headersSent) send(res, status, JSON.stringify(body), false);
     };
     try {
       checkWriteRequest(req, writeToken);
-      const { change, revision } = parseChangeBody(await readBody(req));
-      if (target.kind === "host" && Object.hasOwn(change, "home"))
-        throw new WriteRequestError(400, "The host does not support home.");
-      await editConfig(options.root, target, change, {
-        expectedRevision: revision,
-      });
+      const body = await readBody(req);
+      if (target.kind === "settings") {
+        const { change, revision } = parseSettingsBody(body);
+        await editSettings(options.root, change, {
+          expectedRevision: revision,
+        });
+      } else {
+        const { change, revision } = parseChangeBody(body);
+        if (target.kind === "host" && Object.hasOwn(change, "home"))
+          throw new WriteRequestError(400, "The host does not support home.");
+        await editConfig(options.root, target, change, {
+          expectedRevision: revision,
+        });
+      }
       await refresh();
       reply(200, { roles_config: state.overview?.roles_config });
     } catch (cause) {
@@ -612,7 +626,7 @@ export async function startBoardServer(
       }
       try {
         warn(
-          `Cannot update config for ${target.kind === "host" ? "host" : `role "${target.role}"`}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Cannot update config for ${target.kind === "role" ? `role "${target.role}"` : target.kind}: ${cause instanceof Error ? cause.message : String(cause)}`,
         );
       } finally {
         reply(500, { error: "The config could not be updated." });

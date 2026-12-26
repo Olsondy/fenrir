@@ -21,6 +21,7 @@ import {
   effortSchema,
   modelNameSchema,
   setConfigFields,
+  setSettings,
 } from "../src/config/index.js";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -56,6 +57,53 @@ function changedLines(before: string, after: string): string[] {
     ...b.filter((line) => !a.includes(line)).map((line) => `+ ${line}`),
   ];
 }
+
+describe("setSettings", () => {
+  it.each(["\n", "\r\n"])(
+    "changes one value or adds one section and keeps every other byte (%j)",
+    (eol) => {
+      const before = `${CONFIG}host:
+  kind: claude
+  # the host's permissions
+  launch_args: [--allowedTools, "Read,Bash(git:*),${"Bash(example:*),".repeat(12)}Edit"]
+  max_turns: 30   # then it asks
+`.replaceAll("\n", eol);
+      expect(setSettings(before, { "review.max_cycles": 1 })).toBe(
+        before.replace("max_cycles: 2", "max_cycles: 1"),
+      );
+      expect(setSettings(before, { "host.max_turns": 45 })).toBe(
+        before.replace("max_turns: 30", "max_turns: 45"),
+      );
+      expect(setSettings(before, { "host.max_open": 3 })).toBe(
+        before.replace("  kind: claude", `  max_open: 3${eol}  kind: claude`),
+      );
+      expect(setSettings(before, { "board.auto_start": false })).toBe(
+        `${before}board:${eol}  auto_start: false${eol}`,
+      );
+      expect(
+        setSettings(before.trimEnd(), {
+          "sub_tickets.max_parallel": 3,
+          "sub_tickets.max_count": 6,
+        }),
+      ).toBe(
+        `${before.trimEnd()}${eol}sub_tickets:${eol}  max_count: 6${eol}  max_parallel: 3${eol}`,
+      );
+    },
+  );
+
+  it("edits sections in flow style and does not create a host", () => {
+    const flow = `${CONFIG}board: {auto_start: true}\n`;
+    const after = setSettings(flow, { "board.auto_start": false });
+    expect(parse(after)).toEqual({
+      ...parse(CONFIG),
+      board: { auto_start: false },
+    });
+    expect(after).toContain("# plan partner: a second vendor");
+    expect(() => setSettings(CONFIG, { "host.max_open": 2 })).toThrow(
+      "Managed host is not configured.",
+    );
+  });
+});
 
 describe("setConfigFields model preservation", () => {
   it.each(["\n", "\r\n"])(

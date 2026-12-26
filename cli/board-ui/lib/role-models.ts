@@ -1,4 +1,12 @@
 import type { BoardRoleConfig, BoardRoleEntry } from "../../src/board/types.js";
+import type { SettingsChange } from "../../src/config/settings.js";
+
+/** What one row of the panel shows about its last save. */
+export type RowState<T> =
+  | { phase: "saving" }
+  | { phase: "saved" }
+  | { phase: "conflict" }
+  | { phase: "error"; wanted: T; message: string };
 
 /** The page's write token; absent on a static snapshot, which is then read-only. */
 export function readWriteToken(
@@ -168,10 +176,13 @@ export type SaveResult =
       config: BoardRoleConfig | null;
     };
 
-/** Save model and effort changes for an existing role or managed host. */
+/** Where a save goes: a role, the managed host, or the settings outside both. */
+export type SaveTarget = { role: string } | "host" | "settings";
+
+/** Save changes for an existing role or managed host, or of other settings. */
 export async function saveConfig(
-  target: { role: string } | "host",
-  change: ConfigChange,
+  target: SaveTarget,
+  change: ConfigChange | SettingsChange,
   revision: string,
   token: string,
   send: typeof fetch = fetch,
@@ -179,8 +190,8 @@ export async function saveConfig(
   let response: Response;
   try {
     const path =
-      target === "host"
-        ? "/api/config/host"
+      typeof target === "string"
+        ? `/api/config/${target}`
         : `/api/config/roles/${encodeURIComponent(target.role)}`;
     response = await send(path, {
       method: "PATCH",
@@ -234,7 +245,7 @@ export function revisionChain() {
 }
 
 /**
- * What the models panel shows: the server's overview, unless this page just
+ * What the settings panel shows: the server's overview, unless this page just
  * saved and the overview has not caught up yet. Once both carry the same file
  * revision, the overview wins: it also carries newer run data, such as models
  * runs used, that the save response does not.

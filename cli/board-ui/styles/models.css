@@ -1,6 +1,6 @@
-/* The panel with the models and efforts of the managed host and the roles (ADR 0007). */
+/* The settings panel: models of the managed host and the roles, and the configuration (ADR 0007). */
 .rm-sheet {
-  width: min(600px, 96vw);
+  width: min(640px, 96vw);
   display: block;
   padding: 18px 22px;
   overflow: auto;
@@ -302,4 +302,158 @@
 }
 .rm-empty {
   margin-top: 28px;
+}
+.st-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 14px;
+  border-bottom: 2px solid var(--ink);
+}
+.st-tabs button {
+  padding: 6px 16px;
+  font: 700 14px var(--sans);
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+}
+.st-tabs button:hover {
+  color: var(--ink);
+}
+.st-tabs button[aria-selected="true"] {
+  color: var(--page);
+  background: var(--ink);
+}
+.st-tabs button:focus-visible,
+.st-num:focus-visible,
+.st-fold summary:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.st-list {
+  margin: 0;
+  padding: 6px 0;
+}
+.st-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 6px 0;
+}
+.st-row dt {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.st-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  font: 12.5px var(--mono);
+  overflow-wrap: anywhere;
+}
+.st-row .rm-when,
+.st-row .rm-st {
+  white-space: nowrap;
+}
+.st-row .rm-note {
+  grid-column: 2 / -1;
+}
+.st-row .rm-seg {
+  flex-wrap: nowrap;
+}
+.st-row .rm-seg button {
+  min-width: 26px;
+  padding: 4px;
+  text-align: center;
+  overflow-wrap: normal;
+}
+/* Two values get room for a finger. */
+.st-row .rm-seg button:first-child:nth-last-child(2),
+.st-row .rm-seg button:first-child:nth-last-child(2) ~ button {
+  min-width: 36px;
+}
+.st-num {
+  width: 76px;
+  padding: 4px 10px;
+  font: 12.5px var(--mono);
+  color: var(--text);
+  background: var(--card-paper);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+}
+.st-num[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+.st-bad {
+  font-family: var(--btn-font);
+  color: var(--fail);
+}
+.st-def {
+  padding: 0 6px;
+  font: 11px var(--btn-font);
+  color: var(--text-2);
+  border: 1px dashed var(--text-2);
+  border-radius: 4px;
+}
+.st-none,
+.st-empty {
+  color: var(--text-2);
+}
+.st-empty {
+  margin: 12px 0;
+  font-size: 12.5px;
+}
+.st-item {
+  padding: 10px 0 4px;
+  border-bottom: 1.5px dashed var(--lane-line);
+}
+.st-item:last-child {
+  border-bottom: 0;
+}
+.st-duty {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cobalt);
+}
+.st-fold {
+  width: 100%;
+}
+.st-fold summary {
+  width: max-content;
+  cursor: pointer;
+}
+.st-fold ol {
+  max-height: 260px;
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  overflow: auto;
+  list-style: none;
+  background: var(--card-paper);
+  border: 1.5px solid var(--lane-line);
+  border-radius: 6px;
+}
+.st-fold .nested {
+  padding-left: 16px;
+}
+@media (max-width: 560px) {
+  .st-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .st-row dt {
+    grid-column: 1;
+  }
+  .st-row .rm-when,
+  .st-row .rm-st {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .st-row dd,
+  .st-row .rm-note {
+    grid-column: 1 / -1;
+  }
 }

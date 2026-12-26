@@ -7,7 +7,7 @@ import type {
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
 import { Icon, Meter, StatusToken } from "../components/common.js";
-import { ModelsButton } from "../components/RoleModels.js";
+import { SettingsButton } from "../components/Settings.js";
 import { isLiveLane } from "../lib/dock.js";
 import { usagePair } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
@@ -382,10 +382,10 @@ function TrackingCard({
 }
 export function TrackingHome({
   overview,
-  openModels,
+  openSettings,
 }: {
   overview: BoardOverview;
-  openModels: () => void;
+  openSettings: () => void;
 }) {
   const t = useT(),
     [expanded, setExpanded] = useState(false),
@@ -418,7 +418,7 @@ export function TrackingHome({
           <span class="kstat">
             <b>{counts.done}</b> {t("count.done")}
           </span>
-          <Tools lead={<ModelsButton onOpen={openModels} />} />
+          <Tools lead={<SettingsButton onOpen={openSettings} />} />
         </div>
       </header>
       <section class="kanban" aria-label={t("tracking")}>

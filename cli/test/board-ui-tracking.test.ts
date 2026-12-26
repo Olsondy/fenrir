@@ -57,6 +57,7 @@ const overview = (
     revision: null,
     roles: [],
     host: null,
+    settings: null,
     error: null,
   },
 });

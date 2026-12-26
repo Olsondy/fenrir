@@ -7,7 +7,7 @@ import type {
 import { AgentDock } from "../components/AgentDock.js";
 import { BackLink, IssueNumbers, Tools } from "../components/chrome.js";
 import { Icon, StatusToken } from "../components/common.js";
-import { ModelsButton } from "../components/RoleModels.js";
+import { SettingsButton } from "../components/Settings.js";
 import { caption, replayCaption } from "../flow/caption.js";
 import {
   dockCloseTask,
@@ -140,7 +140,7 @@ function RunFacts({ detail }: { detail: RunDetail }) {
 export function RunView({
   detail,
   overview,
-  openModels,
+  openSettings,
   openFile,
   loadFrame,
   loadMessage,
@@ -149,7 +149,7 @@ export function RunView({
 }: {
   detail: RunDetail;
   overview: BoardOverview;
-  openModels: () => void;
+  openSettings: () => void;
   /** Opens a run file; null in a static export, where files show their path only. */
   openFile: ((path: string) => void) | null;
   loadFrame: LoadFrame;
@@ -241,7 +241,7 @@ export function RunView({
         <header class="panel top">
           <div class="top-row">
             <BackLink />
-            <Tools lead={<ModelsButton onOpen={openModels} />} />
+            <Tools lead={<SettingsButton onOpen={openSettings} />} />
           </div>
           <div class="top-row hero-row">
             <IssueNumbers
