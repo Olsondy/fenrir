@@ -27,7 +27,8 @@ export type HostState = z.infer<typeof hostStateSchema>;
 
 const queuedCardSchema = z.object({
   id: z.string(),
-  after: z.string(),
+  after: z.string().nullable(),
+  from: z.string().optional(),
   task: z.string(),
   role: z.string(),
   branch: z.string(),
@@ -69,6 +70,9 @@ const hostRecordSchema = z.object({
   /** Tell the host at its next turn that it was interrupted. */
   resumed: z.boolean(),
   queue: z.array(queuedCardSchema).default([]),
+  start_failures: z
+    .array(z.object({ task: z.string(), reason: z.string() }))
+    .default([]),
   chain_results: z.array(agentSummarySchema).default([]),
   /** The current link, including the last one after the queue becomes empty. */
   chain: z.string().nullable().default(null),

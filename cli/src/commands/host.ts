@@ -8,7 +8,7 @@ import { type HostConfig, loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
 import type { BlockReason } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
-import { branchStatus, checkReasons } from "../host/merge.js";
+import { branchStatus, checkReasons, subTicketReasons } from "../host/merge.js";
 import { requirementFile, summaryFile } from "../host/prompts.js";
 import { openQuestions, questionKey } from "../host/rules.js";
 import {
@@ -31,6 +31,7 @@ import { PROJECT_ENV, RUN_ENV, selectRun } from "../run/select.js";
 import {
   git,
   projectPaths,
+  readRunOrEmpty,
   recoverSupervisorLocks,
   runDirectory,
   validateId,
@@ -216,6 +217,7 @@ export async function hostStart(
       resumed: false,
       delivered: [],
       queue: [],
+      start_failures: [],
       chain_results: [],
       chain: null,
       queue_break: null,
@@ -237,7 +239,7 @@ export async function hostStart(
   await withDispatchLock(root, async () => {
     await withRunLock(root, requireFree);
     // Git may take long here, so other processes must be able to use the state.
-    await ensureWorktree(root, options.branch);
+    await ensureWorktree(root, options.branch, "HEAD");
     const baseCommit = await commit(root, "HEAD");
     const head = await commit(root, `refs/heads/${options.branch}`);
     // The state may have changed meanwhile: `record` checks it again.
@@ -285,7 +287,14 @@ export async function hostCheck(
     baseCommit: host.base_commit,
     gh: (await detectRepo(root)) ? runGh(root) : null,
   });
-  const reasons = checkReasons(status);
+  const reasons = [
+    ...checkReasons(status),
+    ...(await subTicketReasons(
+      root,
+      host,
+      reduceTasks(await readEvents(root, run)),
+    )),
+  ];
   if (reasons.length > 0) return { message: reasons.join("\n"), code: 2 };
   const pr = status.pr;
   return {
@@ -387,7 +396,15 @@ export async function hostResume(
     host.turn = null;
     host.turn_news = null;
     host.turn_limit = host.turns + config.max_turns;
-    host.resumed = host.briefed && (host.chain === null || interrupted);
+    const busy = (await readRunOrEmpty(root, run)).agents.some(
+      (agent) => agent.status === "running",
+    );
+    host.resumed =
+      host.briefed &&
+      (interrupted ||
+        (host.chain === null &&
+          !busy &&
+          !host.queue.some((entry) => entry.after === null)));
     host.answered = [];
     host.reminders = 0;
     host.denied = [];

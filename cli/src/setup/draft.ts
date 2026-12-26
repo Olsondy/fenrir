@@ -39,7 +39,7 @@ export function draftHost(
     "Write(/.fenrir/runs/**)",
     "Edit(/.worktree/**)",
     "Write(/.worktree/**)",
-    ...["mark", "task", "dispatch", "status"].map(
+    ...["mark", "task", "ticket", "dispatch", "status"].map(
       (name) => `Bash(fenrir ${name}:*)`,
     ),
     "Bash(git:*)",

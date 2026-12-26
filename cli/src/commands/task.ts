@@ -15,14 +15,20 @@ import {
   taskVerdictSchema,
 } from "../events/schema.js";
 import { reduceTasks } from "../events/tasks.js";
-import { behindReason, commitsBehind, pullRequests } from "../host/merge.js";
+import {
+  behindReason,
+  commitsBehind,
+  pullRequests,
+  subTicketReasons,
+} from "../host/merge.js";
 import { missingLevelAgreement, missingSignoff } from "../host/rules.js";
 import { type HostRecord, isFinished, readHost } from "../host/state.js";
-import { isInside } from "../run/paths.js";
+import { branchesOverlap, isInside } from "../run/paths.js";
 import { selectRun } from "../run/select.js";
 import { projectPaths, validateId, withRunLock } from "../run/store.js";
 
 import { parseBatch } from "./batch.js";
+import { requireFreeBranch, validateBranch } from "./dispatch.js";
 import { parseLevel } from "./level.js";
 
 export interface TaskAddOptions {
@@ -30,6 +36,7 @@ export interface TaskAddOptions {
   title: string;
   owner: string;
   after?: string[];
+  branch?: string;
 }
 
 export interface TaskSetOptions {
@@ -95,6 +102,7 @@ function prepareAdd(task: string, options: TaskAddOptions): AddedEvent {
     title,
     owner: options.owner,
     after: [...after],
+    ...(options.branch === undefined ? {} : { branch: options.branch }),
   };
 }
 
@@ -142,10 +150,62 @@ export async function taskAdd(
   const config = await loadConfig(root);
   validateOwner(options, ["host", "user", ...Object.keys(config.roles)]);
   await withRunLock(root, async () => {
-    const validated = validateAdd(event, run, await readEvents(root, run));
+    const events = await readEvents(root, run);
+    await validateSubTicket(
+      root,
+      run,
+      event,
+      events,
+      config.sub_tickets.max_count,
+    );
+    const validated = validateAdd(event, run, events);
     await appendEvent(root, run, validated);
   });
   return `Added task ${task} to run ${run}.`;
+}
+
+async function validateSubTicket(
+  root: string,
+  run: string,
+  event: AddedEvent,
+  events: readonly RunEvent[],
+  maxCount: number,
+): Promise<void> {
+  if (event.branch === undefined) return;
+  if (runLevel(events) === "lite")
+    throw new Error(
+      "A lite run is not split. The user has to agree to level full first.",
+    );
+  await validateBranch(root, event.branch);
+  const host = await readHost(root, run);
+  const tasks = reduceTasks(events).filter((task) => task.branch !== null);
+  const conflict = [host?.branch, ...tasks.map((task) => task.branch)].find(
+    (branch) => branch != null && branchesOverlap(event.branch ?? "", branch),
+  );
+  if (conflict)
+    throw new Error(
+      `Branch "${event.branch}" conflicts with "${conflict}". Choose a separate branch such as feat/x-1, without nesting.`,
+    );
+  if (tasks.filter((task) => task.status !== "dropped").length >= maxCount)
+    throw new Error(
+      `The sub_tickets.max_count limit is ${maxCount}. Drop a task that is no longer needed, or raise the limit before adding another sub-ticket.`,
+    );
+  await requireFreeBranch(root, run, event.branch);
+}
+
+async function requireSubTicketsMerged(
+  root: string,
+  run: string,
+  events?: readonly RunEvent[],
+): Promise<void> {
+  const host = await readHost(root, run);
+  if (!host || isFinished(host.state)) return;
+  const reasons = await subTicketReasons(
+    root,
+    host,
+    reduceTasks(events ?? (await readEvents(root, run))),
+  );
+  if (reasons.length) throw new Error(reasons.join("\n"));
 }
 
 /**
@@ -347,7 +407,10 @@ export async function mark(
   const event = prepareMark(phase, options);
   const { root } = await projectPaths(cwd);
   const run = selectRun(root, options.run);
-  if (event.phase === "merge") await requireCurrentBase(root, run);
+  if (event.phase === "merge") {
+    await requireSubTicketsMerged(root, run);
+    await requireCurrentBase(root, run);
+  }
   const record = async () => {
     const host =
       event.phase === "build" || event.level !== undefined
@@ -424,11 +487,13 @@ export async function taskBatch(
   const { root } = await projectPaths(cwd);
   const run = selectRun(root, options.run);
   let owners: string[] = [];
+  let maxCount = 4;
   let configError: unknown;
   if (entries.some((entry) => entry.kind === "add")) {
     try {
       const config = await loadConfig(root);
       owners = ["host", "user", ...Object.keys(config.roles)];
+      maxCount = config.sub_tickets.max_count;
     } catch (error) {
       configError = error;
     }
@@ -468,6 +533,7 @@ export async function taskBatch(
             event = prepareAdd(entry.task, entry.options);
             if (configError) throw configError;
             validateOwner(entry.options, owners);
+            await validateSubTicket(root, run, event, events, maxCount);
             event = validateAdd(event, run, events, failedAdds);
             break;
           case "set":
@@ -483,6 +549,8 @@ export async function taskBatch(
             event = prepareMark(entry.phase, entry.options);
             validateMark(event, host, events, signoffPending);
             if (event.phase === "merge" && mergeError) throw mergeError;
+            if (event.phase === "merge")
+              await requireSubTicketsMerged(root, run, events);
             // An existing answer cannot approve a sign-off begun by this batch.
             if (event.phase === "signoff") signoffPending = true;
             break;

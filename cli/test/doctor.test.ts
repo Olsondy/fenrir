@@ -160,6 +160,104 @@ describe("doctor with non-billing fake executables", () => {
     return found as DoctorReport["checks"][number];
   }
 
+  it("warns about ticket permission only for a GitHub project with a managed host", async () => {
+    expect(
+      (await doctorDirect()).checks.some(
+        (entry) => entry.name === "host.ticket",
+      ),
+    ).toBe(false);
+    await configure({
+      host: {
+        kind: "claude",
+        launch_args: ["--allowedTools", "Read,Bash(fenrir task:*)"],
+      },
+    });
+    const data = await doctorDirect();
+    expect(data.ok).toBe(true);
+    expect(check(data, "host.ticket")).toMatchObject({
+      status: "warn",
+      message: expect.stringContaining('"Bash(fenrir ticket:*)"'),
+    });
+    expect(check(data, "host.ticket").message).toContain("host.launch_args");
+    expect(check(data, "host.ticket").message).toContain(
+      "only needed for runs that are split",
+    );
+    await execute("git", ["remote", "remove", "origin"], {
+      cwd: root,
+      windowsHide: true,
+    });
+    expect(
+      (await doctorDirect()).checks.some(
+        (entry) => entry.name === "host.ticket",
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    "Bash",
+    "Bash(fenrir:*)",
+    "Bash(fenrir *)",
+    "Bash(fenrir ticket:*)",
+    "Bash(fenrir ticket *)",
+    "Bash(fenrir ticket create:*)",
+    "Bash(fenrir ticket create *)",
+  ])("recognizes all allowed-tools encodings of %s", async (permission) => {
+    for (const flag of ["--allowedTools", "--allowed-tools"]) {
+      for (const separator of [",", " "]) {
+        for (const equals of [false, true]) {
+          const value = [
+            "Read",
+            "Bash(npm run test:*)",
+            permission,
+            "Grep",
+          ].join(separator);
+          const launch_args = equals ? [`${flag}=${value}`] : [flag, value];
+          await configure({ host: { kind: "claude", launch_args } });
+          expect(
+            (await doctorDirect()).checks.some(
+              (entry) => entry.name === "host.ticket",
+            ),
+            JSON.stringify(launch_args),
+          ).toBe(false);
+        }
+      }
+    }
+  });
+
+  it.each([
+    [],
+    ["--allowedTools", "Bash(fenrir task:*)"],
+    ["--allowed-tools=Bash(fenrir tickets:*)"],
+    ["--allowedTools", "Bash(fenrir ticket create-extra:*)"],
+    ["--allowedTools", "Bash(fenrir ticket create)"],
+    ["--allowedTools", "Bash(fenrir ticket:*)suffix"],
+    ["--disallowedTools", "Bash"],
+    ["--tools", "Bash"],
+  ])("does not infer ticket permission from %j", async (...launch_args) => {
+    await configure({ host: { kind: "claude", launch_args } });
+    expect(check(await doctorDirect(), "host.ticket").status).toBe("warn");
+  });
+
+  it("accepts repeated flags and separate permission arguments", async () => {
+    await configure({
+      host: {
+        kind: "claude",
+        launch_args: [
+          "--allowedTools",
+          "Read",
+          "--allowed-tools",
+          "Grep",
+          "Bash(fenrir ticket:*)",
+        ],
+      },
+    });
+    expect(
+      (await doctorDirect()).checks.some(
+        (entry) => entry.name === "host.ticket",
+      ),
+    ).toBe(false);
+  });
+
   it("checks every used vendor home with its environment, and checks defaults only when needed", async () => {
     const work = join(root, "work-account");
     const other = join(root, "other-account");

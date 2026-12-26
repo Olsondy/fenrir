@@ -48,6 +48,7 @@ function host(extra: Partial<HostRecord> = {}): HostRecord {
     briefed: true,
     resumed: false,
     queue: [],
+    start_failures: [],
     chain_results: [],
     chain: null,
     queue_break: null,
@@ -71,6 +72,8 @@ function host(extra: Partial<HostRecord> = {}): HostRecord {
 
 function task(id: string, extra: Partial<Task> = {}): Task {
   return {
+    branch: null,
+    issue: null,
     id,
     title: id,
     owner: "host",

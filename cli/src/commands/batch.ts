@@ -22,6 +22,10 @@ export function entryCommand(kind: EntryKind): Command {
         .requiredOption("--title <text>", "What the task delivers")
         .requiredOption("--owner <who>", "host, user or a configured role")
         .option(
+          "--branch <branch>",
+          "Branch of its own: makes this task a sub-ticket",
+        )
+        .option(
           "--after <task>",
           "Task this one depends on (repeatable)",
           collect,

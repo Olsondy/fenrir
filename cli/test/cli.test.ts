@@ -19,6 +19,7 @@ describe("fenrir CLI", () => {
       "status",
       "doctor",
       "task",
+      "ticket",
       "mark",
       "board",
     ]) {
@@ -32,6 +33,19 @@ describe("fenrir CLI", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("--out <file>");
     expect(result.stdout).toContain("write it to a static file");
+  });
+
+  it("documents the narrow ticket create interface", async () => {
+    const result = await cli(["ticket", "create", "--help"], process.cwd());
+    expect(result.code).toBe(0);
+    for (const option of [
+      "--run <id>",
+      "--task <task>",
+      "--title <text>",
+      "--body-file <file>",
+      "--parent <n>",
+    ])
+      expect(result.stdout).toContain(option);
   });
 
   it("exits 1 with the reason when --out cannot be used", async () => {

@@ -273,6 +273,7 @@ describe("setup: project", () => {
     const args = (await loadConfig(root)).host?.launch_args ?? [];
     const allowed = args[args.indexOf("--allowedTools") + 1];
     expect(allowed).toContain("Bash(npm run test:*)");
+    expect(allowed).toContain("Bash(fenrir ticket:*)");
     expect(allowed).not.toContain("merge");
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
 

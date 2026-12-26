@@ -60,9 +60,20 @@ function hostLine(host: HostRecord | null): string[] {
 
 function taskTable(tasks: Task[]): string[] {
   if (tasks.length === 0) return [];
+  const branch = tasks.some((task) => task.branch !== null);
+  const issue = tasks.some((task) => task.issue !== null);
   return [
     "",
-    "TASK\tOWNER\tSTATUS\tAFTER\tATTEMPTS\tTITLE",
+    [
+      "TASK",
+      "OWNER",
+      "STATUS",
+      "AFTER",
+      "ATTEMPTS",
+      ...(branch ? ["BRANCH"] : []),
+      ...(issue ? ["ISSUE"] : []),
+      "TITLE",
+    ].join("\t"),
     ...tasks.map((task) =>
       [
         task.id,
@@ -70,6 +81,8 @@ function taskTable(tasks: Task[]): string[] {
         task.status,
         task.after.join(",") || "-",
         task.attempts.length,
+        ...(branch ? [task.branch ?? "-"] : []),
+        ...(issue ? [task.issue ? `#${task.issue.number}` : "-"] : []),
         task.title,
       ].join("\t"),
     ),

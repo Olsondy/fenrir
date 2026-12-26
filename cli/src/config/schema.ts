@@ -311,6 +311,12 @@ export const configSchema = z
       }),
     plan_partner: nonEmptyString,
     host: hostSchema.optional(),
+    sub_tickets: z
+      .strictObject({
+        max_parallel: z.number().int().min(1).max(10).default(2),
+        max_count: z.number().int().min(1).max(20).default(4),
+      })
+      .prefault({}),
     board: z
       .strictObject({ auto_start: z.boolean().default(true) })
       .prefault({}),

@@ -2,7 +2,65 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { GhRunner } from "../board/github.js";
+import type { Task } from "../events/tasks.js";
 import { git } from "../run/store.js";
+import type { HostRecord } from "./state.js";
+
+/** Local sub-ticket branches must be clean and contained in the parent's latest commit. */
+export async function subTicketReasons(
+  root: string,
+  host: Pick<HostRecord, "branch" | "head">,
+  tasks: readonly Task[],
+): Promise<string[]> {
+  const parent = await git(
+    "git",
+    ["rev-parse", "--verify", "--quiet", `refs/heads/${host.branch}^{commit}`],
+    { cwd: root },
+  ).then(
+    ({ stdout }) => stdout.trim(),
+    () => host.head,
+  );
+  const reasons: string[] = [];
+  for (const task of tasks) {
+    if (task.branch === null || task.status === "dropped") continue;
+    const exists = await succeeds(root, [
+      "show-ref",
+      "--verify",
+      "--quiet",
+      `refs/heads/${task.branch}`,
+    ]);
+    if (!exists) continue;
+    if (
+      !(await succeeds(root, [
+        "merge-base",
+        "--is-ancestor",
+        `refs/heads/${task.branch}`,
+        parent,
+      ]))
+    )
+      reasons.push(
+        `Task ${task.id}: branch ${task.branch} is not merged into ${host.branch}. Merge it and check again.`,
+      );
+    const worktree = join(root, ".worktree", task.branch);
+    const present = await stat(join(worktree, ".git")).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+        throw error;
+      },
+    );
+    if (
+      present &&
+      (
+        await git("git", ["status", "--porcelain"], { cwd: worktree })
+      ).stdout.trim()
+    )
+      reasons.push(
+        `Task ${task.id}: branch ${task.branch} has uncommitted changes. Commit or discard them and check again.`,
+      );
+  }
+  return reasons;
+}
 
 const pullRequestsSchema = z.array(
   z.object({

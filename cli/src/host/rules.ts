@@ -15,9 +15,14 @@ const reworkLimit = 3;
 export type Wake =
   | { why: "probe" }
   | { why: "brief" }
-  | { why: "fresh"; agents: AgentRecord[] }
-  | { why: "news"; agents: AgentRecord[] }
-  | { why: "resumed"; agents: AgentRecord[] }
+  | {
+      why: "fresh";
+      reason: "signoff" | "review";
+      agents: AgentRecord[];
+      running?: AgentRecord[];
+    }
+  | { why: "news"; agents: AgentRecord[]; running?: AgentRecord[] }
+  | { why: "resumed"; agents: AgentRecord[]; running?: AgentRecord[] }
   | { why: "checks"; facts: MergeFacts }
   | { why: "reminder"; gaps: string[] };
 
@@ -50,6 +55,8 @@ export function stepFromRun(
   host: HostRecord,
   tasks: readonly Task[],
   agents: readonly AgentRecord[],
+  firstLines: ReadonlyMap<string, string> = new Map(),
+  reason: "signoff" | "review" = "signoff",
 ): Step | null {
   const results = new Map(
     [...host.chain_results, ...agents].map((agent) => [
@@ -63,11 +70,37 @@ export function stepFromRun(
       !host.delivered.includes(attemptKeyOf(agent)),
   );
   const questions = openQuestions(tasks);
-  const news =
-    finished.length > 0 ||
+  const running = agents.filter((agent) => agent.status === "running");
+  const busy =
+    running.length > 0 || host.queue.some((entry) => entry.after === null);
+  const urgent =
+    finished.some((agent) => {
+      const line = firstLines.get(attemptKeyOf(agent)) ?? "";
+      return (
+        agent.status === "failed" ||
+        (line.startsWith("STATUS:") && line !== "STATUS: done")
+      );
+    }) ||
+    host.start_failures.length > 0 ||
     host.queue_break !== null ||
     (host.answers.length > 0 && questions.length === 0);
-  if ((host.chain !== null || host.queue.length > 0) && !host.resumed)
+  const news = urgent || (finished.length > 0 && !busy);
+  const urgentOutsideChain =
+    host.start_failures.length > 0 ||
+    host.queue_break !== null ||
+    finished.some((agent) => {
+      const line = firstLines.get(attemptKeyOf(agent)) ?? "";
+      return (
+        agent.task !== host.chain &&
+        (agent.status === "failed" ||
+          (line.startsWith("STATUS:") && line !== "STATUS: done"))
+      );
+    });
+  if (
+    (host.chain !== null || host.queue.some((entry) => entry.after !== null)) &&
+    !host.resumed &&
+    !urgentOutsideChain
+  )
     return {
       do: "wait",
       state: questions.length > 0 ? "waiting-user" : "waiting-agent",
@@ -77,18 +110,30 @@ export function stepFromRun(
     : !host.briefed
       ? { why: "brief" }
       : host.fresh
-        ? { why: "fresh", agents: finished }
+        ? {
+            why: "fresh",
+            reason,
+            agents: finished,
+            ...(running.length ? { running } : {}),
+          }
         : host.resumed
-          ? { why: "resumed", agents: finished }
+          ? {
+              why: "resumed",
+              agents: finished,
+              ...(running.length ? { running } : {}),
+            }
           : news
-            ? { why: "news", agents: finished }
+            ? {
+                why: "news",
+                agents: finished,
+                ...(running.length ? { running } : {}),
+              }
             : null;
   if (wake) {
     return host.turns >= host.turn_limit
       ? tooManyTurns(host)
       : { do: "wake", wake };
   }
-  const busy = agents.some((agent) => agent.status === "running");
   if (questions.length > 0) {
     if (busy) return { do: "wait", state: "waiting-user" };
     if (questions.every((task) => host.answered.includes(questionKey(task)))) {
@@ -152,7 +197,7 @@ export function queueAfterReason(
     return `Task "${card.task}" is already in the chain or awaiting delivery.`;
   if (card.resume && host.queue.some((entry) => entry.resume === card.resume))
     return `Agent "${card.resume}" is already queued earlier in the chain.`;
-  const tail = host.queue.at(-1);
+  const tail = host.queue.filter((entry) => entry.after !== null).at(-1);
   if (tail)
     return tail.task === card.after
       ? undefined
@@ -188,7 +233,7 @@ export function stepFromChain(
       do: "break",
       reason: `Task ${host.chain} failed (${attemptKeyOf(agent)}).`,
     };
-  if (host.queue.length === 0) return { do: "end" };
+  if (!host.queue.some((entry) => entry.after !== null)) return { do: "end" };
   if (
     message
       .split(/\r?\n/)
@@ -206,7 +251,21 @@ export function needsFreshSession(
   host: HostRecord,
   events: readonly RunEvent[],
   planLength: number,
+  checkLength = 0,
 ): boolean {
+  const review = events.findIndex(
+    (event) => event.type === "phase.marked" && event.phase === "review",
+  );
+  if (
+    runLevel(events) === "full" &&
+    review >= 0 &&
+    planLength > 0 &&
+    checkLength > 0 &&
+    !events
+      .slice(review + 1)
+      .some((event) => event.type === "host.turn_started" && event.fresh)
+  )
+    return true;
   return (
     host.answers.length > 0 &&
     openQuestions(reduceTasks(events)).length === 0 &&
@@ -216,6 +275,19 @@ export function needsFreshSession(
     runLevel(events) !== null &&
     planLength > 0
   );
+}
+
+export function freshReason(events: readonly RunEvent[]): "signoff" | "review" {
+  return events
+    .flatMap((event) =>
+      event.type === "phase.marked" &&
+      (event.phase === "signoff" || event.phase === "review")
+        ? [event.phase]
+        : [],
+    )
+    .at(-1) === "review"
+    ? "review"
+    : "signoff";
 }
 
 function tooManyTurns(host: HostRecord): Step {
