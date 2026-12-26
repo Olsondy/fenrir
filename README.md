@@ -4,7 +4,7 @@
 
 # fenrir
 
-**Coding agents from different vendors plan, build and review each other's work.**
+**A lightweight skill that lets your coding agents plan, build and review each other's work.**
 
 [![CI](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -14,17 +14,13 @@ English | [简体中文](README.zh-CN.md)
 
 </div>
 
-fenrir runs a requirement from the plan to the merge with the agent CLIs you already use: Claude Code, Codex and Antigravity. You choose which vendor plans, builds and reviews. No agent approves its own work, and nothing is merged without your agreement.
+fenrir is a skill, not another client. You stay in the agent you already use, such as Claude Code, and ask it to run a requirement. It brings in agents from other vendors to plan, build and review, and comes back to you for the decisions.
 
-![The fenrir board with four example requirements in the Plan, Build, Review and Done columns](docs/assets/board.png)
-
-## Features
-
-- **A vendor per role.** Set the CLI, model, reasoning effort and account of each role.
-- **Two levels.** `lite` uses one worker and a short process; `full` adds independent plans, your sign-off and parallel sub-tickets.
-- **Isolated work.** Agents run headless in Git worktrees; your main checkout stays on its branch.
-- **A local board.** `fenrir board` shows runs, agents, messages and GitHub issues, and what is waiting for you.
-- **Explicit permissions.** Launch arguments are written out in your configuration; fenrir adds no flag that bypasses an agent's sandbox.
+- **No new app.** No desktop client, hosted service or database. The skill and one small command line tool run on your machine.
+- **Your own agents.** fenrir uses the Claude Code, Codex and Antigravity CLIs you are already logged into.
+- **Cross-vendor review.** Choose who plans, builds and reviews. No agent approves its own work, and nothing is merged without your agreement.
+- **As much process as the change needs.** `lite` is one worker and a short path to the merge; `full` adds independent plans, your sign-off and parallel sub-tickets.
+- **Plain files.** Rules are Markdown, configuration is one YAML file, and agents work in Git worktrees.
 
 ## How it works
 
@@ -36,7 +32,10 @@ flowchart LR
   U -. agree .-> M
 ```
 
-The **host**, an agent session, plans, writes the task cards and checks the results. The `fenrir` CLI starts the other agents and records what they do. Which steps a run needs depends on its level and the change; the [skill](skills/fenrir/SKILL.md) has the rules.
+- **The skill** holds the workflow. Your agent follows it as the **host**: it plans, writes the task cards and checks the results.
+- **The `fenrir` CLI** is the skill's required helper. It starts the other agents in the background, tells the host when they finish and records the run. The host calls it for you.
+
+The [skill](skills/fenrir/SKILL.md) says which steps a change needs.
 
 ## Getting started
 
@@ -55,19 +54,24 @@ npm install -g ./cli
 
 ```bash
 cd /path/to/your/project
-fenrir setup     # installs the skills and drafts .fenrir/config.yaml
-fenrir doctor    # checks the configuration, agent CLIs and logins
+fenrir setup    # installs the skill and drafts .fenrir/config.yaml
 ```
 
-**3. Start a run**
+**3. Ask your agent**
 
-Ask your agent in that project, for example in Claude Code:
+For example, in Claude Code:
 
 ```text
 Use the fenrir skill to add CSV export to the orders page.
 ```
 
-Follow it with `fenrir board`. After upgrading fenrir, run `fenrir setup` again.
+From here on you talk to your agent. After upgrading fenrir, run `fenrir setup` again.
+
+## Board
+
+To see your runs at a glance, open the local board with `fenrir board`.
+
+![The fenrir board with four example requirements in the Plan, Build, Review and Done columns](docs/assets/board.png)
 
 ## Documentation
 
@@ -79,8 +83,8 @@ Follow it with `fenrir board`. After upgrading fenrir, run `fenrir setup` again.
 ## Repository layout
 
 ```text
-cli/                    The fenrir CLI and board (TypeScript)
 skills/fenrir/          The workflow skill: host rules, role packets, templates
+cli/                    The CLI the skill uses, and the board (TypeScript)
 skills/dev-sop-herdr/   The first version, frozen: ticket workflow in Herdr panes
 docs/                   CLI guide, architecture decisions, notes
 install.sh              Installs the skills from a clone, for contributors

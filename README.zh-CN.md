@@ -4,7 +4,7 @@
 
 # fenrir
 
-**让不同厂商的编程 Agent 一起做计划、写代码、互相审查。**
+**一个轻量的技能，让你手上的编程 Agent 分工做计划、写代码、互相审查。**
 
 [![CI](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -14,17 +14,13 @@
 
 </div>
 
-fenrir 用你已有的 Agent CLI（Claude Code、Codex、Antigravity）把一个需求从计划做到合并。由哪家做计划、写代码、做审查，都由你决定。任何 Agent 都不审批自己的产出，没有你的同意也不会合并。
+fenrir 是一个技能，不是又一个客户端。你留在已经在用的 Agent（例如 Claude Code）里，把需求交给它；它会调用其他厂商的 Agent 来做计划、写代码和审查，需要你决定时再回来问你。
 
-![fenrir 看板：四个示例需求分别处于计划、构建、审查和完成列](docs/assets/board.png)
-
-## 特性
-
-- **按角色选厂商**：每个角色可以单独设置 CLI、模型、推理强度和账号。
-- **两种级别**：`lite` 只用一个 worker，流程简短；`full` 增加独立计划、你的确认，以及可并行的子工单。
-- **隔离执行**：Agent 在 Git worktree 里以无界面方式运行，主检出目录的分支不会被切换。
-- **本地看板**：`fenrir board` 展示运行过程、Agent、消息和 GitHub issue，以及哪些事在等你处理。
-- **权限明确**：启动参数都写在你的配置里，fenrir 不会添加绕过 Agent 沙箱的参数。
+- **不用装新应用**：没有桌面客户端、托管服务或数据库，只有技能和一个小巧的命令行工具，都在你的电脑上运行。
+- **用你自己的 Agent**：直接使用你已经登录的 Claude Code、Codex 和 Antigravity CLI。
+- **跨厂商审查**：谁做计划、谁写代码、谁审查，由你决定。任何 Agent 都不审批自己的产出，没有你的同意也不会合并。
+- **流程随改动大小而定**：`lite` 只用一个 worker，流程简短；`full` 增加独立计划、你的确认，以及可并行的子工单。
+- **都是普通文件**：规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。
 
 ## 工作方式
 
@@ -36,7 +32,10 @@ flowchart LR
   U -. 同意 .-> M
 ```
 
-**主持者（host）** 是一个 Agent 会话，负责做计划、写任务卡和检查结果；`fenrir` CLI 负责启动其他 Agent 并记录过程。一次运行需要哪些步骤，取决于级别和改动内容，规则见[技能文件](skills/fenrir/SKILL.md)。
+- **技能**承载整个流程。你的 Agent 按它担任**主持者（host）**：做计划、写任务卡、检查结果。
+- **`fenrir` CLI** 是技能必需的辅助工具：在后台启动其他 Agent，完成时通知主持者，并记录过程。它由主持者替你调用。
+
+一次改动需要哪些步骤，见[技能文件](skills/fenrir/SKILL.md)。
 
 ## 快速开始
 
@@ -55,19 +54,24 @@ npm install -g ./cli
 
 ```bash
 cd /path/to/your/project
-fenrir setup     # 安装技能，并起草 .fenrir/config.yaml
-fenrir doctor    # 检查配置、Agent CLI 和登录状态
+fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 ```
 
-**3. 开始一次运行**
+**3. 把需求交给你的 Agent**
 
-在该项目里直接告诉你的 Agent，例如在 Claude Code 中：
+例如在 Claude Code 中：
 
 ```text
 用 fenrir 技能给订单页增加 CSV 导出。
 ```
 
-用 `fenrir board` 查看进度。升级 fenrir 后，重新运行一次 `fenrir setup`。
+之后只需要和你的 Agent 对话。升级 fenrir 后，重新运行一次 `fenrir setup`。
+
+## 看板
+
+想一眼看清所有运行的进度，可以用 `fenrir board` 打开本地看板。
+
+![fenrir 看板：四个示例需求分别处于计划、构建、审查和完成列](docs/assets/board.png)
 
 ## 文档
 
@@ -81,8 +85,8 @@ fenrir doctor    # 检查配置、Agent CLI 和登录状态
 ## 目录结构
 
 ```text
-cli/                    fenrir CLI 与看板（TypeScript）
 skills/fenrir/          流程技能：主持规则、角色文件、模板
+cli/                    技能使用的 CLI，以及看板（TypeScript）
 skills/dev-sop-herdr/   已冻结的第一版：在 Herdr 面板中运行的工单流程
 docs/                   CLI 指南、架构决策、笔记
 install.sh              从克隆的仓库安装技能，供贡献者使用
