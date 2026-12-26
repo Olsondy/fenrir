@@ -5,14 +5,12 @@
   --sans:
     "Ink Free", "Segoe Print", "Comic Sans MS", "Kaiti SC", "STKaiti", KaiTi,
     cursive;
-  --bg: #fffef9;
-  --panel: #fffefb;
   --line: #1e1e1e;
   --lane-fill: transparent;
   --lane-line: #adb5bd;
   --text: #1e1e1e;
-  --text-2: #495057;
-  --text-3: #868e96;
+  --text-2: #4b5157;
+  --text-3: #6a7178;
   --accent: #1971c2;
   --accent-soft: rgba(25, 113, 194, 0.08);
   --run: #1971c2;
@@ -33,16 +31,13 @@
   --edge-done: #343a40;
   --pass: #2f9e44;
   --shadow: none;
-  --ink: #1e1e1e;
 }
 :root[data-theme="dark"] {
-  --bg: #121212;
-  --panel: #181818;
   --line: #ced4da;
   --lane-line: #495057;
   --text: #e9ecef;
   --text-2: #adb5bd;
-  --text-3: #6c757d;
+  --text-3: #92989e;
   --accent: #4dabf7;
   --accent-soft: rgba(77, 171, 247, 0.12);
   --run: #4dabf7;
@@ -62,17 +57,10 @@
   --edge: #6c757d;
   --edge-done: #ced4da;
   --pass: #51cf66;
-  --ink: #e9ecef;
 }
 body {
   font-size: 15px;
   background-color: var(--bg);
-  background-image: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--text) 13%, transparent) 1px,
-    transparent 1.3px
-  );
-  background-size: 22px 22px;
 }
 .label {
   font-family: var(--sans);
@@ -326,20 +314,28 @@ body {
   font-size: 30px;
 }
 
-/* Rail: plain list, a light hand-drawn progress line, the current run marked by a marker swash. */
-.meter {
-  height: 2px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-  filter: url(#sk-rough);
-}
-.meter > i {
-  background: var(--text-2);
-}
+/* Rail: plain list, the current run marked by a marker swash. */
 
 /* Phases: thin strokes instead of bars. */
 .phases li::before {
-  height: 2px !important;
+  height: 3px !important;
+  background: color-mix(in oklab, var(--ink) 18%, transparent);
   filter: url(#sk-rough);
+}
+.phases li,
+.phases .n {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.phases li.past::before {
+  background: var(--ink);
+}
+.phases li.now,
+.phases li.now .n {
+  color: var(--run);
+}
+.phases li.now::before {
+  background-color: var(--run);
 }
 
 /* Flow: no outer box; the decision log is a sticky note; the caption is underlined by a marker. */
@@ -432,13 +428,13 @@ body {
    re-draws on hover, a doodle that pops out, small tilts. */
 :root {
   --ink: oklch(24% 0.03 262);
-  --cream: oklch(95.5% 0.028 92);
-  --card-paper: oklch(97.8% 0.018 92);
+  --page: #fafafa;
+  --card-paper: #ffffff;
   --tomato: oklch(52% 0.16 32);
   --cobalt: oklch(45% 0.2 265);
   --sky: oklch(86% 0.055 240);
-  --bg: var(--cream);
-  --panel: var(--cream);
+  --bg: var(--page);
+  --panel: var(--page);
   --btn-ink: var(--ink);
   --btn-paper: var(--card-paper);
   --btn-red: var(--tomato);
@@ -452,22 +448,12 @@ body {
   --doodle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231B4FC4' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M7 4.5l-2.5 9'/%3E%3Cpath d='M12.5 3.5L9.5 15'/%3E%3Cpath d='M18 4.5l-3.4 12.2c-.4 1.6.6 3.3 2.4 3.3h1.5'/%3E%3C/svg%3E");
 }
 :root[data-theme="dark"] {
-  --ink: oklch(92% 0.02 92);
-  --cream: oklch(21% 0.02 262);
-  --card-paper: oklch(25% 0.02 262);
-  --bg: var(--cream);
-  --panel: var(--cream);
+  --ink: #e8e8ea;
+  --page: #161617;
+  --card-paper: #202022;
   --tomato: oklch(64% 0.17 32);
   --cobalt: oklch(70% 0.14 265);
 }
-body {
-  background-image: radial-gradient(
-    circle,
-    color-mix(in oklab, var(--ink) 14%, transparent) 1px,
-    transparent 1.3px
-  );
-}
-
 /* ---- Buttons: inked-alive ---- */
 .tool,
 .lang,
@@ -554,7 +540,7 @@ body {
 }
 .speed button[aria-pressed="true"] {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--page);
 }
 
 /* ---- Containers: ink-frame / sticker / card-alive ---- */

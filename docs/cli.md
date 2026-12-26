@@ -839,7 +839,7 @@ agent results and answers that no finished turn received.
 If something is missing, the host is told; after two reminders that change
 nothing it is blocked. State is in `host.json` and `host.beat` in the run
 directory, the raw output of each turn in `logs/host-<turn>.log`. `host.*` events
-in the event log let the board show the host's state, context size and cost;
+in the event log let the board show the host's state, turns and cost;
 `host.turn_started` names the model and effort the turn was started with, when
 the configuration sets them.
 
@@ -897,7 +897,9 @@ board:
 - **Older boards:** a board started by a fenrir without this feature is not
   recognized. End it by hand; until then a second board runs on another port.
 
-The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state and, once reported, its own estimated cost, without that of the agents. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state and, once reported, its own estimated cost, without that of the agents. There is no rail or Spec tab, and `#unfiled` goes home.
+
+The top bar shows the logo, which leads to the tracking board, the project and the connection. Off the home page it also has a button for work that waits for the user.
 
 Sub-tickets are shown inside their parent's card and have no card of their own: a
 strip of numbers with the status of each, and below it a list with titles, the
@@ -907,6 +909,20 @@ the four that matter most; the cell unfolds all. A cell or a row opens the
 sub-ticket (`#run=<id>&task=<task>`, or `#spec=<n>&task=<task>`), the rest of the
 card opens the run. The list is that of the run, or the direct sub-issues of the
 card's own issue when the run has no sub-tickets.
+
+The header of a run or spec page starts with **← Tracking**, the way back. Below it
+is the issue number, which opens the issue on GitHub when the repository is known,
+then the title. For a run, the line at the right of the number shows:
+
+- **Host:** the state of the managed host, until the run is closed. Its tooltip has
+  the turns and the model.
+- **Tokens in, out:** of the whole run, the agents and the host together.
+- **Cost:** what the vendors reported for the whole run. `$2.53+` is a lower bound:
+  some agents reported usage but no cost. Without any reported cost there is no
+  amount. fenrir does not compute prices itself.
+
+A spec shows its finished tickets there instead, with a progress bar. A run has no
+bar, because tasks are added while it runs; its card shows the count (`5/5`).
 
 A run page is titled by its requirement and shows the phase strip, anything
 waiting for the user, the latest decisions (notes from `fenrir task set --note`

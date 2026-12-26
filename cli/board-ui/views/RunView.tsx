@@ -5,7 +5,7 @@ import type {
   RunDetail,
 } from "../../src/board/types.js";
 import { AgentDock } from "../components/AgentDock.js";
-import { Tools } from "../components/chrome.js";
+import { BackLink, IssueNumbers, Tools } from "../components/chrome.js";
 import { Icon, StatusToken } from "../components/common.js";
 import { ModelsButton } from "../components/RoleModels.js";
 import { caption, replayCaption } from "../flow/caption.js";
@@ -17,14 +17,14 @@ import {
   readDockPref,
   writeDockPref,
 } from "../lib/dock.js";
-import { ago, money, ownerName, tokens } from "../lib/format.js";
+import { ago, ownerName, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
 import { modelAndEffort } from "../lib/role-models.js";
 import { useNow } from "../lib/store.js";
 import type { LoadMessage } from "../lib/talk.js";
-import { runHeading, runStatusKey } from "../lib/tracking.js";
+import { runCost, runHeading, runStatusKey } from "../lib/tracking.js";
 import { Graph } from "./Graph.js";
 import { Messages } from "./Messages.js";
 
@@ -94,6 +94,49 @@ export function TaskRows({
     </section>
   );
 }
+/** What the whole run used so far, and what its host is doing. */
+function RunFacts({ detail }: { detail: RunDetail }) {
+  const t = useT(),
+    { usage, host } = detail.summary,
+    hostRan = host && modelAndEffort(host.model, host.effort),
+    cost = runCost(detail);
+  return (
+    <div class="run-facts">
+      {host && host.state !== "closed" && (
+        <span
+          title={[
+            t("facts.turns", { turns: host.turns }),
+            hostRan && t("hostRan", { what: hostRan }),
+          ]
+            .filter(Boolean)
+            .join("\n")}
+        >
+          {t(`host.${host.state}`)}
+        </span>
+      )}
+      {usage?.input_tokens !== undefined && (
+        <span>
+          {t("facts.input")} <b>{tokens(usage.input_tokens)}</b>
+        </span>
+      )}
+      {usage?.output_tokens !== undefined && (
+        <span>
+          {t("facts.output")} <b>{tokens(usage.output_tokens)}</b>
+        </span>
+      )}
+      {cost && (
+        <span title={t(cost.partial ? "facts.partialTitle" : "costTitle")}>
+          {t("facts.cost")}{" "}
+          <b>
+            {cost.partial
+              ? t("facts.atLeast", { cost: cost.amount })
+              : cost.amount}
+          </b>
+        </span>
+      )}
+    </div>
+  );
+}
 export function RunView({
   detail,
   overview,
@@ -138,8 +181,6 @@ export function RunView({
     d = replay?.detail ?? detail,
     steps = detail.flow_steps,
     sum = d.summary,
-    c = sum.counts,
-    hostRan = sum.host && modelAndEffort(sum.host.model, sum.host.effort),
     idx = phases.indexOf(sum.phase || ""),
     heading = runHeading(overview, sum.id, sum.title),
     title = heading.title;
@@ -199,63 +240,27 @@ export function RunView({
       <div class="run-main">
         <header class="panel top">
           <div class="top-row">
-            <h1 class="name rt">
-              <span class="rt-issue">
-                {heading.numbers.length > 0 && (
-                  <>
-                    <b class="knum">
-                      {heading.numbers.map((number, index) => (
-                        <span>
-                          {index ? " · " : ""}#{number}
-                        </span>
-                      ))}
-                    </b>{" "}
-                  </>
-                )}
-                {title}
-              </span>
-              <span class="rt-run mono">{sum.id}</span>
-            </h1>
+            <BackLink />
+            <Tools lead={<ModelsButton onOpen={openModels} />} />
+          </div>
+          <div class="top-row hero-row">
+            <IssueNumbers
+              numbers={heading.numbers}
+              repo={overview.tracker.repo}
+            />
             <StatusToken
               status={runStatusKey(sum.status)}
               label={t(`run.${sum.status}`)}
             />
             {sum.level && <span class="level">{t(`level.${sum.level}`)}</span>}
-            {c.total > 0 && (
-              <span class="progress">
-                {c.done} / {c.total}
-                <span class="meter">
-                  <i
-                    style={{
-                      width: `${Math.round((c.done / c.total) * 100)}%`,
-                    }}
-                  />
-                </span>
-              </span>
-            )}
-            {sum.host && (
-              <span
-                class="progress"
-                title={[
-                  t("hostFacts", { turns: sum.host.turns }),
-                  hostRan && t("hostRan", { what: hostRan }),
-                ]
-                  .filter(Boolean)
-                  .join("\n")}
-              >
-                {[
-                  t(`host.${sum.host.state}`),
-                  sum.host.context_used === null
-                    ? null
-                    : tokens(sum.host.context_used),
-                  sum.host.usage?.cost ? money(sum.host.usage.cost) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            )}
-            <Tools lead={<ModelsButton onOpen={openModels} />} />
+            <RunFacts detail={d} />
           </div>
+          <h1 class="name rt">
+            <span class="rt-issue" title={title}>
+              {title}
+            </span>
+            <span class="rt-run mono">{sum.id}</span>
+          </h1>
           {d.phases.length > 0 && (
             <ol class="phases" aria-label={t("phaseAria")}>
               {phases.map((phase, i) => (

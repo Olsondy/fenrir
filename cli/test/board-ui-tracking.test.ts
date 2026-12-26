@@ -8,6 +8,7 @@ import {
   doneCards,
   hostCost,
   placeTip,
+  runCost,
   runHeading,
   subBlockedBy,
   subLines,
@@ -20,10 +21,12 @@ import {
 } from "../board-ui/lib/tracking.js";
 import type {
   BoardOverview,
+  RunDetail,
   RunLaneSummary,
   SubTicketSummary,
   TrackingCard,
 } from "../src/board/types.js";
+import type { RunUsage } from "../src/events/usage.js";
 
 const overview = (
   columns: Partial<BoardOverview["tracking"]["columns"]>,
@@ -150,6 +153,38 @@ describe("tracking cards", () => {
     expect(
       hostCost({ ...host, usage: { cost: { amount: 1.8, currency: "USD" } } }),
     ).toBe("$1.80");
+  });
+  it("shows the run's cost, as a lower bound when an agent reports none", () => {
+    const usd = (amount: number) => ({
+      input_tokens: 5,
+      cost: { amount, currency: "USD" },
+    });
+    const detail = (
+      total: RunUsage | null,
+      host: RunUsage | null,
+      ...lanes: (RunUsage | null)[]
+    ) =>
+      ({
+        summary: { usage: total, host: host && { usage: host } },
+        lanes: lanes.map((usage) => ({ usage })),
+      }) as RunDetail;
+    // An agent that has not reported anything yet says nothing about the cost.
+    expect(runCost(detail(usd(3), usd(2), usd(1), null))).toEqual({
+      amount: "$3.00",
+      partial: false,
+    });
+    expect(runCost(detail(usd(2), usd(2), { input_tokens: 5 }))).toEqual({
+      amount: "$2.00",
+      partial: true,
+    });
+    expect(runCost(detail(usd(1), { input_tokens: 5 }, usd(1)))).toEqual({
+      amount: "$1.00",
+      partial: true,
+    });
+    expect(
+      runCost(detail({ input_tokens: 5 }, null, { input_tokens: 5 })),
+    ).toBeNull();
+    expect(runCost(detail(null, null))).toBeNull();
   });
   it("limits done cards until expanded", () => {
     const cards = [1, 2, 3, 4, 5, 6, 7];

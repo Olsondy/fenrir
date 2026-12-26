@@ -16,6 +16,7 @@ import {
 import { openBrowser } from "../src/board/auto.js";
 import { renderBoardPage } from "../src/board/page.js";
 import type {
+  AgentLane,
   BoardOverview,
   BoardSnapshot,
   BoardTask,
@@ -588,6 +589,32 @@ const detail = (tasks: BoardTask[]): RunDetail => ({
   flow_steps: [],
   talk: [],
 });
+const agentLane = (agent: string, usage: AgentLane["usage"]): AgentLane => ({
+  key: `${agent}#1`,
+  agent,
+  attempt: 1,
+  role: "worker",
+  kind: "codex",
+  home: null,
+  new_session: null,
+  branch: null,
+  task: null,
+  resumed: false,
+  status: "succeeded",
+  session_id: null,
+  exit_code: 0,
+  recovered: false,
+  dispatched_at: at,
+  started_at: at,
+  ended_at: at,
+  activities: [],
+  activity_total: 0,
+  from_run_json: false,
+  model: null,
+  effort: null,
+  model_source: null,
+  usage,
+});
 const ticketDetail = (tasks: BoardTask[]): SpecDetail => ({
   ...detail(tasks),
   spec: spec(),
@@ -660,7 +687,10 @@ describe.skipIf(!browser)("board page in a browser", () => {
     expect(await tab.texts(".klines")).toEqual([]);
     await tab.open(snapshot(card([])));
     expect(await tab.texts(".ksubs")).toEqual([]);
-    expect(await tab.texts(".kmeter, .ksub, .kagent")).toHaveLength(3);
+    expect(await tab.texts(".ksub, .kagent")).toHaveLength(2);
+    // A run counts its tasks in text only; tasks are added while it runs.
+    expect(await tab.texts(".kmeter")).toEqual([]);
+    expect(await tab.texts(".krun")).toEqual(["issue-10-garden · Build· 1/4"]);
   });
 
   it("keeps the line of an agent that works on none of the sub-tickets", async () => {
@@ -824,5 +854,121 @@ describe.skipIf(!browser)("board page in a browser", () => {
     expect(await tab.pixelsOf(".edge", middle)).toBeGreaterThan(
       (middle.right - middle.left) / 2,
     );
+  });
+
+  /** The run page of a card whose agents used this, one lane each. */
+  const runPage = (
+    patch: Partial<RunSummary>,
+    lanes: AgentLane["usage"][] = [],
+    issues = [10],
+  ): BoardSnapshot => {
+    const summary = run(patch),
+      page = snapshot(
+        card([], {
+          run: summary,
+          issues: issues.map((number) => ({
+            number,
+            title: null,
+            url: null,
+            state: null,
+          })),
+        }),
+      ),
+      shown = page.runs[summary.id];
+    if (!shown) throw new Error("The run is not in the snapshot.");
+    page.runs[summary.id] = {
+      ...shown,
+      summary,
+      tasks: [task("build", "running", [], 0)],
+      lanes: lanes.map((usage, i) => agentLane(`worker-${i}`, usage)),
+    };
+    return page;
+  };
+  const runHash = "#run=issue-10-garden";
+  const usd = (amount: number) => ({
+    input_tokens: 600_000,
+    output_tokens: 15_500,
+    cost: { amount, currency: "USD" },
+  });
+
+  it("heads a run with its issue, the way back and what the whole run used", async () => {
+    const page = runPage({ usage: usd(3.4) }, [usd(1)]);
+    await tab.open(page, { hash: runHash });
+    expect(
+      await tab.all(".hero a", "[e.textContent, e.getAttribute('href')]"),
+    ).toEqual([["#10", "https://github.com/example/garden/issues/10"]]);
+    expect(await tab.texts(".top h1 .rt-issue")).toEqual(["Plan the garden"]);
+    expect(await tab.texts(".run-facts > span")).toEqual([
+      "Host waiting",
+      "Tokens in 600k",
+      "out 16k",
+      "Cost $3.40",
+    ]);
+    // The number and the title are not repeated in the top bar.
+    expect((await tab.texts(".gbar")).join()).not.toMatch(/#10|Plan the/);
+    expect(await tab.texts(".top .kmeter")).toEqual([]);
+  });
+  it("marks a cost that leaves agents out, and shows none without a report", async () => {
+    const tokensOnly = { input_tokens: 5, output_tokens: 5 };
+    await tab.open(runPage({ usage: usd(2.4) }, [tokensOnly]), {
+      hash: runHash,
+    });
+    expect((await tab.texts(".run-facts > span")).at(-1)).toBe("Cost $2.40+");
+    await tab.open(runPage({ usage: tokensOnly, host: null }, [tokensOnly]), {
+      hash: runHash,
+    });
+    expect(await tab.texts(".run-facts > span")).toEqual([
+      "Tokens in 5",
+      "out 5",
+    ]);
+  });
+  it.each([runHash, "#spec=10"])(
+    "leads back from %s with the logo, the link and the keyboard",
+    async (from) => {
+      const page = runPage({});
+      for (const link of [".ghome", ".back"]) {
+        await tab.open(page, { hash: from });
+        await tab.click(link);
+        await tab.until(`document.querySelector(".kanban")`);
+        await tab.open(page, { hash: from });
+        await tab.run(`document.querySelector("${link}").focus()`);
+        await tab.key("Enter");
+        await tab.until(`document.querySelector(".kanban")`);
+      }
+    },
+  );
+  it("keeps the run header inside a narrow window", async () => {
+    const title = "A long title about beds, paths and water ".repeat(8);
+    for (const issues of [[10], [], [101, 102, 103, 1004]]) {
+      const page = runPage({ title, usage: usd(3.4) }, [], issues);
+      for (const cards of Object.values(page.overview.tracking.columns))
+        for (const item of cards) item.title = title;
+      for (const width of [1100, 420]) {
+        await tab.open(page, { hash: runHash, width });
+        const edge = await tab.run<number>(
+          "document.documentElement.clientWidth",
+        );
+        for (const part of [".hero > *", ".run-facts > *", ".rt-issue"])
+          for (const right of await tab.all<number>(
+            part,
+            "e.getBoundingClientRect().right",
+          ))
+            expect(right, `${part} at ${width}`).toBeLessThanOrEqual(edge);
+        const tools = await tab.rect(".top .tools");
+        const facts = await tab.rect(".run-facts");
+        expect(facts.top).toBeGreaterThan(tools.bottom);
+      }
+    }
+  });
+  it("has a plain, neutral background in both themes", async () => {
+    await tab.open(runPage({}), { hash: runHash });
+    const background = () =>
+      tab.all(
+        "body",
+        "[getComputedStyle(e).backgroundColor, getComputedStyle(e).backgroundImage]",
+      );
+    expect(await background()).toEqual([["rgb(250, 250, 250)", "none"]]);
+    await tab.run(`document.documentElement.dataset.theme = "dark"`);
+    expect(await background()).toEqual([["rgb(22, 22, 23)", "none"]]);
   });
 });
