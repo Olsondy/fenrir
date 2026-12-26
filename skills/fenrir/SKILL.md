@@ -329,7 +329,7 @@ The **parent's branch** is the run's feature branch. A **batch** is every sub-ti
 4. Run one verification round on the parent's branch (§2.3), not one per sub-ticket.
 5. Set the merged sub-tickets `done` and build the next batch.
 
-**A worker fails or reports `blocked`:** the others run on. Find out why, correct the card and dispatch again. When it fails again, or the plan would have to change, ask the user. Go on with the sub-tickets that do not depend on it; the others stay `planned`.
+**A worker fails or reports `blocked`:** the others run on. Find out why, correct the card and dispatch again. When it fails again, or the plan would have to change, set it `failed` with a `--note` and ask the user. Go on with the sub-tickets that do not depend on it; the others stay `planned`.
 
 **A finding after the merge** (verification, review, CI): commit your own work, merge the parent's branch into the sub-ticket's branch, resume its worker there, commit, and merge it back as above.
 
