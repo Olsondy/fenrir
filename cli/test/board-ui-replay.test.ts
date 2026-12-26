@@ -40,6 +40,8 @@ const log: ReplayLog = {
   run_error: null,
   malformed_lines: 0,
   files: [],
+  requirement_title: null,
+  host_interrupted: false,
 };
 
 describe("board replay frames", () => {

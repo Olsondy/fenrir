@@ -11,14 +11,13 @@ import {
   clock,
   dur,
   money,
-  ownerName,
   tidyPaths,
   tokens,
   usagePair,
 } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { modelAndEffort } from "../lib/role-models.js";
-import { Icon, StatusToken } from "./common.js";
+import { Icon, StatusToken, Who } from "./common.js";
 
 /** Status color for a lane's dot on the collapsed strip. */
 function laneToken(lane: AgentLane): string {
@@ -47,7 +46,7 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
       aria-label={t("laneAria", { role: lane.role, n: lane.attempt })}
     >
       <div class="lane-head">
-        <span class="role">{lane.role}</span>
+        <Who name={lane.role} />
         <span class="vendor">{lane.kind}</span>
         <StatusToken status={token} label={t(`lane.${lane.status}`)} />
         {lane.attempt > 1 && (
@@ -101,7 +100,11 @@ export function Lane({ lane, now }: { lane: AgentLane; now: number }) {
               {u.output_tokens === undefined ? "–" : tokens(u.output_tokens)}
             </span>
           )}
-        {u?.cost && <span title={t("costTitle")}>{money(u.cost)}</span>}
+        {u?.cost && (
+          <span class="money" title={t("costTitle")}>
+            {money(u.cost)}
+          </span>
+        )}
         {meter && (
           <span
             class="ctx"
@@ -240,7 +243,9 @@ function TaskDetail({
       <dl class="facts">
         <div>
           <dt>{t("fact.owner")}</dt>
-          <dd class="mono">{ownerName(task.owner, t)}</dd>
+          <dd>
+            <Who name={task.owner} />
+          </dd>
         </div>
         {task.after.length > 0 && (
           <div>
@@ -390,7 +395,7 @@ export function AgentDock({
         </button>
       </div>
       <div class="dock-sum">
-        <span>
+        <span class={totals.live ? "live" : undefined}>
           {t("dockSummary", { live: totals.live, total: totals.total })}
         </span>
         {(totals.input_tokens !== undefined ||
@@ -398,7 +403,9 @@ export function AgentDock({
           <span title={t("usageTitle")}>{usagePair(totals)}</span>
         )}
         {totals.cost && (
-          <span title={t("costTitle")}>{money(totals.cost)}</span>
+          <span class="money" title={t("costTitle")}>
+            {money(totals.cost)}
+          </span>
         )}
       </div>
       <div class="dock-body">

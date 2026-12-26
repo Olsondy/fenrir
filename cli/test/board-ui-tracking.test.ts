@@ -6,6 +6,7 @@ import {
   cardTarget,
   describeSub,
   doneCards,
+  fitLabels,
   hostCost,
   placeTip,
   runCost,
@@ -68,6 +69,7 @@ const card = (patch: Partial<TrackingCard>): TrackingCard => ({
   title: "Example",
   waiting: false,
   waiting_items: [],
+  labels: [],
   issues: [
     {
       number: 1,
@@ -186,6 +188,14 @@ describe("tracking cards", () => {
       runCost(detail({ input_tokens: 5 }, null, { input_tokens: 5 })),
     ).toBeNull();
     expect(runCost(detail(null, null))).toBeNull();
+  });
+  it("fits labels into one line and keeps room for the counter", () => {
+    expect(fitLabels([], 100)).toBe(0);
+    expect(fitLabels([40, 40], 84)).toBe(2);
+    expect(fitLabels([40, 40], 83)).toBe(1);
+    expect(fitLabels([40, 40, 40], 116)).toBe(2);
+    expect(fitLabels([40, 40, 40], 115)).toBe(1);
+    expect(fitLabels([200, 40], 100)).toBe(1);
   });
   it("limits done cards until expanded", () => {
     const cards = [1, 2, 3, 4, 5, 6, 7];

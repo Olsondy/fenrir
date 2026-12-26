@@ -52,6 +52,19 @@ export function runCost(
     ),
   };
 }
+const labelGap = 4;
+/** Room for "+9". */
+const labelRest = 28;
+/** How many labels of these widths fit in one line; the first one always shows, cut off if need be. */
+export function fitLabels(widths: number[], room: number): number {
+  let used = 0;
+  for (const [i, width] of widths.entries()) {
+    used += width + (i ? labelGap : 0);
+    const rest = i < widths.length - 1 ? labelGap + labelRest : 0;
+    if (used + rest > room) return Math.max(1, i);
+  }
+  return widths.length;
+}
 export function doneCards<T>(cards: T[], expanded: boolean): T[] {
   return expanded ? cards : cards.slice(0, 6);
 }
@@ -60,13 +73,14 @@ export function runHeading(
   overview: BoardOverview,
   runId: string,
   summaryTitle: string | null = null,
+  requirementTitle: string | null = null,
 ): { title: string; numbers: number[] } {
   const card = Object.values(overview.tracking.columns)
     .flat()
     .find((item) => item.key === `run:${runId}`);
   return card
     ? { title: card.title, numbers: card.issues.map((issue) => issue.number) }
-    : { title: summaryTitle || runId, numbers: [] };
+    : { title: summaryTitle || requirementTitle || runId, numbers: [] };
 }
 
 // ---------- sub-tickets on a card ----------

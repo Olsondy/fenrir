@@ -1,4 +1,6 @@
 import { MARK_PATHS } from "../../src/board/brand.js";
+import { ownerName, roleHue } from "../lib/format.js";
+import { useT } from "../lib/i18n.js";
 
 const ICONS: Record<string, string> = {
   done: "M4 8.5l2.5 2.5L12 5.5",
@@ -174,6 +176,19 @@ export function StatusToken({
     <span class={`tok s-${status}`}>
       <Icon name={status} />
       {label}
+    </span>
+  );
+}
+/** Who a task, message or agent belongs to, marked in that role's color. */
+export function Who({ name, label }: { name: string; label?: string }) {
+  const t = useT(),
+    kind = name === "host" || name === "user" ? name : "agent";
+  return (
+    <span
+      class={`who ${kind}`}
+      style={kind === "agent" ? { "--hue": roleHue(name) } : undefined}
+    >
+      {label ?? ownerName(name, t)}
     </span>
   );
 }

@@ -7,7 +7,7 @@ export function caption(
   d: RunDetail,
   now: number,
   t: Translate,
-): { step: string; text: string } {
+): { step: string; text: string; waiting?: boolean } {
   const s = d.summary,
     idx = s.phase ? phases.indexOf(s.phase) : -1,
     step =
@@ -17,10 +17,13 @@ export function caption(
   if (s.waiting.length)
     return {
       step,
+      waiting: true,
       text: t("cap.waiting", {
         list: s.waiting.map((w) => w.title).join(" · "),
       }),
     };
+  if (s.host?.state === "preparing" || s.host?.state === "interrupted")
+    return { step, text: t(`host.${s.host.state}`) };
   const live = d.lanes.filter(
     (l) => l.status === "running" || l.status === "starting",
   );
@@ -106,7 +109,7 @@ export function replayCaption(
   step: number,
   t: Translate,
   now: number,
-): { step: string; text: string; note: string | null } {
+): { step: string; text: string; note: string | null; waiting?: boolean } {
   const cap = caption(d, now, t),
     st = flowSteps(d)[step - 1];
   return st

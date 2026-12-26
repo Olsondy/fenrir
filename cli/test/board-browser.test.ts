@@ -486,6 +486,7 @@ const run = (patch: Partial<RunSummary> = {}): RunSummary => ({
     context_used: null,
     usage: { cost: { amount: 2.4, currency: "USD" } },
   },
+  requirement_title: null,
   updated_at: at,
   warnings: [],
   usage: null,
@@ -503,6 +504,7 @@ const spec = (): SpecSummary => ({
   url: "https://github.com/example/garden/issues/10",
   state: "open",
   status: "idle",
+  labels: [],
   progress: { done: 1, total: 4 },
   counts: counts(4, 1),
   waiting: [],
@@ -519,6 +521,7 @@ const card = (
   title: "Plan the garden",
   waiting: false,
   waiting_items: [],
+  labels: [],
   issues: [{ number: 10, title: "Plan the garden", url: null, state: "open" }],
   run: run({ sub_tickets: subs }),
   spec: spec(),
@@ -826,7 +829,7 @@ host:
     expect(await tab.texts(".ksub, .kagent")).toHaveLength(2);
     // A run counts its tasks in text only; tasks are added while it runs.
     expect(await tab.texts(".kmeter")).toEqual([]);
-    expect(await tab.texts(".krun")).toEqual(["issue-10-garden · Build· 1/4"]);
+    expect(await tab.texts(".krun")).toEqual(["issue-10-gardenBuild · 1/4"]);
   });
 
   it("keeps the line of an agent that works on none of the sub-tickets", async () => {
@@ -837,7 +840,7 @@ host:
         card(subs, { run: run({ sub_tickets: subs, latest_lane: reviewer }) }),
       ),
     );
-    expect(await tab.texts(".kagent b")).toEqual(["reviewer"]);
+    expect(await tab.texts(".kagent .who")).toEqual(["reviewer"]);
   });
 
   it("opens the sub-ticket from a cell or a row, and the run from the rest", async () => {
@@ -930,6 +933,132 @@ host:
     const tip = await tab.rect(".ktip");
     expect(tip.bottom).toBeLessThanOrEqual((await tab.rect(".ksubs")).top);
     expect(tip.top).toBeGreaterThanOrEqual(0);
+  });
+
+  it("shows an issue's labels in one line, in GitHub's colors", async () => {
+    const labels = [
+      { name: "bug", color: "d73a4a" },
+      { name: "area: north wall", color: "000000" },
+      { name: "good first issue", color: "ffffff" },
+      { name: "no color", color: null },
+    ];
+    const todo = (key: string, list: typeof labels) =>
+      card([], {
+        key,
+        column: "todo",
+        run: null,
+        spec: null,
+        labels: list,
+      });
+    const long = [{ name: "a very long name ".repeat(9), color: "0e8a16" }];
+    await tab.open(
+      snapshot(
+        todo("issue:1", labels),
+        todo("issue:2", long),
+        todo("issue:3", []),
+      ),
+      { width: 1200 },
+    );
+    const rows = await tab.all<{
+      shown: string[];
+      more: string | null;
+      name: string | null;
+      inside: boolean;
+      height: number;
+    }>(
+      ".klabels",
+      `(() => {
+          const shown = [...e.querySelectorAll(".klabel:not(.over)")];
+          const right = e.closest(".kcard").getBoundingClientRect().right;
+          return {
+            shown: shown.map((label) => label.textContent),
+            more: e.querySelector(".kmorelabels")?.textContent ?? null,
+            name: e.getAttribute("aria-label"),
+            inside: [...e.children].every((child) =>
+              child.classList.contains("over") ||
+              child.getBoundingClientRect().right <= right),
+            height: e.getBoundingClientRect().height,
+          };
+        })()`,
+    );
+    expect(rows).toHaveLength(2);
+    const [first, second] = rows;
+    expect(first?.shown[0]).toBe("bug");
+    expect(first?.more).toBe(`+${4 - (first?.shown.length ?? 0)}`);
+    expect(first?.name).toBe(
+      "Labels: bug, area: north wall, good first issue, no color",
+    );
+    expect(second?.shown).toHaveLength(1);
+    expect(second?.more).toBeNull();
+    expect(rows.every((row) => row.inside && row.height < 24)).toBe(true);
+  });
+
+  it("keeps the text on colored tags readable in both themes", async () => {
+    const names = ["ffffff", "000000", "fbca04", "0075ca", "d73a4a"];
+    for (const theme of ["light", "dark"]) {
+      const page = snapshot(
+        card(four("failed", "planned")),
+        ...names.map((color) =>
+          card([], {
+            key: color,
+            column: "todo",
+            run: null,
+            spec: null,
+            labels: [{ name: "label", color }],
+          }),
+        ),
+      );
+      const shown = page.runs["issue-10-garden"];
+      if (shown) shown.phases = [{ phase: "build", at, note: null }];
+      for (const [hash, least] of [
+        ["", 20],
+        ["#run=issue-10-garden", 5],
+      ] as const) {
+        await tab.open(page, { hash });
+        await tab.run(
+          `document.documentElement.setAttribute("data-theme", "${theme}")`,
+        );
+        const { count, low } = await tab.run<{
+          count: number;
+          low: string[];
+        }>(`(async () => {
+          await new Promise((done) => setTimeout(done, 400));
+          const context = document.createElement("canvas")
+            .getContext("2d", { willReadFrequently: true });
+          const pixel = (color) => {
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            return [...context.getImageData(0, 0, 1, 1).data];
+          };
+          const light = (color) => {
+            const [r, g, b] = pixel(color).map((value) => {
+              const x = value / 255;
+              return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const ground = (e) => {
+            for (let at = e; at; at = at.parentElement) {
+              const color = getComputedStyle(at).backgroundColor;
+              if (pixel(color)[3] === 255) return color;
+            }
+            return "white";
+          };
+          const tags = [...document.querySelectorAll(
+            ".kstat, .khead .kn, .knum, .klabel, .kphase, .who, .money, .hero, .ph, .level, [class*=h-]")];
+          return { count: tags.length, low: tags.flatMap((e) => {
+            const a = light(getComputedStyle(e).color), b = light(ground(e)),
+              ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            return ratio < 4.5
+              ? [e.className + " " + e.textContent + " " + ratio.toFixed(2)]
+              : [];
+          }) };
+        })()`);
+        expect(count).toBeGreaterThanOrEqual(least);
+        expect(low, `${theme} ${hash}`).toEqual([]);
+      }
+    }
   });
 
   it("fits a narrow column, with the cost at the end of the host's line", async () => {

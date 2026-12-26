@@ -4,7 +4,7 @@ import type {
   RunDetail,
   SpecDetail,
 } from "../../src/board/types.js";
-import { Icon, RoughLines } from "../components/common.js";
+import { Icon, RoughLines, Who } from "../components/common.js";
 import {
   diffEffects,
   type Effect,
@@ -27,7 +27,7 @@ import {
   ticketLaneName,
 } from "../flow/layout.js";
 import { computeGraphScale, findLiveScrollTarget } from "../flow/viewport.js";
-import { fit as fitTitle, ownerName, tidyPaths } from "../lib/format.js";
+import { fit as fitTitle, tidyPaths } from "../lib/format.js";
 import { type Translate, useT } from "../lib/i18n.js";
 import { liveLanes } from "../lib/talk.js";
 
@@ -549,9 +549,11 @@ ${task.note}`
           {l.laneOwners.map((owner, i) => {
             const y = l.laneY.get(owner) ?? 0,
               label =
-                "lane_labels" in detail
-                  ? ticketLaneName(detail as SpecDetail, owner, t)
-                  : ownerName(owner, t),
+                "lane_labels" in detail ? (
+                  ticketLaneName(detail as SpecDetail, owner, t)
+                ) : (
+                  <Who name={owner} />
+                ),
               kind = detail.lanes.find((lane) => lane.role === owner)?.kind;
             return (
               <div

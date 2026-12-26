@@ -1,0 +1,157 @@
+/* What must be seen at a glance has a color of its own, the same on every page:
+   issue numbers are cobalt, a role has its hue, money is green-blue, the current phase is filled.
+   Yellow is only for what waits for the user. */
+:root {
+  --you: color-mix(in oklab, #fcc419 45%, var(--card-paper));
+  --live: var(--run-fill);
+  --todo: color-mix(in oklab, var(--sky) 55%, var(--card-paper));
+  --finished: color-mix(in oklab, var(--pass) 24%, var(--card-paper));
+  --trouble: var(--fail-fill);
+  --money: oklch(46% 0.1 172);
+}
+:root[data-theme="dark"] {
+  --money: oklch(80% 0.12 172);
+}
+
+/* Who: a marker swash, without the frame that states have. */
+.who {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 7px;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--hue) 40%, var(--card-paper));
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.who.host {
+  color: var(--page);
+  background: var(--ink);
+}
+.who.user {
+  background: var(--you);
+}
+.money {
+  color: var(--money);
+  font-weight: 700;
+}
+
+/* The state of the host, on a card and in the header of a run. */
+.h-preparing,
+.h-working,
+.h-blocked,
+.h-interrupted {
+  padding: 0 7px;
+  font-weight: 700;
+  color: var(--ink);
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.h-preparing,
+.h-working {
+  background: var(--live);
+}
+.h-blocked,
+.h-interrupted {
+  background: var(--trouble);
+}
+.level.l-full {
+  color: var(--ink);
+  font-weight: 700;
+  background: var(--todo);
+}
+
+/* The phase a run is in. */
+.kphase,
+.phases li.now .ph {
+  padding: 0 7px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--live);
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.k-done .kphase {
+  background: var(--finished);
+}
+.phases.finished li.now .ph {
+  background: var(--finished);
+}
+.kcard.wait .kphase,
+.phases.wait li.now .ph {
+  background: var(--you);
+}
+
+.warn.stuck {
+  padding: 8px 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--trouble);
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.progress b {
+  font-size: 19px;
+  color: var(--ink);
+}
+
+/* Columns with cards stand out from the empty ones. */
+.k-todo .kn {
+  background: var(--todo);
+}
+:is(.k-plan, .k-build, .k-review, .k-ship) .kn {
+  background: var(--live);
+}
+.k-done .kn {
+  color: var(--ink);
+  background: var(--finished);
+}
+.kcol.none .kn {
+  color: var(--text-3);
+  background: none;
+}
+
+/* The labels of an issue: GitHub's color as the ground, the board's own text color on it. */
+.klabels {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+}
+.klabel,
+.kmorelabels {
+  flex: none;
+  box-sizing: border-box;
+  padding: 0 7px;
+  font: 600 11px / 17px var(--btn-font);
+  white-space: nowrap;
+  color: var(--ink);
+}
+.klabel {
+  max-width: 100%;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: color-mix(
+    in oklab,
+    var(--label, transparent) 30%,
+    var(--card-paper)
+  );
+  border: 1.5px solid
+    color-mix(in oklab, var(--label, var(--ink)) 65%, var(--ink));
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.klabel:not(:first-child) {
+  flex-shrink: 0;
+}
+/* Out of the line, but still measured. */
+.klabel.over {
+  position: absolute;
+  visibility: hidden;
+}
+.kmorelabels {
+  padding: 1.5px 0;
+  color: var(--text-2);
+}

@@ -199,10 +199,15 @@ function runCard(
   return {
     key: `run:${run.id}`,
     column,
-    title: run.title ?? issues.find((issue) => issue.title)?.title ?? run.id,
+    title:
+      run.title ??
+      issues.find((issue) => issue.title)?.title ??
+      run.requirement_title ??
+      run.id,
     waiting,
     // A card that is not waiting lists nothing to wait for.
     waiting_items: waiting ? run.waiting.map((item) => ({ ...item })) : [],
+    labels: [],
     issues,
     run,
     spec,
@@ -231,6 +236,10 @@ function requirementCard(
     waiting,
     waiting_items:
       waiting && spec ? spec.waiting.map((item) => ({ ...item })) : [],
+    labels:
+      column === "todo"
+        ? requirement.labels.map((label) => ({ ...label }))
+        : [],
     issues: [cardIssue(requirement.number, requirement)],
     run: null,
     spec,

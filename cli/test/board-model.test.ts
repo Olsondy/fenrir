@@ -216,6 +216,8 @@ function snapshot(
     run_error: null,
     malformed_lines: 0,
     files: [".fenrir/runs/example/plan.md"],
+    requirement_title: null,
+    host_interrupted: false,
   };
 }
 
@@ -593,12 +595,12 @@ describe("board model", () => {
     const source = snapshot(events);
     const expected = [
       null,
-      { state: "waiting", model: null, effort: null },
-      { state: "working", model: "model-configured", effort: "high" },
+      { state: "preparing", model: null, effort: null },
+      { state: "preparing", model: "model-configured", effort: "high" },
       { state: "waiting", model: "model-reported", effort: "high" },
-      { state: "working", model: "model-next", effort: null },
+      { state: "preparing", model: "model-next", effort: null },
       { state: "waiting", model: "model-next", effort: null },
-      { state: "working", model: "model-next", effort: null },
+      { state: "preparing", model: "model-next", effort: null },
       { state: "waiting", model: "model-next", effort: null },
     ];
     for (const [until, host] of expected.entries()) {
@@ -638,10 +640,10 @@ describe("board model", () => {
     const source = snapshot(events);
     const expected = [
       null,
-      { state: "waiting", model: null, effort: null },
-      { state: "working", model: null, effort: "high" },
+      { state: "preparing", model: null, effort: null },
+      { state: "preparing", model: null, effort: "high" },
       { state: "waiting", model: "model-reported", effort: "high" },
-      { state: "working", model: "model-reported", effort: null },
+      { state: "preparing", model: "model-reported", effort: null },
       { state: "waiting", model: "model-reported-next", effort: null },
     ];
     for (const [until, host] of expected.entries()) {
@@ -690,7 +692,10 @@ describe("board model", () => {
       }),
     ];
     const at4 = buildRunDetail(snapshot(events), { until: 4 }).summary;
-    expect(at4).toMatchObject({ status: "active", host: { state: "working" } });
+    expect(at4).toMatchObject({
+      status: "active",
+      host: { state: "preparing" },
+    });
     const {
       host,
       status,
@@ -708,6 +713,63 @@ describe("board model", () => {
     expect(host?.usage?.cost?.amount).toBeCloseTo(0.3);
     expect(total?.input_tokens).toBe(2500);
     expect(buildRunDetail(snapshot([])).summary.host).toBeNull();
+  });
+
+  it("says what a host does before its first record, and its real state when it cannot go on", () => {
+    const cli = { source: "cli" } as const;
+    const started = event(1, {
+      ...cli,
+      type: "host.started",
+      branch: "feat/garden",
+      resumed: false,
+    });
+    const working = event(2, { ...cli, type: "host.turn_started", turn: 1 });
+    const ended = event(3, {
+      ...cli,
+      type: "host.turn_ended",
+      turn: 1,
+      status: "succeeded",
+    });
+    const state = (
+      events: RunEvent[],
+      extra: Partial<ReturnType<typeof snapshot>> = {},
+    ) => {
+      const { status, host } = buildRunDetail({
+        ...snapshot(events),
+        ...extra,
+      }).summary;
+      return [status, host?.state];
+    };
+    const gone = { host_interrupted: true };
+    expect(state([started])).toEqual(["active", "preparing"]);
+    expect(state([started, working])).toEqual(["active", "preparing"]);
+    expect(state([started, working, ended])).toEqual(["idle", "waiting"]);
+    expect(state([started, working], gone)).toEqual([
+      "waiting-user",
+      "interrupted",
+    ]);
+    const blocked = event(3, {
+      ...cli,
+      type: "host.blocked",
+      reason: "permission",
+      note: "Not permitted: pnpm test",
+    });
+    expect(state([started, working, blocked])).toEqual([
+      "waiting-user",
+      "blocked",
+    ]);
+    const closed = event(3, { ...cli, type: "host.closed", status: "stopped" });
+    expect(state([started, working, closed])).toEqual(["idle", "stopped"]);
+    // From the first record on the page looks as it always did.
+    const phase = event(3, {
+      source: "host",
+      type: "phase.marked",
+      phase: "plan",
+    });
+    expect(state([started, working, phase], gone)).toEqual([
+      "active",
+      "working",
+    ]);
   });
 
   it("limits verdicts and send-backs to replay state and retains registration order", () => {

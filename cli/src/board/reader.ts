@@ -3,6 +3,7 @@ import { basename, join, posix, relative, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { EventReader } from "../events/reader.js";
 import type { RunEvent } from "../events/schema.js";
+import { needsSupervisor, readHost, supervisorAlive } from "../host/state.js";
 import { isInside } from "../run/paths.js";
 import {
   readReplaced,
@@ -14,6 +15,7 @@ import {
 import type { RunSnapshot } from "./types.js";
 
 export const fileReadLimit = 256 * 1024;
+const titleLimit = 200;
 
 function missing(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
@@ -75,8 +77,48 @@ async function runFiles(root: string, runId: string): Promise<string[]> {
   return files.sort();
 }
 
+/** The first Markdown heading outside code, as plain text; null without one. */
+export function requirementTitle(text: string): string | null {
+  let fence: string | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (mark) {
+      if (!fence) fence = mark;
+      else if (mark.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const title = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/
+      .exec(line)?.[1]
+      ?.replace(/^requirement:\s*(.)/i, (_, first: string) =>
+        first.toUpperCase(),
+      )
+      .replace(/`|\*\*/g, "")
+      .trim();
+    if (title) return title.slice(0, titleLimit);
+  }
+  return null;
+}
+
+/** The host's record says it is at work, but nothing keeps it running. */
+async function hostInterrupted(root: string, runId: string): Promise<boolean> {
+  try {
+    const host = await readHost(root, runId);
+    return (
+      host !== null &&
+      needsSupervisor(host.state) &&
+      !(await supervisorAlive(root, runId))
+    );
+  } catch {
+    // An unreadable record says nothing about the host; the events still do.
+    return false;
+  }
+}
+
 export class RunReader {
   private events: RunEvent[] = [];
+  /** Kept once found: fenrir writes the requirement before the host starts and never again. */
+  private title: string | null = null;
   private readonly eventReader: EventReader;
   private readonly directory: string;
 
@@ -109,6 +151,13 @@ export class RunReader {
         ).replace(/\s*[\r\n]+\s*/g, " ");
       }
     }
+    try {
+      this.title ??= requirementTitle(
+        await readReplaced(join(this.directory, "requirement.md")),
+      );
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
     return {
       id: this.runId,
       project: basename(this.root),
@@ -117,6 +166,8 @@ export class RunReader {
       run,
       run_error: runError,
       files: await runFiles(this.root, this.runId),
+      requirement_title: this.title,
+      host_interrupted: await hostInterrupted(this.root, this.runId),
     };
   }
 }

@@ -6,6 +6,7 @@ import "./styles/tracking.css";
 import "./styles/run.css";
 import "./styles/messages.css";
 import "./styles/models.css";
+import "./styles/signals.css";
 
 const html = document.documentElement;
 let theme: string | null = null;

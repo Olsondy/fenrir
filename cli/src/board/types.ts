@@ -27,6 +27,10 @@ export interface RunSnapshot {
   files: string[];
   /** Project root name, for display. */
   project: string;
+  /** The first heading of the run's `requirement.md`; null without one. */
+  requirement_title: string | null;
+  /** The managed host should be at work, but its supervisor is gone. */
+  host_interrupted: boolean;
 }
 
 export type RunStatus = "waiting-user" | "active" | "failed" | "done" | "idle";
@@ -234,7 +238,18 @@ export interface Decision {
 
 /** The run's managed host as its events tell it; runs whose host is the user's session have none. */
 export interface ManagedHost {
-  state: "working" | "waiting" | "blocked" | "closed" | "stopped";
+  /**
+   * Until the first phase, task or agent, a host at work is `preparing`, and one whose supervisor
+   * is gone is `interrupted`.
+   */
+  state:
+    | "preparing"
+    | "working"
+    | "waiting"
+    | "blocked"
+    | "interrupted"
+    | "closed"
+    | "stopped";
   /** Why it is blocked, or was stopped. */
   note: string | null;
   turns: number;
@@ -264,6 +279,8 @@ export interface RunSummary {
   usage: RunUsage | null;
   /** The requirement title the host recorded (`mark --title`); null without one. */
   title: string | null;
+  /** The first heading of the requirement, until the host records a title. */
+  requirement_title: string | null;
   /** Issues the host recorded (`mark --issue`), ascending; empty without any. */
   issues: number[];
   /** Branches agents were dispatched on, in first-use order; used to find a PR. */
@@ -397,6 +414,13 @@ export interface BoardSettings {
 
 // ---------- tracking board ----------
 
+/** A label as GitHub has it. */
+export interface IssueLabel {
+  name: string;
+  /** Six hex digits; null for anything else. */
+  color: string | null;
+}
+
 /** A root issue without sub-issues, open or closed in the last 30 days. */
 export interface IssueRef {
   number: number;
@@ -404,7 +428,7 @@ export interface IssueRef {
   /** `https://github.com/...` only. */
   url: string;
   state: "open" | "closed";
-  labels: string[];
+  labels: IssueLabel[];
   updated_at: string;
   closed_at: string | null;
   /** Pull requests that close it, with their head branch (null when GitHub has none). */
@@ -428,10 +452,12 @@ export interface TrackingCard {
   /** `run:<id>`, `spec:<n>` or `issue:<n>`. */
   key: string;
   column: TrackingColumn;
-  /** The run's recorded title, else its first issue's title, else the run id. */
+  /** The run's recorded title, else its first issue's, else the requirement's, else the run id. */
   title: string;
   waiting: boolean;
   waiting_items: { id: string; title: string }[];
+  /** The labels of an issue or spec in todo; empty on every other card. */
+  labels: IssueLabel[];
   /** Issues the card stands for; a title is null when the issue is not listed. */
   issues: {
     number: number;
@@ -479,6 +505,7 @@ export interface SpecSummary {
   url: string;
   state: "open" | "closed";
   status: RunStatus;
+  labels: IssueLabel[];
   /** Leaf tickets (no sub-issues): done counts done and dropped. */
   progress: { done: number; total: number };
   /** Over leaf tickets. */
