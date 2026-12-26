@@ -15,6 +15,7 @@ import {
   setsEffort,
   setsModel,
 } from "./schema.js";
+import type { SettingsChange } from "./settings.js";
 
 export type ConfigTarget = { kind: "role"; role: string } | { kind: "host" };
 /** An absent key is left as it is; null removes it. */
@@ -51,7 +52,8 @@ export class ConfigEditError extends Error {
       | "unknownHome"
       | "modelInLaunchArgs"
       | "effortInLaunchArgs"
-      | "effortInModel",
+      | "effortInModel"
+      | "invalidSetting",
     readonly status: 404 | 409 | 422,
     message: string,
   ) {
@@ -76,9 +78,11 @@ function rewriteConfigFields(
   return document.toString();
 }
 
+type Scalar = string | number | boolean;
+
 /** One-line YAML for a scalar: plain when that reads back as the same string, quoted otherwise. */
-function scalarText(model: string): string {
-  return stringify(model, { lineWidth: 0 }).trimEnd();
+function scalarText(value: Scalar): string {
+  return stringify(value, { lineWidth: 0 }).trimEnd();
 }
 
 /** Start of the line holding `offset`. */
@@ -94,12 +98,12 @@ function lineStart(text: string, offset: number): number {
  */
 function spliceConfigField(
   text: string,
-  target: ConfigTarget,
-  key: "model" | "effort" | "home",
-  field: string | null,
+  section: string[],
+  key: string,
+  field: Scalar | null,
 ): string | null {
   const document = parseDocument(text);
-  const map = document.getIn(targetPath(target), true);
+  const map = document.getIn(section, true);
   if (!isMap(map) || map.flow) return null;
   const pair = map.items.find(
     (item) => isScalar(item.key) && item.key.value === key,
@@ -168,9 +172,18 @@ export function setConfigFields(
   let spliced: string | null = text;
   for (const key of ["model", "effort", "home"] as const) {
     if (spliced !== null && change[key] !== undefined)
-      spliced = spliceConfigField(spliced, target, key, change[key]);
+      spliced = spliceConfigField(
+        spliced,
+        targetPath(target),
+        key,
+        change[key],
+      );
   }
-  // The splice must mean exactly what the Document edit means; otherwise use the latter.
+  return checkedSplice(spliced, rewritten);
+}
+
+/** The splice must mean exactly what the Document edit means; otherwise the latter is used. */
+function checkedSplice(spliced: string | null, rewritten: string): string {
   if (spliced !== null) {
     const meaning = (yaml: string) =>
       parseDocument(yaml).toJS({ maxAliasCount: ALIAS_LIMIT });
@@ -182,6 +195,30 @@ export function setConfigFields(
     }
   }
   return rewritten;
+}
+
+/**
+ * Sets the given settings, preserving unrelated text when splicing is safe. A
+ * missing section is added at the end of the file, except `host`: without it
+ * the user's conversation is the host.
+ */
+export function setSettings(text: string, change: SettingsChange): string {
+  const document = parseDocument(text);
+  let spliced: string | null = text;
+  for (const [name, value] of Object.entries(change)) {
+    const [section = "", key = ""] = name.split(".");
+    if (!document.hasIn([section])) {
+      if (section === "host") throw missingTarget({ kind: "host" });
+      if (spliced !== null) {
+        const eol = spliced.includes("\r\n") ? "\r\n" : "\n";
+        const gap = spliced === "" || spliced.endsWith("\n") ? "" : eol;
+        spliced += `${gap}${section}:${eol}  ${key}: ${scalarText(value)}${eol}`;
+      }
+    } else if (spliced !== null)
+      spliced = spliceConfigField(spliced, [section], key, value);
+    document.setIn([section, key], value);
+  }
+  return checkedSplice(spliced, document.toString({ lineWidth: 0 }));
 }
 
 /** The validated config in `text`, or null for invalid YAML, aliases past the limit or schema errors. */
@@ -198,12 +235,17 @@ function validate(text: string): FenrirConfig | null {
   return result.success ? (result.data as FenrirConfig) : null;
 }
 
-export async function editConfig(
+interface FoundConfig {
+  path: string;
+  legacy: boolean;
+}
+type EditedConfig = FoundConfig & { revision: string; text: string };
+
+/** The valid configuration in use, unless it changed since `expectedRevision`. */
+async function openConfig(
   root: string,
-  target: ConfigTarget,
-  change: ConfigChange,
-  options: { expectedRevision: string },
-): Promise<{ path: string; legacy: boolean; revision: string; text: string }> {
+  expectedRevision: string,
+): Promise<{ found: FoundConfig; text: string; valid: FenrirConfig }> {
   let found: { path: string; legacy: boolean };
   try {
     found = await findConfig(root);
@@ -230,7 +272,7 @@ export async function editConfig(
   } catch {
     throw new ConfigEditError("configMissing", 422, "Config file is missing.");
   }
-  if (configRevision(text) !== options.expectedRevision)
+  if (configRevision(text) !== expectedRevision)
     throw new ConfigEditError(
       "configConflict",
       409,
@@ -239,6 +281,19 @@ export async function editConfig(
   const valid = validate(text);
   if (!valid)
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
+  return { found, text, valid };
+}
+
+export async function editConfig(
+  root: string,
+  target: ConfigTarget,
+  change: ConfigChange,
+  options: { expectedRevision: string },
+): Promise<EditedConfig> {
+  const { found, text, valid } = await openConfig(
+    root,
+    options.expectedRevision,
+  );
   const current =
     target.kind === "host"
       ? valid.host
@@ -339,6 +394,37 @@ export async function editConfig(
     if (error instanceof ConfigEditError) throw error;
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
   }
+  return writeConfig(found, next);
+}
+
+/** Changes settings outside roles and homes; the schema decides which values are valid. */
+export async function editSettings(
+  root: string,
+  change: SettingsChange,
+  options: { expectedRevision: string },
+): Promise<EditedConfig> {
+  const { found, text } = await openConfig(root, options.expectedRevision);
+  let next: string;
+  try {
+    next = setSettings(text, change);
+  } catch (error) {
+    if (error instanceof ConfigEditError) throw error;
+    throw new ConfigEditError("configInvalid", 422, "Invalid config.");
+  }
+  // The file was valid before, so only the new values can be at fault.
+  if (!validate(next))
+    throw new ConfigEditError(
+      "invalidSetting",
+      422,
+      `Invalid value for ${Object.keys(change).join(", ")}.`,
+    );
+  return writeConfig(found, next);
+}
+
+async function writeConfig(
+  found: FoundConfig,
+  next: string,
+): Promise<EditedConfig> {
   if (!validate(next))
     throw new ConfigEditError("configInvalid", 422, "Invalid config.");
   // Replace atomically, keeping the file's permissions. A write failure is not

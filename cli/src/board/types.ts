@@ -1,5 +1,5 @@
 import type { ActivityKind } from "../adapters/index.js";
-import type { AgentKind } from "../config/index.js";
+import type { AgentKind, SettingsChange } from "../config/index.js";
 import type {
   Phase,
   RunEvent,
@@ -370,7 +370,29 @@ export interface BoardRoleConfig {
   revision: string | null;
   roles: BoardRoleEntry[];
   host: BoardRoleEntry | null;
+  /** The rest of the configuration; only on the live board, never in a static export. */
+  settings: BoardSettings | null;
   error: string | null;
+}
+/** The configuration besides models, efforts and homes, with defaults filled in. */
+export interface BoardSettings {
+  /** What the board may change. `host.*` is absent without a `host` section. */
+  values: SettingsChange;
+  /** The settings and commands that the file does not set. */
+  defaults: string[];
+  host_launch_args: string[] | null;
+  roles: {
+    name: string;
+    kind: AgentKind;
+    /** A packet that comes with fenrir, or null for a project file. */
+    packet: string | null;
+    instructions: string | null;
+    launch_args: string[];
+    plan_partner: boolean;
+    reviewer: boolean;
+  }[];
+  agents: { kind: AgentKind; command: string; models: string[] }[];
+  skills: { name: string; source: string; fallback: string }[];
 }
 
 // ---------- tracking board ----------

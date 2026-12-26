@@ -1,7 +1,7 @@
 # ADR 0007: The board may set a role's model
 
 - Status: accepted; amended by [ADR 0011](0011-account-per-role.md) (the board may also set a role's home)
-- Date: 2026-12-11; amended 2026-12-24 (reasoning effort and the managed host, [#78](https://github.com/Olsondy/fenrir/issues/78), see [Amendment](#amendment-2026-12-24-effort-and-the-managed-host))
+- Date: 2026-12-11; amended 2026-12-24 (reasoning effort and the managed host, [#78](https://github.com/Olsondy/fenrir/issues/78), see [Amendment](#amendment-2026-12-24-effort-and-the-managed-host)); amended 2026-12-26 (six more settings, [#110](https://github.com/Olsondy/fenrir/issues/110), see [Amendment](#amendment-2026-12-26-the-settings-panel))
 - Amends: [ADR 0004](0004-lite-and-board-no-full-mode.md) ("a local, read-only view"), [ADR 0002](0002-observable-workflow-board.md) (the board serves GET only)
 
 ## Context
@@ -72,3 +72,21 @@ Alternatives considered:
 - **One set of levels for all vendors, mapped by fenrir.** Rejected: the log would name a level that the vendor did not run with.
 - **A table in fenrir of the levels each model supports.** Rejected: it goes stale with every new model.
 - **A confirmation before the managed host's model changes.** Rejected: the change is reversible. The likely extra cost of the next turn, which may have to read the conversation without its cache, is in a tooltip.
+
+## Amendment 2026-12-26: the Settings panel
+
+The user wants to read the whole configuration on the board, and to change the small settings there without knowing the file's schema. Where this section differs from the text above, this section applies.
+
+- **What the board may write in addition.** Six settings, each a bounded number or a switch: `host.max_open`, `host.max_turns`, `sub_tickets.max_parallel`, `sub_tickets.max_count`, `review.max_cycles` and `board.auto_start`. The list is in `cli/src/config/settings.ts`; a further one needs an amendment here.
+- **What stays an edit in the file.** Everything else.
+  - `launch_args` hold an agent's sandbox and permissions. `agents.<kind>.command` and `verification` are commands that get executed. If the board could write them, a flaw in the page could become command execution on the user's computer.
+  - `kind` cannot change alone, because launch arguments differ per vendor.
+- **The route.** `PATCH /api/config/settings` takes one or more of the six by name. Every request check above applies to it. The server refuses any other name, and validates the whole file with the new values before the atomic replace.
+- **Missing sections.** The board adds a missing `sub_tickets` or `board` section at the end of the file. It does not create `host`: without it the user's conversation is the host.
+- **What the live page reads.** It now also carries launch arguments, vendor commands, assignments and optional skills, all read-only. It does not carry `verification`.
+- **A static export carries none of this.** The file may be shared, so it holds no more of the configuration than before.
+
+Alternatives considered:
+
+- **A YAML editor in the page.** Rejected: it could write commands and permissions.
+- **Hide the read-only settings.** Rejected: the user would still have to open the file to see what an agent is allowed to do.

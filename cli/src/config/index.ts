@@ -10,7 +10,9 @@ export {
   type ConfigTarget,
   configRevision,
   editConfig,
+  editSettings,
   setConfigFields,
+  setSettings,
 } from "./edit.js";
 export {
   HOME_VARIABLES,
@@ -42,6 +44,13 @@ export {
   setsEffort,
   setsModel,
 } from "./schema.js";
+
+export {
+  SETTING_KEYS,
+  SETTING_RANGES,
+  type SettingKey,
+  type SettingsChange,
+} from "./settings.js";
 
 export class ConfigError extends Error {
   constructor(

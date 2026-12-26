@@ -177,3 +177,14 @@ export function StatusToken({
     </span>
   );
 }
+/** An icon whose text shows on hover and on keyboard focus. */
+export function Info({ text }: { text: string }) {
+  return (
+    <button type="button" class="rm-info" aria-label={text}>
+      ⓘ
+      <span class="rm-tip" aria-hidden="true">
+        {text}
+      </span>
+    </button>
+  );
+}

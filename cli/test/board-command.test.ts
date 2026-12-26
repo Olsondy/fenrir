@@ -218,6 +218,34 @@ describe("fenrir board --out", () => {
     expect(await listing()).not.toContainEqual(expect.stringMatching(/\.tmp$/));
   });
 
+  it("exports no launch arguments, commands or other settings", async () => {
+    const file = join(root, ".fenrir/config.yaml");
+    await mkdir(join(root, ".fenrir"), { recursive: true });
+    await writeFile(
+      file,
+      `roles:
+  worker:
+    kind: codex
+    instructions: private-packet.md
+    launch_args: [--private-arg]
+plan_partner: worker
+review: { role: worker, max_cycles: 1 }
+host: { kind: claude, launch_args: [--private-host-arg] }
+verification: { test: private-check }
+agents: { codex: { command: private-codex } }
+skills:
+  optional: [{ name: private-skill, source: private, fallback: private }]
+`,
+    );
+    const { path } = await write({ out: "board.html" });
+    const html = await readFile(path, "utf8");
+    const config = embedded(html).overview.roles_config;
+    expect(config.status).toBe("ok");
+    expect(config.roles.map((role) => role.name)).toEqual(["worker"]);
+    expect(config.settings).toBeNull();
+    expect(html).not.toMatch(/private-(packet|arg|host-arg|check|codex|skill)/);
+  });
+
   it("embeds the live sub-ticket lists without GitHub", async () => {
     await appendEvent(root, "r1", {
       source: "host",

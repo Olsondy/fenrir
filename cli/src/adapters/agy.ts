@@ -51,6 +51,14 @@ function agyCounts(raw: RecordValue): TokenUsage {
   });
 }
 
+/** A denied call ends the attempt without a final message, so the agent must not try. */
+const limits = `## Limits of this session
+
+- You cannot run shell commands.
+- You cannot read files outside your worktree.
+
+A call that needs either is denied and ends this session without a result. This applies even where other instructions ask for it. Use your file reading tools inside the worktree, and say in your final message what you could not check.`;
+
 export function createAgyAdapter(command = "agy"): Adapter {
   function build(
     prompt: string,
@@ -88,6 +96,7 @@ export function createAgyAdapter(command = "agy"): Adapter {
   const adapter: Adapter = {
     kind: "agy",
     command,
+    limits,
     testedVersionRange: "=1.5.15 || =1.5.18 || =1.5.23",
     buildCommand: build,
     buildResume(sessionId, prompt, opts) {

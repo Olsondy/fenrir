@@ -42,6 +42,7 @@ const config: BoardRoleConfig = {
   revision: "b".repeat(64),
   roles: [entry({ model: "model-b" })],
   host: null,
+  settings: null,
   error: null,
 };
 const doc = (content: string | null) => ({

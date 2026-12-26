@@ -273,7 +273,10 @@ Read-only git for headless reviewers, per vendor:
 
 - **codex:** `--sandbox read-only` in the role's `launch_args` lets it run git.
 - **agy:** headless mode denies shell commands, and no setting tried has granted
-  them, so use `--attach-diff`.
+  them, so use `--attach-diff`. It also denies reading files outside the worktree,
+  such as those under `.fenrir/runs/`: put what the agent needs from there into the
+  prompt as text. A denied call ends the attempt without a result, so dispatch adds
+  both limits to every prompt for agy, also on resume.
 - **claude:** grant tools in its `launch_args` as its documentation describes,
   or use `--attach-diff`.
 
@@ -968,9 +971,13 @@ each running agent is doing.
   `fenrir task set`; the conversation between the host and the user is not
   recorded.
 
-**Models.** The Models button in the header of the home page and of a run page
-opens a panel with the managed host, when one is configured, and every role.
-Each has a model and a reasoning effort.
+**Settings.** The Settings button in the header of the home page and of a run page
+opens a panel with two tabs, Models and Configuration. A choice in either saves
+at once to the configuration file in use. Comments and every other key are kept.
+The file belongs to the project, so the choice applies to all its runs.
+
+**Models** has the managed host, when one is configured, and every role, each with
+a model and a reasoning effort.
 - **Changing a model.** Clicking a model opens a menu: the candidates from
   `agents.<kind>.models`, the models the vendor's CLI lists (only `agy models`
   does), the models this project's runs used, the default, and a field for any
@@ -984,30 +991,56 @@ Each has a model and a reasoning effort.
   [homes](#homes-an-account-per-role) on this computer has a row with their names
   and the default account. Agents already started stay in their home; new ones
   use the choice. The managed host has no such row.
-- **What a choice writes.** A choice saves at once, and writes only `model`,
-  `effort` and `home` of that role, or `model` and `effort` of `host`, in the
-  configuration file in use. Comments
-  and every other key are kept. The file belongs to the project, so the choice
-  applies to all its runs.
+- **What a choice writes.** Only `model`, `effort` and `home` of that role, or
+  `model` and `effort` of `host`.
 - **When it applies.** A role uses it from its next dispatch or resume, the
   managed host from its next turn. A running step is not affected.
 - **Read-only cases.** A model or an effort set in `launch_args` is shown
-  locked, each on its own. A hand edit of the file shows up on open pages;
-  saving over it is refused and the page reloads the file.
+  locked, each on its own.
 
-This is the only change the board makes ([ADR 0007](decisions/0007-board-role-model-config.md),
+**Configuration** shows the rest of the configuration, with a mark on the values
+that the file does not set. These can be changed:
+
+| Setting | Values | Applies |
+| --- | --- | --- |
+| `host.max_open` | 1–10 | at the next `fenrir host start` |
+| `host.max_turns` | 1–500 | at the next `host start` or `host resume` |
+| `sub_tickets.max_parallel` | 1–10 | at the next dispatch |
+| `sub_tickets.max_count` | 1–20 | at the next new sub-ticket |
+| `review.max_cycles` | 1–2 | when the host next reads the configuration |
+| `board.auto_start` | on, off | at the next automatic start |
+
+- **Missing sections.** A missing `sub_tickets` or `board` section is
+  added to the file. A missing `host` section is not, and its settings are not
+  shown: without it your conversation is the host.
+- **Read-only.** Vendors, role instructions, launch arguments, commands, model
+  candidates and optional skills change only in the file, because they decide
+  what is executed and with which permissions. `verification` is not shown.
+
+A hand edit of the file shows up on open pages; saving over it is refused and the
+page reloads the file. When the file is missing or invalid, the panel shows the
+reason and nothing can be changed.
+
+These are the only changes the board makes ([ADR 0007](decisions/0007-board-role-model-config.md),
 [ADR 0011](decisions/0011-account-per-role.md)).
-It never dispatches, and writes no run state. The write is
-`PATCH /api/config/roles/<role>` or `PATCH /api/config/host` with a JSON body
-`{ "model"?: string | null, "effort"?: string | null, "home"?: string | null, "revision": string }`,
-with at least one of the first three (`home` only for a role), and must carry:
+It never dispatches, and writes no run state. The writes are:
+
+| Route | JSON body, besides `"revision": string` |
+| --- | --- |
+| `PATCH /api/config/roles/<role>` | `"model"`, `"effort"`, `"home"`: string or null |
+| `PATCH /api/config/host` | `"model"`, `"effort"`: string or null |
+| `PATCH /api/config/settings` | the settings above by name, such as `"host.max_turns": 40` |
+
+Each needs at least one field. Another field is refused with 400, a value out of
+range with 422. A request must carry:
 - the page's origin;
 - the token the server embeds in the page it serves (a new one per start);
 - the revision (sha256) of the file the page last read: 409 when the file
   changed since.
 
 Every other request method is refused with 405. A static export
-(`--out`, below) has no token and shows models and efforts read-only.
+(`--out`, below) has no token, shows models and efforts read-only and contains
+nothing of the Configuration tab.
 
 - Graph: one lane per owner (`user` and `host` first, then roles in order of
   first registration, each with the agent kind it ran), one column per
@@ -1037,8 +1070,8 @@ Every other request method is refused with 405. A static export
   second and pushes changes to the page over Server-Sent Events. A line still
   being written is picked up once complete; unreadable lines are counted and
   shown as a warning.
-- One write only: the board never writes run state, never takes the state
-  lock, and never dispatches. Apart from the two `PATCH` routes above, only `GET`
+- Configuration only: the board never writes run state, never takes the state
+  lock, and never dispatches. Apart from the three `PATCH` routes above, only `GET`
   and `HEAD` are accepted.
 - Vendor CLIs: when a role uses agy, the live board runs `agy models` in the
   background, once, and again when the configured command changes. If it fails,

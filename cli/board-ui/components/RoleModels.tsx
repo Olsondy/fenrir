@@ -11,67 +11,9 @@ import {
   menuGroups,
   modelChange,
   parseModelInput,
-  pickShown,
-  readWriteToken,
-  revisionChain,
-  rowsForNewFile,
-  saveConfig,
+  type RowState,
 } from "../lib/role-models.js";
-import { Icon } from "./common.js";
-
-/** Read once: the live server embeds it; a static snapshot has none and stays read-only. */
-const writeToken =
-  typeof document === "undefined" ? null : readWriteToken(document);
-
-/** How long the saved check stays on a row. */
-const SAVED_MS = 2000;
-
-/** The row key of the managed host. No role has an empty name. */
-const HOST = "";
-
-/** A copy of `rows` without `key`. */
-function without<T>(rows: Record<string, T>, key: string): Record<string, T> {
-  const { [key]: _, ...rest } = rows;
-  return rest;
-}
-
-type RowState =
-  | { phase: "saving" }
-  | { phase: "saved" }
-  | { phase: "conflict" }
-  | { phase: "error"; wanted: ConfigChange; message: string };
-
-/** Opens the panel; goes first in the header tools. */
-export function ModelsButton({ onOpen }: { onOpen: () => void }) {
-  const t = useT();
-  return (
-    <button
-      type="button"
-      class="tool"
-      aria-haspopup="dialog"
-      onClick={(event) => {
-        // Safari does not focus a clicked button; the panel returns focus here.
-        event.currentTarget.focus();
-        onOpen();
-      }}
-    >
-      <Icon name="sliders" />
-      {t("roleModels.title")}
-    </button>
-  );
-}
-
-/** An icon whose text shows on hover and on keyboard focus. */
-function Info({ text }: { text: string }) {
-  return (
-    <button type="button" class="rm-info" aria-label={text}>
-      ⓘ
-      <span class="rm-tip" aria-hidden="true">
-        {text}
-      </span>
-    </button>
-  );
-}
+import { Info } from "./common.js";
 
 /** The menu under a model: configured, listed and used models, the default and free text. */
 function ModelMenu({
@@ -167,7 +109,7 @@ function Row({
   name: string;
   /** Null when the group's heading already names the row. */
   heading: ComponentChildren;
-  state: RowState | undefined;
+  state: RowState<ConfigChange> | undefined;
   editable: boolean;
   open: boolean;
   onToggle: () => void;
@@ -330,184 +272,75 @@ function Row({
   );
 }
 
-/**
- * The panel with the model and effort of the managed host and every role, and
- * the account of a role whose vendor has homes on this computer; editable on the live board. It stays mounted while closed, so that a save
- * that fails after closing is still shown when it opens again.
- */
+/** The model and effort of the managed host and every role, and a role's account. */
 export function RoleModels({
   config,
-  open: shownPanel,
-  onClose,
+  host,
+  roles,
+  editable,
+  menu,
+  setMenu,
+  onSave,
 }: {
   config: BoardRoleConfig;
-  open: boolean;
-  onClose: () => void;
+  /** What the host's row and the roles' rows show about their last save. */
+  host: RowState<ConfigChange> | undefined;
+  roles: Record<string, RowState<ConfigChange>>;
+  editable: boolean;
+  /** The row whose model menu is open. */
+  menu: string | null;
+  setMenu: (row: string | null) => void;
+  onSave: (target: { role: string } | "host", change: ConfigChange) => void;
 }) {
-  const t = useT(),
-    [latest, setLatest] = useState<BoardRoleConfig | null>(null),
-    [rows, setRows] = useState<Record<string, RowState>>({}),
-    [menu, setMenu] = useState<string | null>(null),
-    dialog = useRef<HTMLDivElement>(null),
-    queue = useRef<Promise<void>>(Promise.resolve()),
-    [revisions] = useState(revisionChain),
-    shown = pickShown(config, latest);
-  // A newer file from the server replaces whatever this page last saved.
-  // It also clears errors and conflicts, which were about the file before it.
-  useEffect(() => {
-    setLatest(null);
-    setRows(rowsForNewFile);
-  }, [config.revision]);
-  useEffect(() => {
-    if (menu === null) return;
-    const close = () => setMenu(null);
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
-  }, [menu]);
-  useEffect(() => {
-    if (!shownPanel) return;
-    const opener = document.activeElement;
-    dialog.current?.focus();
-    return () => {
-      setMenu(null);
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  }, [shownPanel]);
-  if (!shownPanel) return null;
-
-  const setRow = (key: string, state: RowState) =>
-    setRows((all) => ({ ...without(all, key), [key]: state }));
-  const save = (key: string, change: ConfigChange | null) => {
-    const seen = shown.revision,
-      token = writeToken;
-    if (!change || !token || !seen || rows[key]?.phase === "saving") return;
-    setRow(key, { phase: "saving" });
-    // One at a time: each save changes the revision that the next one must name.
-    queue.current = queue.current.then(async () => {
-      const revision = revisions.current(seen),
-        result = await saveConfig(
-          key === HOST ? "host" : { role: key },
-          change,
-          revision,
-          token,
-        );
-      // Success and conflict both carry the file as it is now.
-      if (result.config) {
-        setLatest(result.config);
-        if (result.config.revision)
-          revisions.now(
-            result.config.revision,
-            result.ok ? revision : undefined,
-          );
-      }
-      if (result.ok) {
-        setRow(key, { phase: "saved" });
-        setTimeout(
-          () =>
-            setRows((all) =>
-              all[key]?.phase === "saved" ? without(all, key) : all,
-            ),
-          SAVED_MS,
-        );
-      } else if (result.status === 409) {
-        setRow(key, { phase: "conflict" });
-      } else {
-        setRow(key, {
-          phase: "error",
-          wanted: change,
-          message: result.message,
-        });
-      }
-    });
+  const t = useT();
+  const row = (target: { role: string } | "host", entry: BoardRoleEntry) => {
+    // No role has an empty name.
+    const key = target === "host" ? "" : target.role;
+    return (
+      <Row
+        key={key}
+        entry={entry}
+        name={target === "host" ? t("owner.host") : entry.name}
+        heading={
+          target === "host" ? null : (
+            <>
+              <b>{entry.name}</b>
+              <span class="vendor">{entry.kind}</span>
+            </>
+          )
+        }
+        state={target === "host" ? host : roles[target.role]}
+        editable={editable}
+        open={menu === key}
+        onToggle={() => setMenu(menu === key ? null : key)}
+        onSave={(change) => {
+          if (change) onSave(target, change);
+        }}
+      />
+    );
   };
-  const row = (key: string, entry: BoardRoleEntry) => (
-    <Row
-      key={key}
-      entry={entry}
-      name={key === HOST ? t("owner.host") : entry.name}
-      heading={
-        key === HOST ? null : (
-          <>
-            <b>{entry.name}</b>
-            <span class="vendor">{entry.kind}</span>
-          </>
-        )
-      }
-      state={rows[key]}
-      editable={writeToken !== null}
-      open={menu === key}
-      onToggle={() => setMenu(menu === key ? null : key)}
-      onSave={(change) => save(key, change)}
-    />
-  );
   return (
-    <div
-      class="sheet-wrap open"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="rm-title"
-      tabIndex={-1}
-      ref={dialog}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        // An open menu closes first, also when the focus has moved out of it.
-        if (menu !== null) setMenu(null);
-        else onClose();
-      }}
-    >
-      <div class="sheet rm-sheet">
-        <div class="rm-head">
-          <h2 id="rm-title">{t("roleModels.title")}</h2>
-          <Info
-            text={t("roleModels.scope", {
-              file: shown.path ?? ".fenrir/config.yaml",
-            })}
-          />
-          <button
-            type="button"
-            class="x"
-            aria-label={t("roleModels.close")}
-            onClick={onClose}
-          >
-            ×
-          </button>
+    <>
+      {config.host && (
+        <section aria-labelledby="rm-host">
+          <div class="rm-section">
+            <h3 id="rm-host">{t("owner.host")}</h3>
+            <span class="vendor">{config.host.kind}</span>
+            <Info text={t("roleModels.hostCost")} />
+            <span class="rm-when">{t("roleModels.whenHost")}</span>
+          </div>
+          <ul class="rm-list">{row("host", config.host)}</ul>
+        </section>
+      )}
+      <section aria-labelledby="rm-roles">
+        <div class="rm-section">
+          <h3 id="rm-roles">{t("roleModels.roles")}</h3>
+          <span class="rm-when">{t("roleModels.whenRole")}</span>
         </div>
-        {shown.status !== "ok" ? (
-          <p class="rm-empty" title={shown.error ?? undefined}>
-            {t(
-              shown.status === "missing"
-                ? "roleModels.missing"
-                : "roleModels.invalid",
-            )}
-          </p>
-        ) : (
-          <>
-            {shown.host && (
-              <section aria-labelledby="rm-host">
-                <div class="rm-section">
-                  <h3 id="rm-host">{t("owner.host")}</h3>
-                  <span class="vendor">{shown.host.kind}</span>
-                  <Info text={t("roleModels.hostCost")} />
-                  <span class="rm-when">{t("roleModels.whenHost")}</span>
-                </div>
-                <ul class="rm-list">{row(HOST, shown.host)}</ul>
-              </section>
-            )}
-            <section aria-labelledby="rm-roles">
-              <div class="rm-section">
-                <h3 id="rm-roles">{t("roleModels.roles")}</h3>
-                <span class="rm-when">{t("roleModels.whenRole")}</span>
-              </div>
-              <ul class="rm-list">
-                {shown.roles.map((entry) => row(entry.name, entry))}
-              </ul>
-            </section>
-          </>
-        )}
-      </div>
-    </div>
+        <ul class="rm-list">
+          {config.roles.map((entry) => row({ role: entry.name }, entry))}
+        </ul>
+      </section>
+    </>
   );
 }

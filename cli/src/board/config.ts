@@ -1,8 +1,15 @@
 import { relative } from "node:path";
 import { parseDocument } from "yaml";
+import type { z } from "zod";
 import { type Homes, homeNames, loadHomes } from "../config/homes.js";
-import { type AgentKind, configRevision, findConfig } from "../config/index.js";
 import {
+  type AgentKind,
+  configRevision,
+  findConfig,
+  type SettingsChange,
+} from "../config/index.js";
+import {
+  agentKindSchema,
   configSchema,
   configuredEffort,
   configuredModel,
@@ -14,7 +21,12 @@ import {
 } from "../config/schema.js";
 import type { RunEvent } from "../events/schema.js";
 import { readReplaced } from "../run/store.js";
-import type { AgentLane, BoardRoleConfig, BoardRoleEntry } from "./types.js";
+import type {
+  AgentLane,
+  BoardRoleConfig,
+  BoardRoleEntry,
+  BoardSettings,
+} from "./types.js";
 
 /** Models each vendor's attempts and host turns ran with, newest first, without repeats. */
 export function usedModels(
@@ -48,6 +60,62 @@ export function usedModels(
   return used;
 }
 
+/** The first problem with the field it is about, as `review.max_cycles: ...`. */
+function issueText(
+  issue: { path: PropertyKey[]; message: string } | undefined,
+): string {
+  if (!issue) return "Invalid config.";
+  const path = issue.path.map(String).join(".");
+  return path ? `${path}: ${issue.message}` : issue.message;
+}
+
+function has(input: unknown, path: string[]): boolean {
+  let value = input;
+  for (const key of path) {
+    if (value === null || typeof value !== "object") return false;
+    if (!Object.hasOwn(value, key)) return false;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return true;
+}
+
+/** `input` is the file as written, which tells a set value from a default. */
+function settingsOf(
+  config: z.infer<typeof configSchema>,
+  input: unknown,
+): BoardSettings {
+  const { host, sub_tickets, review, board, agents } = config;
+  const values: SettingsChange = {
+    ...(host
+      ? { "host.max_open": host.max_open, "host.max_turns": host.max_turns }
+      : {}),
+    "sub_tickets.max_parallel": sub_tickets.max_parallel,
+    "sub_tickets.max_count": sub_tickets.max_count,
+    "review.max_cycles": review.max_cycles,
+    "board.auto_start": board.auto_start,
+  };
+  const kinds = agentKindSchema.options;
+  return {
+    values,
+    defaults: [
+      ...Object.keys(values),
+      ...kinds.map((kind) => `agents.${kind}.command`),
+    ].filter((key) => !has(input, key.split("."))),
+    host_launch_args: host ? host.launch_args : null,
+    roles: Object.entries(config.roles).map(([name, role]) => ({
+      name,
+      kind: role.kind,
+      packet: role.packet ?? null,
+      instructions: role.instructions ?? null,
+      launch_args: role.launch_args,
+      plan_partner: config.plan_partner === name,
+      reviewer: review.role === name,
+    })),
+    agents: kinds.map((kind) => ({ kind, ...agents[kind] })),
+    skills: config.skills.optional,
+  };
+}
+
 export async function readRoleConfig(
   root: string,
   usedModels: ReadonlyMap<AgentKind, readonly string[]>,
@@ -55,6 +123,7 @@ export async function readRoleConfig(
     kind: AgentKind,
     command: string,
   ) => readonly string[] = () => [],
+  withSettings = false,
 ): Promise<BoardRoleConfig> {
   let found: { path: string; legacy: boolean };
   try {
@@ -70,6 +139,7 @@ export async function readRoleConfig(
         revision: null,
         roles: [],
         host: null,
+        settings: null,
         error: "Both config files exist.",
       };
     return {
@@ -79,6 +149,7 @@ export async function readRoleConfig(
       revision: null,
       roles: [],
       host: null,
+      settings: null,
       error: null,
     };
   }
@@ -93,6 +164,7 @@ export async function readRoleConfig(
       revision: null,
       roles: [],
       host: null,
+      settings: null,
       error: error instanceof Error ? error.message : "Cannot read config.",
     };
   }
@@ -105,6 +177,7 @@ export async function readRoleConfig(
       revision: configRevision(text),
       roles: [],
       host: null,
+      settings: null,
       error: "Invalid YAML config.",
     };
   let input: unknown;
@@ -123,7 +196,8 @@ export async function readRoleConfig(
       revision: configRevision(text),
       roles: [],
       host: null,
-      error: parsed.error.issues[0]?.message ?? "Invalid config.",
+      settings: null,
+      error: issueText(parsed.error.issues[0]),
     };
   // Invalid local homes must never prevent the project board from loading.
   let homes: Homes;
@@ -187,6 +261,7 @@ export async function readRoleConfig(
       entry(name, role),
     ),
     host: parsed.data.host ? entry("host", parsed.data.host, true) : null,
+    settings: withSettings ? settingsOf(parsed.data, input) : null,
     error: null,
   };
 }

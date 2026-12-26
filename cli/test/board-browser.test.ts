@@ -1,6 +1,6 @@
 import { ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +31,7 @@ import type {
   TrackingCard,
   TrackingColumn,
 } from "../src/board/types.js";
+import { formatEvent } from "../src/events/log.js";
 import { createRepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
@@ -559,6 +560,7 @@ const board = (...cards: TrackingCard[]): BoardOverview => {
       revision: null,
       roles: [],
       host: null,
+      settings: null,
       error: null,
     },
   };
@@ -685,6 +687,97 @@ describe.skipIf(!browser)("board page in a browser", () => {
       expect(await hash()).toBe("#run=garden");
     } finally {
       await tab.send("Page.navigate", { url: "about:blank" });
+      await server.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 20 });
+      await template.dispose();
+    }
+  });
+
+  it("reads and changes the configuration from the home page and a run page", async () => {
+    const template = await createRepoTemplate({ files: {} });
+    const root = await template.copy("fenrir-board-settings");
+    const file = join(root, ".fenrir/config.yaml");
+    await mkdir(join(root, ".fenrir/runs/garden"), { recursive: true });
+    await writeFile(
+      join(root, ".fenrir/runs/garden/events.jsonl"),
+      formatEvent("garden", {
+        source: "host",
+        type: "phase.marked",
+        phase: "build",
+      }),
+    );
+    await writeFile(
+      file,
+      `roles:
+  worker:
+    kind: codex
+    packet: worker
+    launch_args: [--sandbox, workspace-write]
+plan_partner: worker
+review: { role: worker, max_cycles: 1 }
+host:
+  kind: claude
+  launch_args: [--allowedTools, "Read,Bash(git:*),${"Bash(example:*),".repeat(6)}Edit"]
+`,
+    );
+    const server = await startBoardServer({
+      root,
+      port: 0,
+      tracker: null,
+      listModels: null,
+    });
+    const saved = async (text: string) =>
+      vi.waitFor(
+        async () => expect(await readFile(file, "utf8")).toContain(text),
+        {
+          timeout: within(0.3),
+          interval: within(0.002),
+        },
+      );
+    const settings = `document.querySelector(".top .tools .tool")`;
+    try {
+      for (const page of ["", "#run=garden"]) {
+        await tab.visit("about:blank");
+        await tab.visit(`${server.url}${page}`);
+        await tab.until(settings);
+        await tab.run(`${settings}.click()`);
+        // Models first: changing a model takes no more clicks than before.
+        await tab.until(`document.querySelector(".rm-pick")`);
+        await tab.run(`document.getElementById("st-tab-config").click()`);
+        await tab.until(`document.querySelector(".st-fold")`);
+        const text = await tab.run<string>(
+          `document.querySelector(".rm-sheet").textContent`,
+        );
+        expect(text).toContain("--sandbox");
+        expect(text).toContain("Bash(git:*),");
+      }
+      expect(
+        await tab.run<number>(
+          `(() => { const s = document.querySelector(".rm-sheet"); return s.scrollWidth - s.clientWidth; })()`,
+        ),
+      ).toBe(0);
+      await tab.run(
+        `document.querySelector('[aria-labelledby="st-host"] .rm-seg button:nth-child(3)').click()`,
+      );
+      await saved("max_open: 3");
+      const field = `document.querySelector('[aria-labelledby="st-host"] .st-num')`;
+      const type = (value: string) =>
+        tab.run(
+          `(() => { const f = ${field}; f.focus(); f.value = "${value}"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+        );
+      await type("900");
+      await tab.key("Enter");
+      await tab.until(`${field}.getAttribute("aria-invalid") === "true"`);
+      // The first Esc takes the text back, the panel stays open.
+      await tab.key("Escape");
+      await tab.until(`${field}?.value === "30"`);
+      await type("45");
+      await tab.key("Enter");
+      await saved("max_turns: 45");
+      await tab.key("Escape");
+      await tab.until(`!document.querySelector(".rm-sheet")`);
+    } finally {
+      await tab.visit("about:blank");
       await server.close();
       await rm(root, { recursive: true, force: true, maxRetries: 20 });
       await template.dispose();

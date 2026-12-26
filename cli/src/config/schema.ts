@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { type NumberSetting, SETTING_RANGES } from "./settings.js";
+
+const rangeOf = (key: NumberSetting) =>
+  z.number().int().min(SETTING_RANGES[key].min).max(SETTING_RANGES[key].max);
 
 export const homeNameSchema = z
   .string()
@@ -260,9 +264,9 @@ const hostSchema = z
     /** The host's permissions; fenrir adds none. */
     launch_args: z.array(z.string()),
     /** Turns before fenrir stops and asks; `fenrir host resume` allows as many again. */
-    max_turns: z.number().int().min(1).max(500).default(30),
+    max_turns: rangeOf("host.max_turns").default(30),
     /** Managed hosts that may stay open at the same time. */
-    max_open: z.number().int().min(1).max(10).default(1),
+    max_open: rangeOf("host.max_open").default(1),
   })
   .superRefine((host, context) => {
     if (bypassesPermissions(host.launch_args)) {
@@ -313,8 +317,8 @@ export const configSchema = z
     host: hostSchema.optional(),
     sub_tickets: z
       .strictObject({
-        max_parallel: z.number().int().min(1).max(10).default(2),
-        max_count: z.number().int().min(1).max(20).default(4),
+        max_parallel: rangeOf("sub_tickets.max_parallel").default(2),
+        max_count: rangeOf("sub_tickets.max_count").default(4),
       })
       .prefault({}),
     board: z
