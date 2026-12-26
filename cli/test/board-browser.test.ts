@@ -737,7 +737,7 @@ host:
           interval: within(0.002),
         },
       );
-    const settings = `document.querySelector(".top .tools .tool")`;
+    const settings = `document.querySelector(".top .tools [aria-haspopup=dialog]")`;
     try {
       for (const page of ["", "#run=garden"]) {
         await tab.visit("about:blank");
@@ -1081,7 +1081,9 @@ host:
     ).toSatisfy((all: [string, number][]) =>
       all.every(([, over]) => over <= 0),
     );
-    expect(await tab.texts(".khost")).toEqual(["Host waitingEst. cost $2.40"]);
+    expect(await tab.texts(".khost")).toEqual([
+      "Fenrir waitingEst. cost $2.40",
+    ]);
     const line = await tab.rect(".khost"),
       cost = await tab.rect(".kcost");
     expect(Math.abs(line.right - cost.right)).toBeLessThan(1);
@@ -1094,7 +1096,7 @@ host:
         }),
       ),
     );
-    expect(await tab.texts(".khost")).toEqual(["Host waiting"]);
+    expect(await tab.texts(".khost")).toEqual(["Fenrir waiting"]);
   });
 
   it.each([
@@ -1169,7 +1171,7 @@ host:
     ).toEqual([["#10", "https://github.com/example/garden/issues/10"]]);
     expect(await tab.texts(".top h1 .rt-issue")).toEqual(["Plan the garden"]);
     expect(await tab.texts(".run-facts > span")).toEqual([
-      "Host waiting",
+      "Fenrir waiting",
       "Tokens in 600k",
       "out 16k",
       "Cost $3.40",

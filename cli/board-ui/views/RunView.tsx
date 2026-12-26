@@ -242,7 +242,9 @@ export function RunView({
         <header class="panel top">
           <div class="top-row">
             <BackLink />
-            <Tools lead={<SettingsButton onOpen={openSettings} />} />
+            <Tools>
+              <SettingsButton onOpen={openSettings} />
+            </Tools>
           </div>
           <div class="top-row hero-row">
             <IssueNumbers
