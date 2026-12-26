@@ -143,6 +143,21 @@ class Tab {
       this.#open.clear();
     });
   }
+  /** A browser on a busy machine can refuse the first connection. */
+  static async #connect(address: string): Promise<WebSocket> {
+    const deadline = Date.now() + within(0.3);
+    for (;;) {
+      const socket = new WebSocket(address);
+      const opened = await new Promise<boolean>((resolve) => {
+        socket.addEventListener("open", () => resolve(true), { once: true });
+        socket.addEventListener("error", () => resolve(false), { once: true });
+      });
+      if (opened) return socket;
+      if (Date.now() > deadline)
+        throw new Error(`The browser refuses connections at ${address}`);
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
   static async start(browser: string): Promise<Tab> {
     const directory = await mkdtemp(join(tmpdir(), "fenrir-board-page-"));
     // The mock above is for the opener; this one has to start.
@@ -170,7 +185,8 @@ class Tab {
       let output = "";
       child.stderr.on("data", (chunk: Buffer) => {
         output += chunk.toString();
-        const found = /DevTools listening on (ws:\S+)/.exec(output)?.[1];
+        // Up to the end of the line: a chunk can stop in the middle of the address.
+        const found = /DevTools listening on (ws:\S+)\s/.exec(output)?.[1];
         if (found) resolve(found);
       });
       child.once("error", reject);
@@ -178,10 +194,10 @@ class Tab {
         reject(new Error(`The browser ended with ${code}: ${output}`)),
       );
     });
-    const socket = new WebSocket(address);
-    await new Promise((resolve, reject) => {
-      socket.addEventListener("open", resolve, { once: true });
-      socket.addEventListener("error", reject, { once: true });
+    const socket = await Tab.#connect(address).catch((error) => {
+      // Nobody else knows this browser yet; without a tab it would run on.
+      child.kill();
+      throw error;
     });
     const tab = new Tab(child, socket, directory);
     const { targetId } = await tab.send<{ targetId: string }>(

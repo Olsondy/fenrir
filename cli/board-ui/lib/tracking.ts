@@ -128,6 +128,14 @@ export function subLines(
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, maxLines);
 }
+/** Role, agent and model; "codex/example" next to "codex" says it twice and pushes the model out. */
+export function subWorker(lane: RunLaneSummary): string {
+  const prefix = `${lane.kind}/`,
+    model = lane.model?.startsWith(prefix)
+      ? lane.model.slice(prefix.length)
+      : lane.model;
+  return [lane.role, lane.kind, model].filter(Boolean).join(" · ");
+}
 /** Number and title, then the status and what it waits for or who works on it. */
 export function describeSub(
   subs: SubTicketSummary[],

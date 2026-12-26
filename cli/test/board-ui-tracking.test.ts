@@ -15,6 +15,7 @@ import {
   subStrip,
   subTarget,
   subTitle,
+  subWorker,
   waitingKey,
 } from "../board-ui/lib/tracking.js";
 import type {
@@ -284,6 +285,18 @@ describe("sub-tickets on a card", () => {
       head: "3 Garden part 3: bed 3",
       detail: "Planned · waits for 1 (failed), 2",
     });
+  });
+  it("names the worker without repeating the agent in the model", () => {
+    expect(
+      ["codex/example-model", "example-model", "other/example-model", null].map(
+        (model) => subWorker(lane({ model })),
+      ),
+    ).toEqual([
+      "worker · codex · example-model",
+      "worker · codex · example-model",
+      "worker · codex · other/example-model",
+      "worker · codex",
+    ]);
   });
   it("opens in the run, else in the spec, with the id encoded", () => {
     const run = { id: "garden" } as TrackingCard["run"],

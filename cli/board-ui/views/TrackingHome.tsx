@@ -27,6 +27,7 @@ import {
   subTarget,
   subTitle,
   subWaitsFor,
+  subWorker,
   waitingKey,
 } from "../lib/tracking.js";
 
@@ -179,11 +180,7 @@ function SubTickets({
                 </span>
                 {lane &&
                   (sub.status === "running" || sub.status === "rework") && (
-                    <span class="kw">
-                      {[lane.role, lane.kind, lane.model]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
+                    <span class="kw">{subWorker(lane)}</span>
                   )}
               </a>
             );
