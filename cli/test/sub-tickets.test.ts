@@ -97,6 +97,7 @@ describe("sub-ticket tasks and slots", () => {
       checks_reported: null,
       reminders: 0,
       denied: [],
+      board: null,
       message: "",
       reason: null,
       note: null,

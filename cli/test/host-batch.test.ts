@@ -44,6 +44,7 @@ describe("batch sign-off rules", () => {
       checks_reported: null,
       reminders: 0,
       denied: [],
+      board: null,
       message: "",
       reason: null,
       note: null,

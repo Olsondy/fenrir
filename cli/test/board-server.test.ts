@@ -1181,7 +1181,9 @@ describe("board specs", () => {
       .mockImplementation(fakeTracker().poll);
     await start();
     const seen = await events("/api/events?run=r1", (name) => name === "run");
-    const overview = JSON.parse(seen[0]?.data ?? "{}");
+    const overview = JSON.parse(
+      seen.find((event) => event.name === "overview")?.data ?? "{}",
+    );
     expect(overview.runs.map((r: { id: string }) => r.id)).toEqual(["r1"]);
     expect(overview.specs).toEqual([]);
     await sleep(within(0.001));
@@ -1975,7 +1977,7 @@ describe("board server", () => {
   it("pushes overview and run updates over SSE when the log changes", async () => {
     await start();
     const first = await events("/api/events?run=r1", (name) => name === "run");
-    expect(first.map((e) => e.name)).toEqual(["overview", "run"]);
+    expect(first.map((e) => e.name)).toEqual(["board", "overview", "run"]);
     const update = events(
       "/api/events?run=r1",
       (name, data) => name === "run" && data.includes('"status":"done"'),

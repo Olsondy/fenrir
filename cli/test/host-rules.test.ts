@@ -60,6 +60,7 @@ function host(extra: Partial<HostRecord> = {}): HostRecord {
     checks_reported: null,
     reminders: 0,
     denied: [],
+    board: null,
     message: "",
     reason: null,
     note: null,

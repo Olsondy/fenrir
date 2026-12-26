@@ -22,7 +22,7 @@ fenrir host start --run <id> --branch <feature-branch> --prompt-file <file> --le
 
 `--after-run` gives the host the summary of a finished run it builds on.
 
-`host start` and `host resume` also start the project's board when none runs. Pass the `Board:` line of their output on to the user, or the line that says why it did not start; a board that did not start is no reason to stop. `fenrir board --stop` ends the board; run it only when the user asks.
+Once the run has its first task, fenrir starts the project's board when none runs and opens it in the browser; do not wait for it. Pass on what `host start` and `host resume` print about the board. If they had no address, pass on `board` from the first event of `host wait`: the address, or why the board did not start; a board that did not start is no reason to stop. `fenrir board --stop` ends the board; run it only when the user asks.
 
 ## 2. During a run
 

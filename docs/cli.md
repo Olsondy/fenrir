@@ -719,8 +719,8 @@ in the same session) and wakes it when the agents of the run have ended, one of
 them failed, the user answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
 
-`start` and `resume` also make sure that the project has a running
-[board](#automatic-start) and print its address.
+Once the run has its first task, the supervisor also makes sure that the project
+has a running [board](#automatic-start).
 
 **Queued cards.** Kept for runs that were started before
 [sub-tickets](#sub-tickets); the skill no longer uses it, and a run with sub-tickets
@@ -810,7 +810,8 @@ for both when review is required before asking for the merge.
 **Events.** `wait` blocks until the front has something to do and prints one JSON
 object with `run`, `title` (from `fenrir mark --title`, or null), `state`,
 `questions` (`task`, `title`, `text`), `reason`, `note`, `denied`, `message`,
-`turns` and `summary_file`:
+`turns`, `board` (the line about the [board](#automatic-start), or null) and
+`summary_file`:
 
 | `state` | Exit | Meaning |
 | --- | --- | --- |
@@ -866,28 +867,39 @@ board, however it was started, and is exit 0 also when none runs.
 
 ### Automatic start
 
-`fenrir host start` and `fenrir host resume` start the project's board in the
-background when none runs, open it once in the browser, and print its address.
-When a board already runs, also one started by hand or on another port, they only
-print the address. To turn this off:
+A managed run starts the project's board in the background when none runs, and
+opens it in the browser. This happens when the run records its first task, so the
+page has something to show; a run that ends before that starts nothing. After
+`fenrir host resume` of a run that has tasks it happens at once. To turn this off:
 
 ```yaml
 board:
   auto_start: false
 ```
 
-- **Port:** 4317, or a free one when it is taken.
+- **Browser:** opened only when no board ran before. A board that already runs,
+  also one started by hand or on another port, opens no page, and neither does one
+  that replaces a board of another version. After a fresh start fenrir first waits 3
+  seconds for a page that is still open from an earlier board; if one reconnects, no
+  second page is opened.
+- **Open pages** reconnect to a new board on the same port and reload, so they run its
+  version. They ignore a board of another project.
+- **Address:** `host start` and `host resume` print it when a board already runs.
+  Otherwise `fenrir status --run <id>` shows it once the board has started, and
+  `fenrir host wait` has it in `board`. `fenrir board` always prints it.
+- **Port:** 4317, or a free one when it is taken. A board that replaces another one, or
+  follows one that was killed, tries that one's port first.
 - **End:** a board started this way ends after 30 minutes in which no board page
   is open and the project has no open run. A run with a managed host is open
   until the host is closed or stopped, also while it waits for the user. Any
   other run is open while an agent of it runs and for 30 minutes after its last
   event. A board started by hand runs until it is ended.
 - **After an update of fenrir:** a board keeps the code it was started with. The
-  next `host start`, `host resume` or `fenrir board` replaces an automatically
-  started board of another version. For one started by hand they only say that it
-  should be restarted.
-- **Failure:** a board that cannot start does not affect the run; the command
-  prints one line with the reason.
+  next managed run with a first task, `host resume` or `fenrir board` replaces an
+  automatically started board of another version. For one started by hand fenrir only
+  says that it should be restarted.
+- **Failure:** a board that cannot start, or a browser that cannot be opened, does not
+  affect the run. The reason is shown where the address would be.
 - **Not started:** when `CI` is set (other than `0` or `false`), in an SSH
   session, on Linux without a graphical session, or with
   `FENRIR_BOARD_AUTO_START=0`.
@@ -1108,7 +1120,8 @@ disappeared is replaced. The language selector lists the languages the page
 ships; the server sends messages as codes, so they follow it.
 
 HTTP API (JSON unless noted): `GET /api/board` (which board this is: `app`, `id`,
-`pid`, `root`, `build`, and `started_by`, `auto` or `user`); `GET /api/overview` (runs, specs, unfiled
+`pid`, `root`, `build`, and `started_by`, `auto` or `user`); `GET /api/pages`
+(`connected`: whether a page has connected since the board started); `GET /api/overview` (runs, specs, unfiled
 issues, tracker state, and `tracking`: requirement cards in the columns
 `todo`, `plan`, `build`, `review`, `ship` and `done` with counts; a run's
 issues are those it recorded, else the issues whose closing PR comes from one
@@ -1122,8 +1135,9 @@ its first `n` events; each lane carries `model`, `model_source` (`agent`,
 cost over all lanes); `GET /api/runs/<id>/file?path=<project-relative
 path>`; `GET /api/runs/<id>/message?agent=<name>&attempt=<n>&side=sent|reply`
 (`text`, `role`, `attached`, `truncated`); `GET /api/specs/<n>`; `GET /api/events?run=<id>` or `?spec=<n>`
-(Server-Sent Events: `overview` and `run` or `spec`, sent on connect and on
-change).
+(Server-Sent Events: `board` with the board's `id` on connect, and `overview` and
+`run` or `spec`, sent on connect and on change; `project` names the project the
+page belongs to, and a board of another one drops the connection).
 
 ## Configuration
 

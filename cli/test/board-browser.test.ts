@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import { openBrowser } from "../src/board/auto.js";
 import { renderBoardPage } from "../src/board/page.js";
+import { startBoardServer } from "../src/board/server.js";
 import type {
   AgentLane,
   BoardOverview,
@@ -30,6 +31,7 @@ import type {
   TrackingCard,
   TrackingColumn,
 } from "../src/board/types.js";
+import { createRepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
 vi.mock("node:child_process", async (original) => ({
@@ -301,6 +303,15 @@ class Tab {
     await this.run(
       "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
     );
+  }
+  /** Opens a page of a running board, with its real connection for updates. */
+  async visit(url: string): Promise<void> {
+    if (this.#script)
+      await this.send("Page.removeScriptToEvaluateOnNewDocument", {
+        identifier: this.#script,
+      });
+    this.#script = undefined;
+    await this.send("Page.navigate", { url });
   }
   async push(overview: BoardOverview): Promise<void> {
     await this.run(
@@ -647,6 +658,38 @@ describe.skipIf(!browser)("board page in a browser", () => {
   });
   afterAll(() => tab?.stop());
   const hash = () => tab.run<string>("location.hash");
+
+  it("reloads a page left open when another board process answers", async () => {
+    const template = await createRepoTemplate({ files: {} });
+    const root = await template.copy("fenrir-board-reload");
+    const serve = (port: number) =>
+      startBoardServer({ root, port, tracker: null, listModels: null });
+    const id = `document.querySelector('meta[name="fenrir-board"]')?.content`;
+    let server = await serve(0);
+    try {
+      await tab.visit(`${server.url}#run=garden`);
+      await tab.until(`${id} && document.querySelector(".pulse:not(.off)")`);
+      const first = await tab.run<string>(id);
+      await server.close();
+      server = await serve(server.port);
+      await vi.waitFor(
+        // A question asked during the reload ends with an error; ask again.
+        async () =>
+          expect(
+            await tab.run<boolean>(
+              `Boolean(${id} && ${id} !== "${first}" && document.querySelector(".pulse:not(.off)"))`,
+            ),
+          ).toBe(true),
+        { timeout: within(0.5), interval: within(0.002) },
+      );
+      expect(await hash()).toBe("#run=garden");
+    } finally {
+      await tab.send("Page.navigate", { url: "about:blank" });
+      await server.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 20 });
+      await template.dispose();
+    }
+  });
 
   it("shows the sub-tickets as a strip and a list", async () => {
     await tab.open(snapshot(card(four("failed", "planned"))));

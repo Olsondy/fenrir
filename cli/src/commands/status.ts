@@ -8,7 +8,7 @@ import {
   hostUsage,
   sumUsage,
 } from "../events/usage.js";
-import { type HostRecord, readHost } from "../host/state.js";
+import { type HostRecord, isFinished, readHost } from "../host/state.js";
 import {
   agentSummary,
   currentRun,
@@ -55,6 +55,8 @@ function hostLine(host: HostRecord | null): string[] {
   if (!host) return [];
   return [
     `Host: ${host.state}, ${host.turns} turns${host.note ? `: ${host.note}` : ""}`,
+    // The board may be gone once nothing keeps it open.
+    ...(host.board && !isFinished(host.state) ? [host.board] : []),
   ];
 }
 
@@ -144,7 +146,12 @@ export async function status(
       ...(total ? { usage: total } : {}),
       ...(host
         ? {
-            host: { state: host.state, turns: host.turns, note: host.note },
+            host: {
+              state: host.state,
+              turns: host.turns,
+              note: host.note,
+              board: isFinished(host.state) ? null : host.board,
+            },
           }
         : {}),
       ...(tasks.length > 0 ? { tasks } : {}),
