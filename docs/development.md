@@ -49,6 +49,21 @@ This makes the computer slow until the suite ends; each busy process stops by
 itself after four minutes at the latest. Add `--mode idle` for the same run
 without the load, to compare durations. CI does not run either.
 
+## Release
+
+1. Set `version` in `cli/package.json` in a pull request and merge it once CI passes.
+2. Tag the merge commit on main and push the tag:
+
+   ```sh
+   git tag -a v1.2.3 -m v1.2.3 origin/main
+   git push origin v1.2.3
+   ```
+
+The [release workflow](../.github/workflows/release.yml) checks that the tag is on
+main and matches the version, publishes `@olsondy/fenrir` to npm and creates the
+GitHub release. It has no npm token: the package's settings on npmjs.com name
+`release.yml` in this repository as trusted publisher, with `npm publish` allowed.
+
 ## Run state and locks
 
 State writers serialize through `.fenrir/runs/.state.lock` and replace JSON files
