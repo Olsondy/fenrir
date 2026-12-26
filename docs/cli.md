@@ -918,6 +918,8 @@ The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done 
   line, with their names and colors. Those that do not fit are counted (`+2`); the
   tooltip names them all. A change on GitHub shows after the next poll. The board
   does not change labels.
+- **Level:** the card of a run at `full` is marked `Full process`; one at `lite`
+  has no mark.
 - **Before the first record:** a run is titled by the first heading of its
   requirement until the host records a title, and says that the host is reading
   the requirement and preparing the work. When the host is blocked, stopped or

@@ -304,6 +304,8 @@ function TrackingCard({
               )}
             </span>
           )}
+          {/* Only the costlier level is marked; lite is the usual one. */}
+          {run.level === "full" && <span class="level">{t("level.full")}</span>}
         </div>
       )}
       {hasSubs && (

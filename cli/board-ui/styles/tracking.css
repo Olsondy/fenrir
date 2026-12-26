@@ -187,6 +187,12 @@
 .krun .mono {
   font-family: var(--mono);
 }
+/* A frame without a fill: the phase beside it has the color. */
+.krun .level {
+  padding: 0 6px;
+  font-size: inherit;
+  white-space: nowrap;
+}
 .kmeter {
   flex: 1;
   min-width: 36px;

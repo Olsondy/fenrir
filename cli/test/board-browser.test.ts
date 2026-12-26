@@ -829,6 +829,11 @@ host:
     expect(await tab.texts(".ksub, .kagent")).toHaveLength(2);
     // A run counts its tasks in text only; tasks are added while it runs.
     expect(await tab.texts(".kmeter")).toEqual([]);
+    expect(await tab.texts(".krun")).toEqual([
+      "issue-10-gardenBuild · 1/4Full process",
+    ]);
+    // The usual level has no mark.
+    await tab.open(snapshot(card([], { run: run({ level: "lite" }) })));
     expect(await tab.texts(".krun")).toEqual(["issue-10-gardenBuild · 1/4"]);
   });
 
