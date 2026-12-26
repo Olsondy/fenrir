@@ -143,6 +143,21 @@ describe("board flow", () => {
     expect(flowSteps(d)[0]?.index).toBe(1);
     expect(replayCaption(d, 1, t, 0).text).toContain("Build");
   });
+  it("says that the host prepares the work while nothing is recorded", () => {
+    const d = detail([]);
+    d.summary.host = {
+      state: "preparing",
+      note: null,
+      turns: 1,
+      model: null,
+      effort: null,
+      context_used: null,
+      usage: null,
+    };
+    expect(caption(d, 0, translator("zh")).text).toBe(
+      "Fenrir 正在读需求、做准备",
+    );
+  });
   it("calls the host by its display name, also while it works alone", () => {
     const d = detail([{ ...task("docs", "host", [], 0), status: "running" }]);
     expect(caption(d, 0, translator("zh")).text).toBe("Fenrir 正在处理：docs");

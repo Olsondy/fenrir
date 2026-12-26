@@ -6,8 +6,14 @@ import type {
   TalkItem,
   TalkMessage,
 } from "../../src/board/types.js";
-import { BrandMark, Icon, StatusToken } from "../components/common.js";
-import { dur, hourMinute, ownerName, tidyPaths } from "../lib/format.js";
+import { BrandMark, Icon, StatusToken, Who } from "../components/common.js";
+import {
+  dur,
+  hourMinute,
+  ownerName,
+  roleHue,
+  tidyPaths,
+} from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import {
   blocks,
@@ -20,22 +26,17 @@ import {
   talkWith,
 } from "../lib/talk.js";
 
-const hues = ["#9775fa", "#4dabf7", "#ff922b", "#51cf66", "#f783ac"];
 /** How close to the end the reader must be for new messages to keep scrolling. */
 const followPx = 60;
 
-function Face({ who, roles }: { who: string; roles: readonly string[] }) {
+function Face({ who }: { who: string }) {
   const t = useT(),
     kind = who === "host" || who === "user" ? who : "agent";
   return (
     <span
       class={`face ${kind}`}
       aria-hidden="true"
-      style={
-        kind === "agent"
-          ? { "--hue": hues[Math.max(0, roles.indexOf(who)) % hues.length] }
-          : undefined
-      }
+      style={kind === "agent" ? { "--hue": roleHue(who) } : undefined}
     >
       {kind === "host" ? (
         <BrandMark />
@@ -103,13 +104,11 @@ function Attachment({ label, text }: { label: string; text: string }) {
 function MessageCard({
   message: m,
   title,
-  roles,
   select,
   load,
 }: {
   message: TalkMessage;
   title: string | undefined;
-  roles: readonly string[];
   select: (id: string) => void;
   load: LoadMessage | null;
 }) {
@@ -140,10 +139,10 @@ function MessageCard({
     <article
       class={`msg ${m.from === "host" ? "out" : "in"}${m.from === "user" ? " mine" : ""}${m.status ? ` ${m.status}` : ""}`}
     >
-      <Face who={m.from} roles={roles} />
+      <Face who={m.from} />
       <div class="bubble">
         <header>
-          <b>{ownerName(m.from, t)}</b>
+          <Who name={m.from} />
           {m.kind && m.from !== "host" && <span class="vendor">{m.kind}</span>}
           <span class="to">→ {ownerName(m.to, t)}</span>
           {m.kind && m.from === "host" && <span class="vendor">{m.kind}</span>}
@@ -201,12 +200,10 @@ function MessageCard({
 /** What a running agent is doing now. */
 function Working({
   lane,
-  roles,
   now,
   select,
 }: {
   lane: AgentLane;
-  roles: readonly string[];
   now: number;
   select: (id: string) => void;
 }) {
@@ -218,9 +215,9 @@ function Working({
       class="msg in working"
       onClick={() => lane.task && select(lane.task)}
     >
-      <Face who={lane.role} roles={roles} />
+      <Face who={lane.role} />
       <span class="bubble">
-        <b>{lane.role}</b>
+        <Who name={lane.role} />
         <span class="vendor">{lane.kind}</span>
         <span class="doing" title={activity?.summary}>
           {activity ? (
@@ -258,7 +255,6 @@ export function Messages({
     box = useRef<HTMLDivElement>(null),
     follow = useRef(true),
     people = participants(detail.talk),
-    roles = people.filter((name) => name !== "user"),
     // A replay may step back to before the chosen participant appeared.
     chosen = who !== null && people.includes(who) ? who : null,
     items = talkWith(detail.talk, chosen),
@@ -298,7 +294,6 @@ export function Messages({
         key={item.index}
         message={item}
         title={item.task ? titles.get(item.task) : undefined}
-        roles={roles}
         select={select}
         load={load}
       />
@@ -321,7 +316,7 @@ export function Messages({
             }}
           >
             {name && busy.has(name) && <i class="on" />}
-            {name === null ? t("talk.all") : ownerName(name, t)}
+            {name === null ? t("talk.all") : <Who name={name} />}
           </button>
         ))}
       </div>
@@ -340,13 +335,7 @@ export function Messages({
       >
         {items.map(render)}
         {working.map((lane) => (
-          <Working
-            key={lane.key}
-            lane={lane}
-            roles={roles}
-            now={now}
-            select={select}
-          />
+          <Working key={lane.key} lane={lane} now={now} select={select} />
         ))}
       </div>
     </div>

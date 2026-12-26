@@ -20,8 +20,10 @@ import {
   listRunIds,
   RunReader,
   readRunFile,
+  requirementTitle,
 } from "../src/board/reader.js";
 import type { RunEvent } from "../src/events/schema.js";
+import { beat, type HostRecord, writeHost } from "../src/host/state.js";
 
 let root: string;
 let directory: string;
@@ -99,6 +101,8 @@ describe("board reader", () => {
       run: null,
       run_error: null,
       files: [],
+      requirement_title: null,
+      host_interrupted: false,
     });
     expect(await inventory(root)).toEqual(before);
   });
@@ -259,6 +263,92 @@ describe("board reader", () => {
     await listRunIds(root);
     await readRunFile(root, ["docs/interface.md"], "docs/interface.md");
     expect(await inventory(root)).toEqual(before);
+  });
+});
+
+describe("interrupted host", () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const host: HostRecord = {
+    run: "example",
+    branch: "feat/garden",
+    base: "main",
+    base_commit: "a".repeat(40),
+    head: "b".repeat(40),
+    after_run: null,
+    session_id: null,
+    state: "running",
+    supervisor: "one",
+    turns: 1,
+    turn_limit: 30,
+    turn: null,
+    turn_news: null,
+    probed: true,
+    briefed: true,
+    resumed: false,
+    queue: [],
+    start_failures: [],
+    chain_results: [],
+    chain: null,
+    queue_break: null,
+    fresh: false,
+    delivered: [],
+    answers: [],
+    answered: [],
+    user_answers: [],
+    checks_reported: null,
+    reminders: 0,
+    denied: [],
+    board: null,
+    message: "",
+    reason: null,
+    note: null,
+    stop: null,
+    started_at: at,
+    updated_at: at,
+  };
+  const interrupted = async () =>
+    (await new RunReader(root, "example").read()).host_interrupted;
+
+  it("is one that should be at work without a supervisor", async () => {
+    await mkdir(directory, { recursive: true });
+    expect(await interrupted()).toBe(false);
+    await writeHost(root, host);
+    expect(await interrupted()).toBe(true);
+    await beat(root, "example");
+    expect(await interrupted()).toBe(false);
+  });
+
+  it("is not one that waits for the user, nor an unreadable record", async () => {
+    await mkdir(directory, { recursive: true });
+    await writeHost(root, { ...host, state: "blocked" });
+    expect(await interrupted()).toBe(false);
+    await put(`${prefix}/host.json`, "{");
+    expect(await interrupted()).toBe(false);
+  });
+});
+
+describe("requirement title", () => {
+  it.each([
+    ["# Raise the beds\n\n## Goal", "Raise the beds"],
+    ["Intro\r\n\r\n## Raise the `beds` ##\r\nText", "Raise the beds"],
+    ["# Requirement: raise the beds (issue #7)", "Raise the beds (issue #7)"],
+    ["```sh\n# a comment\n```\n# Raise the beds", "Raise the beds"],
+    ["#hashtag and text", null],
+    ["", null],
+  ])("reads the first heading of %j", (text, title) => {
+    expect(requirementTitle(text)).toBe(title);
+  });
+
+  it("reaches the run's summary, and a run without the file has none", async () => {
+    const reader = new RunReader(root, "example");
+    await put(`${prefix}/events.jsonl`, "");
+    expect((await reader.read()).requirement_title).toBeNull();
+    await put(`${prefix}/requirement.md`, "# Raise the beds");
+    const snapshot = await reader.read();
+    expect(buildRunDetail(snapshot).summary).toMatchObject({
+      title: null,
+      requirement_title: "Raise the beds",
+    });
   });
 });
 

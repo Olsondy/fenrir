@@ -6,7 +6,8 @@ import type {
   TrackingColumn,
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
-import { Icon, Meter, StatusToken } from "../components/common.js";
+import { Icon, Meter, StatusToken, Who } from "../components/common.js";
+import { Labels } from "../components/Labels.js";
 import { SettingsButton } from "../components/Settings.js";
 import { isLiveLane } from "../lib/dock.js";
 import { usagePair } from "../lib/format.js";
@@ -264,6 +265,7 @@ function TrackingCard({
     lane = cardLane(card),
     live = lane !== null && isLiveLane(lane),
     hasSubs = card.sub_tickets.length > 0,
+    busy = run?.host?.state === "working" || run?.host?.state === "preparing",
     cost = run?.host ? hostCost(run.host) : null,
     href = cardTarget(card);
   const usage = run?.usage,
@@ -285,17 +287,25 @@ function TrackingCard({
         ) : null}
       </div>
       <div class="ktitle">{card.title}</div>
+      <Labels labels={card.labels} />
       {run && (
         <div class={`krun${hasSubs ? " one" : ""}`}>
           <span class="mono" title={hasSubs ? run.id : undefined}>
             {run.id}
-          </span>{" "}
-          · {run.phase ? t(`phase.${run.phase}`) : "—"}
-          {!hasSubs && run.counts.total > 0 && (
-            <span class="mono">
-              · {run.counts.done}/{run.counts.total}
+          </span>
+          {run.phase && (
+            <span class="kphase">
+              {t(`phase.${run.phase}`)}
+              {!hasSubs && run.counts.total > 0 && (
+                <span class="mono">
+                  {" "}
+                  · {run.counts.done}/{run.counts.total}
+                </span>
+              )}
             </span>
           )}
+          {/* Only the costlier level is marked; lite is the usual one. */}
+          {run.level === "full" && <span class="level">{t("level.full")}</span>}
         </div>
       )}
       {hasSubs && (
@@ -308,11 +318,13 @@ function TrackingCard({
         />
       )}
       {run?.host && (
-        <div class={`khost${run.host.state === "working" ? " live" : ""}`}>
-          {run.host.state === "working" && <span class="pulse" />}
-          <span>{t(`host.${run.host.state}`)}</span>
+        <div class={`khost${busy ? " live" : ""}`}>
+          {busy && <span class="pulse" />}
+          <span class={`h-${run.host.state}`}>
+            {t(`host.${run.host.state}`)}
+          </span>
           {cost && (
-            <span class="kcost" title={t("estimatedCostTitle")}>
+            <span class="kcost money" title={t("estimatedCostTitle")}>
               {t("estimatedCost", { cost })}
             </span>
           )}
@@ -321,7 +333,7 @@ function TrackingCard({
       {lane && (
         <div class={`kagent${live ? " live" : ""}`}>
           {live && <span class="pulse" />}
-          <b>{lane.role}</b>
+          <Who name={lane.role} />
           <span class="model">
             {[lane.kind, modelAndEffort(lane.model, lane.effort)]
               .filter(Boolean)
@@ -404,10 +416,10 @@ export function TrackingHome({
       <header class="panel top">
         <div class="top-row">
           <h1>{t("tracking")}</h1>
-          <span class="kstat">
+          <span class="kstat todo">
             <b>{counts.todo}</b> {t("count.todo")}
           </span>
-          <span class="kstat">
+          <span class="kstat run">
             <b>{counts.in_progress}</b> {t("count.progress")}
           </span>
           {counts.waiting > 0 && (
@@ -415,7 +427,7 @@ export function TrackingHome({
               <b>{counts.waiting}</b> {t("count.waiting")}
             </span>
           )}
-          <span class="kstat">
+          <span class="kstat done">
             <b>{counts.done}</b> {t("count.done")}
           </span>
           <Tools lead={<SettingsButton onOpen={openSettings} />} />
@@ -430,7 +442,10 @@ export function TrackingHome({
               !["ok", "error"].includes(overview.tracker.state),
             state = overview.tracker.state;
           return (
-            <div class={`kcol k-${col}`} key={col}>
+            <div
+              class={`kcol k-${col}${cards.length ? "" : " none"}`}
+              key={col}
+            >
               <div class="khead">
                 <span>{t(`col.${col}`)}</span>
                 {col === "todo" && (

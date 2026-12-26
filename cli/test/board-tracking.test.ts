@@ -39,6 +39,7 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
     id,
     level: null,
     title: null,
+    requirement_title: null,
     issues: [],
     branches: [],
     status: "active",
@@ -79,6 +80,7 @@ function spec(number: number, extra: Partial<SpecSummary> = {}): SpecSummary {
     url: `https://github.com/acme/garden/issues/${number}`,
     state: "open",
     status: "idle",
+    labels: [],
     progress: { done: 0, total: 1 },
     counts: counts(),
     waiting: [],
@@ -375,6 +377,7 @@ describe("buildTrackingBoard", () => {
         title: first.title,
         waiting: false,
         waiting_items: [],
+        labels: [],
         issues: [first, second].map(({ number, title, url, state }) => ({
           number,
           title,
@@ -447,6 +450,46 @@ describe("buildTrackingBoard", () => {
     },
   );
 
+  it("shows labels on the open cards without a run only", () => {
+    const labels = [{ name: "water", color: "0075ca" }];
+    const result = board({
+      runs: [run("one", { issues: [3] })],
+      specs: [spec(1, { labels })],
+      issues: [
+        issue(2, { labels }),
+        issue(3, { labels }),
+        issue(4, { labels, state: "closed", closed_at: earlier }),
+      ],
+    });
+    const byKey = new Map(
+      Object.values(result.columns)
+        .flat()
+        .map((card) => [card.key, card.labels]),
+    );
+    expect(Object.fromEntries(byKey)).toEqual({
+      "run:one": [],
+      "spec:1": labels,
+      "issue:2": labels,
+      "issue:4": [],
+    });
+  });
+
+  it("titles a run by its requirement until it has a title or an issue", () => {
+    const title = (extra: Partial<RunSummary>) =>
+      Object.values(
+        board({
+          runs: [run("one", { requirement_title: "Dig a pond", ...extra })],
+          issues: [issue(3)],
+        }).columns,
+      )
+        .flat()
+        .find((card) => card.key === "run:one")?.title;
+    expect(title({})).toBe("Dig a pond");
+    expect(title({ requirement_title: null })).toBe("one");
+    expect(title({ issues: [3] })).toBe(issue(3).title);
+    expect(title({ title: "Pond", issues: [3] })).toBe("Pond");
+  });
+
   it("prefers the run title over a linked issue title", () => {
     expect(
       cards(
@@ -512,6 +555,7 @@ describe("buildTrackingBoard", () => {
         title: gardenSpec.title,
         waiting: false,
         waiting_items: [],
+        labels: [],
         issues: [
           { number: 10, title: gardenSpec.title, url: gardenSpec.url, state },
         ],
@@ -614,6 +658,7 @@ describe("buildTrackingBoard", () => {
     expect(result.columns.build[0]).toMatchObject({
       waiting: true,
       waiting_items: waiting,
+      labels: [],
     });
     expect(result.counts).toEqual({
       todo: 0,
@@ -637,6 +682,7 @@ describe("buildTrackingBoard", () => {
       key: "spec:10",
       waiting: true,
       waiting_items: waiting,
+      labels: [],
     });
     expect(result.columns.done.every((card) => !card.waiting)).toBe(true);
     // Nothing to wait for is listed once a card is done.
@@ -736,6 +782,7 @@ describe("buildTrackingBoard", () => {
       updated_at: earlier,
       waiting: false,
       waiting_items: [],
+      labels: [],
       run: null,
       spec: null,
     });

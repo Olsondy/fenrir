@@ -88,6 +88,8 @@ function snapshot(events: RunEvent[], finalMessage = ""): RunSnapshot {
     malformed_lines: 0,
     run_error: null,
     files: [],
+    requirement_title: null,
+    host_interrupted: false,
     run: {
       id: "demo",
       agents: [

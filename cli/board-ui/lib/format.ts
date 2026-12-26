@@ -54,6 +54,18 @@ export function fit(text: string, units: number): string {
 export function ownerName(owner: string, t: Translate): string {
   return owner === "user" || owner === "host" ? t(`owner.${owner}`) : owner;
 }
+/** Colors that no status has, so that a role is not taken for one. */
+const roleHues = ["#c08457", "#f783ac", "#da77f2", "#22b8cf", "#94d82d"];
+const roleOrder = ["worker", "planner", "reviewer"];
+/** A role's color, the same on every page and in every run. */
+export function roleHue(role: string): string {
+  const known = roleOrder.indexOf(role),
+    index =
+      known >= 0
+        ? known
+        : [...role].reduce((sum, char) => sum + (char.codePointAt(0) ?? 0), 0);
+  return roleHues[index % roleHues.length] ?? "";
+}
 export function ago(iso: string | null, now: number, tr: Translate): string {
   if (!iso) return "–";
   const d = (now - Date.parse(iso)) / 1000;

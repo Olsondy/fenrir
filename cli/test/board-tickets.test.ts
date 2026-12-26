@@ -348,6 +348,7 @@ describe("buildSpecDetail", () => {
       url: "https://github.com/acme/garden/issues/10",
       state: "open",
       status: "waiting-user",
+      labels: [],
       // Progress counts the dropped leaf as finished; counts stay one per status,
       // so the status badges add up to the leaves.
       progress: { done: 2, total: 4 },
@@ -382,6 +383,7 @@ describe("buildSpecDetail", () => {
       warnings: [],
       usage: null,
       title: null,
+      requirement_title: null,
       issues: [],
       branches: [],
       started_at: null,

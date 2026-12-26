@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { resolveCommand } from "../run/command.js";
 import {
   buildSpecDetail,
+  issueLabels,
   parseMarker,
   prRefs,
   type RawIssue,
@@ -178,7 +179,7 @@ interface GraphIssue {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
-  labels: Connection<{ name: string }>;
+  labels: Connection<{ name: string; color?: string }>;
   parent?: { url: string } | null;
   subIssuesSummary: RawIssue["subIssuesSummary"];
   assignees?: Connection<{ login: string }>;
@@ -189,7 +190,7 @@ interface GraphIssue {
 
 const issueFields = `
   number title state stateReason url createdAt updatedAt closedAt
-  labels(first: 10) { nodes { name } }
+  labels(first: 20) { nodes { name color } }
   subIssuesSummary { total completed }
   closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
     nodes { number state headRefName }
@@ -245,6 +246,9 @@ function rawIssue(issue: GraphIssue, subIssues: RawIssue[] = []): RawIssue {
     updatedAt: issue.updatedAt,
     closedAt: issue.closedAt,
     labels: issue.labels.nodes.map((label) => label.name),
+    labelColors: new Map(
+      issue.labels.nodes.map((label) => [label.name, label.color ?? ""]),
+    ),
     assignees: issue.assignees?.nodes.map((assignee) => assignee.login) ?? [],
     blockedBy: issue.blockedBy?.nodes ?? [],
     prs: issue.closedByPullRequestsReferences?.nodes ?? [],
@@ -260,6 +264,7 @@ function flatten(issue: RawIssue): RawIssue[] {
 function toIssueRef(issue: RawIssue): IssueRef {
   return {
     ...toLooseIssue(issue),
+    labels: issueLabels(issue),
     state: issue.state === "OPEN" ? "open" : "closed",
     closed_at: issue.closedAt,
     prs: prRefs(issue),
@@ -530,11 +535,18 @@ export class GitHubTracker {
       for (const spec of specs) {
         const cached = this.trees.get(spec.number);
         if (cached && !this.needsTree(spec, cached, listed, now.getTime())) {
-          // The list already carries the root's current closing PRs; a new
-          // or changed PR need not touch the spec's updatedAt.
+          // The list already carries the root's current closing PRs and
+          // labels; a changed PR or a recolored label need not touch the
+          // spec's updatedAt.
+          const { prs, labels, labelColors } = rawIssue(spec);
           trees.set(spec.number, {
             ...cached,
-            root: { ...cached.root, prs: rawIssue(spec).prs },
+            root: {
+              ...cached.root,
+              prs,
+              labels,
+              ...(labelColors ? { labelColors } : {}),
+            },
           });
         } else {
           const root = await this.hydrate(await this.tree(spec.url));

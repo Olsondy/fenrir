@@ -74,7 +74,9 @@ export function SpecView({
             )}
           />
           <span class="progress">
-            {sp.progress.done} / {sp.progress.total}
+            <b>
+              {sp.progress.done} / {sp.progress.total}
+            </b>
             <Meter done={sp.progress.done} total={sp.progress.total} />
           </span>
         </div>

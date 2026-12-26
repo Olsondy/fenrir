@@ -2,6 +2,7 @@ import type { TaskStatus } from "../events/schema.js";
 import { countTasks, taskOrder } from "./model.js";
 import type {
   BoardTask,
+  IssueLabel,
   IssueRef,
   LooseIssue,
   RunStatus,
@@ -20,6 +21,8 @@ export interface RawIssue {
   updatedAt: string;
   closedAt: string | null;
   labels: string[];
+  /** GitHub's color by label name. */
+  labelColors?: ReadonlyMap<string, string>;
   assignees: string[];
   blockedBy: { number: number; state: "OPEN" | "CLOSED"; url: string }[];
   prs: {
@@ -266,6 +269,7 @@ export function buildSpecDetail(
     url: githubUrl(root.url),
     state: root.state === "OPEN" ? "open" : "closed",
     status: specStatus(root, tasks),
+    labels: issueLabels(root),
     progress,
     counts,
     waiting,
@@ -292,6 +296,7 @@ export function buildSpecDetail(
       warnings: [],
       usage: null,
       title: null,
+      requirement_title: null,
       issues: [],
       branches: [],
       started_at: null,
@@ -316,6 +321,14 @@ export function buildSpecDetail(
     event_count: 0,
     as_of: null,
   };
+}
+
+/** The labels with their colors. A color goes into a style, so anything but six hex digits is dropped. */
+export function issueLabels(issue: RawIssue): IssueLabel[] {
+  return issue.labels.map((name) => {
+    const color = issue.labelColors?.get(name) ?? "";
+    return { name, color: /^[0-9a-f]{6}$/i.test(color) ? color : null };
+  });
 }
 
 /** The pull requests that close an issue, with their head branch, as the board shows them. */

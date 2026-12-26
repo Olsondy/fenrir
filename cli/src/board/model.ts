@@ -508,13 +508,25 @@ export function buildRunDetail(
     (task) => task.id === "merge" && task.status === "done",
   );
   const host = managedHost(events);
+  // Before its first record the host is the only thing to show, so say what it does.
+  if (host && !phases.length && !tasks.length && !lanes.length) {
+    const atWork =
+      host.state === "working" || (host.state === "waiting" && !host.turns);
+    if (!limited && snapshot.host_interrupted) host.state = "interrupted";
+    else if (atWork) host.state = "preparing";
+  }
   // A blocked host needs the user as much as a question does.
   const status: RunStatus =
     host?.state === "stopped"
       ? "idle"
-      : counts.waiting_user > 0 || host?.state === "blocked"
+      : counts.waiting_user > 0 ||
+          host?.state === "blocked" ||
+          host?.state === "interrupted"
         ? "waiting-user"
-        : activeAgents > 0 || counts.running > 0 || host?.state === "working"
+        : activeAgents > 0 ||
+            counts.running > 0 ||
+            host?.state === "working" ||
+            host?.state === "preparing"
           ? "active"
           : merged
             ? "done"
@@ -552,6 +564,7 @@ export function buildRunDetail(
         ...(host?.usage ? [host.usage] : []),
       ]),
       ...requirement(events),
+      requirement_title: snapshot.requirement_title,
       started_at:
         events[0]?.at ??
         (limited

@@ -151,8 +151,8 @@ html[data-motion="live"] .strip .dot-s.live::after {
   background: var(--card-paper);
   box-shadow: 2px 2px 0 var(--ink);
 }
-.dock-sum b {
-  color: var(--cobalt);
+.dock-sum .live {
+  background: var(--live);
 }
 .dock-body {
   flex: 1;

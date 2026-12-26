@@ -914,6 +914,21 @@ board:
 
 The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state and, once reported, its own estimated cost, without that of the agents. There is no rail or Spec tab, and `#unfiled` goes home.
 
+- **Labels:** the card of an issue or spec in Todo shows its GitHub labels in one
+  line, with their names and colors. Those that do not fit are counted (`+2`); the
+  tooltip names them all. A change on GitHub shows after the next poll. The board
+  does not change labels.
+- **Level:** the card of a run at `full` is marked `Full process`; one at `lite`
+  has no mark.
+- **Before the first record:** a run is titled by the first heading of its
+  requirement until the host records a title, and says that the host is reading
+  the requirement and preparing the work. When the host is blocked, stopped or
+  interrupted before that, the board says so instead.
+
+What matters at a glance has the same color on every page: issue numbers are blue,
+money is green-blue, each role has a color of its own, the current phase is filled,
+and finished phases have a green line. Yellow is only for what waits for you.
+
 The top bar shows the logo, which leads to the tracking board, the project and the connection. Off the home page it also has a button for work that waits for the user.
 
 Sub-tickets are shown inside their parent's card and have no card of their own: a
@@ -1135,7 +1150,8 @@ file is replaced (written to a temporary file beside it, then renamed).
 - **Messages:** cards show the recorded start of each message (1000 characters);
   the rest, role instructions and attached diffs are not embedded.
 - **What it leaves out:** run files (plans, cards, receipts, reviews, prompts)
-  are not embedded; their chips show the path only. Agent logs and `run.json`
+  are not embedded, except the first heading of a requirement; their chips show
+  the path only. Agent logs and `run.json`
   are not embedded; worktree paths in agent activity are made relative. Models
   and efforts are read-only, no vendor CLI is asked for its models, and nothing updates after the export: the top bar shows
   `snapshot` with the export time, and elapsed times stop at that time.
@@ -1161,7 +1177,8 @@ issues are those it recorded, else the issues whose closing PR comes from one
 of the run's branches; one card per run, then specs and issues without a run;
 cards and run summaries carry `sub_tickets` (`id`, `number`, `url`, `title`,
 `status`, `after`, `lane`), and an issue recorded as one has no card;
-run summaries carry `title`, `issues`, `branches`, `started_at` and
+cards in `todo` carry the issue's `labels` (`name`, and `color` as six hex digits or null);
+run summaries carry `title`, `requirement_title` (the requirement's first heading), `issues`, `branches`, `started_at` and
 `latest_lane`); `GET /api/runs/<id>` (`?until=<n>` for the run as of
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
 `config` or `null`), `effort`, `home` (a name or `null`), `new_session` and `usage`, and `summary.usage` adds tokens and same-currency

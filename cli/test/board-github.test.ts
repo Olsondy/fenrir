@@ -34,7 +34,7 @@ interface IssueFixture {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
-  labels: { nodes: { name: string }[] };
+  labels: { nodes: { name: string; color?: string }[] };
   parent: { url: string } | null;
   subIssuesSummary: { total: number; completed: number };
   subIssues?: {
@@ -308,7 +308,7 @@ describe("GitHubTracker", () => {
       url: "https://github.com/acme/garden/issues/10",
       cursor: null,
     });
-    expect(query).toContain("labels(first: 10)");
+    expect(query).toContain("labels(first: 20) { nodes { name color } }");
     expect(query).toContain("assignees(first: 5)");
     expect(query).toContain("blockedBy(first: 10)");
     expect(query).toContain(
@@ -317,13 +317,34 @@ describe("GitHubTracker", () => {
     expect(query).toContain("number state headRefName");
   });
 
+  it("shows a spec's labels from the list, although its tree is not fetched again", async () => {
+    const { fake, tracker } = setup();
+    populate(fake);
+    await tracker.poll();
+    const spec = fake.open.find((entry) => entry.number === 10);
+    if (!spec) throw new Error("The fixture has no spec 10.");
+    spec.labels = { nodes: [{ name: "water", color: "0075ca" }] };
+    fake.calls = [];
+    const result = await tracker.poll();
+    expect(fake.calls.map(operation)).not.toContain("tree");
+    expect(result.specs.find((entry) => entry.number === 10)?.labels).toEqual([
+      { name: "water", color: "0075ca" },
+    ]);
+  });
+
   it("lists root leaf issues with PR branches and excludes old closures and sub-issues", async () => {
     const { fake, tracker } = setup();
     populate(fake);
     fake.open.push(
       issue(92, {
         updatedAt: changedAt,
-        labels: { nodes: [{ name: "enhancement" }] },
+        labels: {
+          nodes: [
+            { name: "enhancement", color: "a2eeef" },
+            { name: "odd", color: "red;}" },
+            { name: "plain" },
+          ],
+        },
         closedByPullRequestsReferences: {
           nodes: [
             { number: 101, state: "OPEN", headRefName: "feat/garden" },
@@ -355,7 +376,11 @@ describe("GitHubTracker", () => {
       title: "Garden task 92",
       url: "https://github.com/acme/garden/issues/92",
       state: "open",
-      labels: ["enhancement"],
+      labels: [
+        { name: "enhancement", color: "a2eeef" },
+        { name: "odd", color: null },
+        { name: "plain", color: null },
+      ],
       updated_at: changedAt,
       closed_at: null,
       prs: [

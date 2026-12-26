@@ -519,7 +519,7 @@ html[data-motion="live"] .phases li.now::before {
   padding: 10px 12px;
   flex-wrap: wrap;
 }
-.lane-head .role {
+.lane-head .who {
   font-weight: 650;
   font-size: 13px;
 }
@@ -1020,9 +1020,13 @@ html[data-motion="live"] .arc.fx-arc {
   font-size: 12.5px;
 }
 .card .id {
+  align-self: start;
+  padding: 0 6px;
   font: 700 12px var(--mono);
-  color: var(--run);
+  color: var(--cobalt);
   white-space: nowrap;
+  background: var(--accent-soft);
+  border-radius: 5px;
 }
 .card .txt {
   overflow: hidden;

@@ -6,7 +6,7 @@ import type {
 } from "../../src/board/types.js";
 import { AgentDock } from "../components/AgentDock.js";
 import { BackLink, IssueNumbers, Tools } from "../components/chrome.js";
-import { Icon, StatusToken } from "../components/common.js";
+import { Icon, StatusToken, Who } from "../components/common.js";
 import { SettingsButton } from "../components/Settings.js";
 import { caption, replayCaption } from "../flow/caption.js";
 import {
@@ -17,7 +17,7 @@ import {
   readDockPref,
   writeDockPref,
 } from "../lib/dock.js";
-import { ago, ownerName, tokens } from "../lib/format.js";
+import { ago, tokens } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
 import { spaceOwnedByTarget } from "../lib/keys.js";
 import type { LoadFrame } from "../lib/replay.js";
@@ -85,7 +85,7 @@ export function TaskRows({
             </span>
           </span>
           <span class="c">
-            {ownerLabel ? ownerLabel(task.owner) : ownerName(task.owner, t)}
+            {ownerLabel ? ownerLabel(task.owner) : <Who name={task.owner} />}
           </span>
           <span class="c">{task.current_lane || "—"}</span>
           <span class="c">{ago(task.last_activity_at, now, t)}</span>
@@ -104,6 +104,7 @@ function RunFacts({ detail }: { detail: RunDetail }) {
     <div class="run-facts">
       {host && host.state !== "closed" && (
         <span
+          class={`hoststate h-${host.state}`}
           title={[
             t("facts.turns", { turns: host.turns }),
             hostRan && t("hostRan", { what: hostRan }),
@@ -127,7 +128,7 @@ function RunFacts({ detail }: { detail: RunDetail }) {
       {cost && (
         <span title={t(cost.partial ? "facts.partialTitle" : "costTitle")}>
           {t("facts.cost")}{" "}
-          <b>
+          <b class="money">
             {cost.partial
               ? t("facts.atLeast", { cost: cost.amount })
               : cost.amount}
@@ -182,7 +183,7 @@ export function RunView({
     steps = detail.flow_steps,
     sum = d.summary,
     idx = phases.indexOf(sum.phase || ""),
-    heading = runHeading(overview, sum.id, sum.title),
+    heading = runHeading(overview, sum.id, sum.title, sum.requirement_title),
     title = heading.title;
   useEffect(() => {
     if (task) setSelected(task);
@@ -252,7 +253,11 @@ export function RunView({
               status={runStatusKey(sum.status)}
               label={t(`run.${sum.status}`)}
             />
-            {sum.level && <span class="level">{t(`level.${sum.level}`)}</span>}
+            {sum.level && (
+              <span class={`level l-${sum.level}`}>
+                {t(`level.${sum.level}`)}
+              </span>
+            )}
             <RunFacts detail={d} />
           </div>
           <h1 class="name rt">
@@ -262,14 +267,19 @@ export function RunView({
             <span class="rt-run mono">{sum.id}</span>
           </h1>
           {d.phases.length > 0 && (
-            <ol class="phases" aria-label={t("phaseAria")}>
+            <ol
+              class={`phases${sum.status === "waiting-user" ? " wait" : sum.status === "done" ? " finished" : ""}`}
+              aria-label={t("phaseAria")}
+            >
               {phases.map((phase, i) => (
                 <li
                   class={i < idx ? "past" : i === idx ? "now" : ""}
                   aria-current={i === idx ? "step" : undefined}
                 >
-                  <span class="n">{String(i + 1).padStart(2, "0")}</span>
-                  {t(`phase.${phase}`)}
+                  <span class="ph">
+                    <span class="n">{String(i + 1).padStart(2, "0")}</span>
+                    {t(`phase.${phase}`)}
+                  </span>
                 </li>
               ))}
             </ol>
@@ -288,8 +298,16 @@ export function RunView({
             </div>
           )}
           {sum.host?.state === "blocked" && (
-            <div class="warn" role="status">
+            <div class="warn stuck" role="status">
               {t("host.blocked")}: {sum.host.note}
+            </div>
+          )}
+          {sum.host?.state === "interrupted" && (
+            <div class="warn stuck" role="status">
+              {t("host.interrupted")}:{" "}
+              {t("interruptedFix", {
+                command: `fenrir host resume --run ${sum.id}`,
+              })}
             </div>
           )}
           {sum.warnings.map((w) => (
@@ -369,7 +387,7 @@ export function RunView({
             )}
             {/* Live, the end of the messages already says what the caption would. */}
             {(replay || view !== "messages") && (
-              <div class="caption">
+              <div class={`caption${cap.waiting ? " wait" : ""}`}>
                 {cap.step && <span class="step">{cap.step}</span>}
                 <span class="what">{cap.text}</span>
                 {replay &&
