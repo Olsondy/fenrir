@@ -1651,6 +1651,125 @@ describe("board state", () => {
 });
 
 describe("board server", () => {
+  it("serves event-derived sub-tickets with broken run.json and exports the same parent and spec lists", async () => {
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "phase.marked",
+      phase: "build",
+      issues: [7],
+    });
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "task.added",
+      task: "soil",
+      title: "Prepare soil",
+      owner: "worker",
+      after: [],
+      branch: "feat/soil",
+    });
+    await appendEvent(root, "r1", {
+      source: "cli",
+      type: "task.issue",
+      task: "soil",
+      issue: 11,
+      url: "https://github.com/acme/garden/issues/11",
+    });
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "task.status",
+      task: "soil",
+      status: "done",
+    });
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "task.added",
+      task: "water",
+      title: "Add water",
+      owner: "worker",
+      after: ["soil", "t1"],
+      branch: "feat/water",
+    });
+    await appendEvent(root, "r1", {
+      source: "cli",
+      type: "agent.dispatched",
+      agent: "builder",
+      attempt: 1,
+      role: "worker",
+      kind: "codex",
+      branch: "feat/water",
+      task: "water",
+      resumed: false,
+    });
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "task.added",
+      task: "flowers",
+      title: "Plant flowers",
+      owner: "worker",
+      after: ["water"],
+      branch: "feat/flowers",
+    });
+    await writeFile(join(root, ".fenrir/runs/r1/run.json"), "{broken");
+    const trackerData = await fakeTracker().poll();
+    trackerData.issues = [
+      {
+        number: 11,
+        title: "Prepare soil",
+        url: "https://github.com/acme/garden/issues/11",
+        state: "open",
+        labels: [],
+        updated_at: "2026-01-04T00:00:00.000Z",
+        closed_at: null,
+        prs: [],
+      },
+    ];
+    const otherSpec = buildSpecDetail(
+      issue(20, { subIssues: [issue(21)] }),
+      new Map(),
+    );
+    trackerData.specs.push(otherSpec.spec);
+    trackerData.details = new Map([...trackerData.details, [20, otherSpec]]);
+    const tracker = { poll: async () => trackerData };
+    await start({ tracker });
+    await events("/api/events?spec=7", (name) => name === "spec");
+    const live: BoardOverview = JSON.parse((await get("/api/overview")).body);
+    expect(live.tracking.columns.build[0]?.sub_tickets).toMatchObject([
+      { id: "soil", number: 11, status: "done", after: [], lane: null },
+      {
+        id: "water",
+        number: null,
+        status: "running",
+        after: ["soil"],
+        lane: { kind: "codex", status: "starting" },
+      },
+      {
+        id: "flowers",
+        number: null,
+        status: "planned",
+        after: ["water"],
+        lane: null,
+      },
+    ]);
+    expect(live.tracking.columns.todo.map((card) => card.key)).toEqual([
+      "spec:20",
+    ]);
+    expect(live.tracking.columns.todo[0]?.sub_tickets).toMatchObject([
+      { id: "#21", number: 21, lane: null },
+    ]);
+    expect(live.tracking.counts).toEqual({
+      todo: 1,
+      in_progress: 1,
+      waiting: 0,
+      done: 0,
+    });
+    const exported = await collectBoardSnapshot({ root, tracker });
+    expect(exported.overview.tracking).toEqual(live.tracking);
+    expect(exported.overview.runs).toEqual(live.runs);
+    expect(exported.runs.r1?.summary.sub_tickets).toEqual(
+      live.runs[0]?.sub_tickets,
+    );
+  });
+
   it("serves tracking cards in six columns through the overview endpoint", async () => {
     await start({ tracker: fakeTracker(), trackerPollMs: within(0.02) });
     await events("/api/events?spec=7", (name) => name === "spec");
@@ -1676,6 +1795,9 @@ describe("board server", () => {
       "ship",
       "done",
     ]);
+    expect(
+      overview.tracking.columns.todo[0]?.sub_tickets.map((ticket) => ticket.id),
+    ).toEqual(["#8", "#9"]);
   });
 
   it("serves the page with a strict policy and the run data as JSON", async () => {

@@ -1,20 +1,32 @@
-import { useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   BoardOverview,
   TrackingCard as Card,
+  SubTicketSummary,
   TrackingColumn,
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
-import { StatusToken } from "../components/common.js";
+import { Icon, StatusToken } from "../components/common.js";
 import { ModelsButton } from "../components/RoleModels.js";
+import { isLiveLane } from "../lib/dock.js";
 import { usagePair } from "../lib/format.js";
-import { useT } from "../lib/i18n.js";
+import { type Translate, useT } from "../lib/i18n.js";
 import { modelAndEffort } from "../lib/role-models.js";
 import {
+  cardLane,
   cardStatus,
   cardTarget,
+  describeSub,
   doneCards,
-  hostLine,
+  hostCost,
+  placeTip,
+  subBlockedBy,
+  subLines,
+  subNumber,
+  subStrip,
+  subTarget,
+  subTitle,
+  subWaitsFor,
   waitingKey,
 } from "../lib/tracking.js";
 
@@ -35,10 +47,236 @@ function Meter({ done, total }: { done: number; total: number }) {
     </span>
   );
 }
-function TrackingCard({ card }: { card: Card }) {
+/** The element under the pointer or with the keyboard focus that the tooltip is about. */
+interface Tip {
+  card: string;
+  /** The sub-ticket; null for the cell with the folded ones. */
+  sub: string | null;
+  from: "cell" | "line";
+  element: HTMLElement;
+}
+type SetTip = (change: (tip: Tip | null) => Tip | null) => void;
+
+function foldLabel(card: Card, open: boolean, t: Translate): string {
+  const done = subStrip(card.sub_tickets, open).folded;
+  return open
+    ? t("subCollapse", { done })
+    : t("subExpand", { done, n: card.sub_tickets.length });
+}
+/** The strip of cells, which are links to the sub-tickets, and the list of those still open. */
+function SubTickets({
+  card,
+  open,
+  toggle,
+  tip,
+  setTip,
+}: {
+  card: Card;
+  open: boolean;
+  toggle: () => void;
+  tip: Tip | null;
+  setTip: SetTip;
+}) {
+  const t = useT(),
+    subs = card.sub_tickets,
+    strip = subStrip(subs, open),
+    lines = subLines(subs, open),
+    about = subs.find((sub) => sub.id === tip?.sub),
+    waited = new Set(about ? subWaitsFor(subs, about) : []);
+  const tipFor = (sub: string | null, from: Tip["from"]) => {
+    const show = (event: { currentTarget: HTMLElement }) => {
+        const element = event.currentTarget;
+        setTip(() => ({ card: card.key, sub, from, element }));
+      },
+      hide = (event: { currentTarget: HTMLElement }) => {
+        const element = event.currentTarget;
+        setTip((now) => (now?.element === element ? null : now));
+      };
+    return {
+      onMouseEnter: show,
+      onMouseLeave: hide,
+      onFocus: (event: { currentTarget: HTMLElement }) => {
+        if (event.currentTarget.matches(":focus-visible")) show(event);
+      },
+      onBlur: hide,
+    };
+  };
+  const link = (sub: SubTicketSummary, from: Tip["from"]) => {
+    const { head, detail } = describeSub(subs, sub, t);
+    return {
+      href: subTarget(card, sub),
+      "aria-label": `${head}${t("clauseSep")}${detail}`,
+      // The card around the link opens its own page.
+      onClick: (event: Event) => event.stopPropagation(),
+      ...tipFor(sub.id, from),
+    };
+  };
+  const state = (sub: SubTicketSummary) =>
+    `c-${sub.status}${subBlockedBy(subs, sub) ? " blocked" : ""}`;
+  return (
+    <div class="ksubs">
+      {/* biome-ignore lint/a11y/useSemanticElements: A fieldset is for form controls; these are links. */}
+      <div class="kcells" role="group" aria-label={t("subTickets")}>
+        {strip.folded > 0 && (
+          <button
+            key="fold"
+            type="button"
+            class="kcell c-done fold"
+            aria-expanded={open}
+            aria-label={foldLabel(card, open, t)}
+            onClick={(event) => {
+              event.stopPropagation();
+              toggle();
+            }}
+            {...tipFor(null, "cell")}
+          >
+            <span class="ki">
+              <Icon name="done" />
+            </span>
+            {strip.folded}
+            <span class="ki chev">
+              <Icon name="chev" />
+            </span>
+          </button>
+        )}
+        {strip.shown.map((sub) => (
+          <a
+            key={`sub:${sub.id}`}
+            class={`kcell ${state(sub)}${waited.has(sub) ? " dep" : ""}`}
+            {...link(sub, "cell")}
+          >
+            <span class="ki">
+              <Icon name={sub.status} />
+            </span>
+            {subNumber(subs, sub)}
+          </a>
+        ))}
+      </div>
+      {lines.length > 0 && (
+        <div class="klines">
+          {lines.map((sub) => {
+            const waits = subWaitsFor(subs, sub),
+              first = subBlockedBy(subs, sub) ?? waits[0],
+              { lane } = sub;
+            return (
+              <a
+                key={sub.id}
+                class={`kline ${state(sub)}${tip?.from === "cell" && about === sub ? " peer" : ""}`}
+                {...link(sub, "line")}
+              >
+                <span class="km">
+                  <span class="ki">
+                    <Icon name={sub.status} />
+                  </span>
+                  <b>{subNumber(subs, sub)}</b>
+                  <span class="t">{subTitle(subs, sub)}</span>
+                  {first && (
+                    <span class="kdep">
+                      ←{subNumber(subs, first)}
+                      {waits.length > 1 && `+${waits.length - 1}`}
+                    </span>
+                  )}
+                </span>
+                {lane &&
+                  (sub.status === "running" || sub.status === "rework") && (
+                    <span class="kw">
+                      {[lane.role, lane.kind, lane.model]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+              </a>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+/**
+ * The tooltip of a sub-ticket. It is not inside the card: the card's transform on hover would
+ * move a fixed element, and the board's scroll area would cut it off.
+ */
+function SubTip({
+  tip,
+  card,
+  open,
+  setTip,
+}: {
+  tip: Tip;
+  card: Card | undefined;
+  open: boolean;
+  setTip: SetTip;
+}) {
+  const t = useT(),
+    box = useRef<HTMLDivElement>(null),
+    sub = card?.sub_tickets.find((item) => item.id === tip.sub);
+  const place = () => {
+    const node = box.current;
+    if (!node) return;
+    // A live update can take the element away without a mouse or focus event.
+    if (!tip.element.isConnected) {
+      setTip((now) => (now === tip ? null : now));
+      return;
+    }
+    const area = tip.element.closest(".ksubs") ?? tip.element,
+      at = placeTip(
+        tip.element.getBoundingClientRect(),
+        area.getBoundingClientRect(),
+        { width: node.offsetWidth, height: node.offsetHeight },
+        {
+          width: document.documentElement.clientWidth,
+          height: document.documentElement.clientHeight,
+        },
+      );
+    node.style.left = `${at.left}px`;
+    node.style.top = `${at.top}px`;
+  };
+  // After every render: an update of the board can move the card.
+  useLayoutEffect(place);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTip(() => null);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("scroll", place, true);
+    addEventListener("resize", place);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("scroll", place, true);
+      removeEventListener("resize", place);
+    };
+  }, [tip]);
+  if (!card || (tip.sub !== null && !sub)) return null;
+  const text = sub
+    ? describeSub(card.sub_tickets, sub, t)
+    : { head: foldLabel(card, open, t), detail: "" };
+  return (
+    <div class="ktip" aria-hidden="true" ref={box}>
+      {text.head}
+      {text.detail && <span>{text.detail}</span>}
+    </div>
+  );
+}
+function TrackingCard({
+  card,
+  subsOpen,
+  toggleSubs,
+  tip,
+  setTip,
+}: {
+  card: Card;
+  subsOpen: boolean;
+  toggleSubs: () => void;
+  tip: Tip | null;
+  setTip: SetTip;
+}) {
   const t = useT(),
     run = card.run,
-    lane = run?.latest_lane,
+    lane = cardLane(card),
+    live = lane !== null && isLiveLane(lane),
+    hasSubs = card.sub_tickets.length > 0,
+    cost = run?.host ? hostCost(run.host) : null,
     href = cardTarget(card);
   const usage = run?.usage,
     hasUsage =
@@ -60,10 +298,12 @@ function TrackingCard({ card }: { card: Card }) {
       </div>
       <div class="ktitle">{card.title}</div>
       {run && (
-        <div class="krun">
-          <span class="mono">{run.id}</span> ·{" "}
-          {run.phase ? t(`phase.${run.phase}`) : "—"}
-          {run.counts.total > 0 && (
+        <div class={`krun${hasSubs ? " one" : ""}`}>
+          <span class="mono" title={hasSubs ? run.id : undefined}>
+            {run.id}
+          </span>{" "}
+          · {run.phase ? t(`phase.${run.phase}`) : "—"}
+          {!hasSubs && run.counts.total > 0 && (
             <>
               <Meter done={run.counts.done} total={run.counts.total} />
               <span class="mono">
@@ -73,19 +313,29 @@ function TrackingCard({ card }: { card: Card }) {
           )}
         </div>
       )}
+      {hasSubs && (
+        <SubTickets
+          card={card}
+          open={subsOpen}
+          toggle={toggleSubs}
+          tip={tip}
+          setTip={setTip}
+        />
+      )}
       {run?.host && (
         <div class={`khost${run.host.state === "working" ? " live" : ""}`}>
           {run.host.state === "working" && <span class="pulse" />}
-          {hostLine(run.host, t)}
+          <span>{t(`host.${run.host.state}`)}</span>
+          {cost && (
+            <span class="kcost" title={t("estimatedCostTitle")}>
+              {t("estimatedCost", { cost })}
+            </span>
+          )}
         </div>
       )}
       {lane && (
-        <div
-          class={`kagent${lane.status === "running" || lane.status === "starting" ? " live" : ""}`}
-        >
-          {(lane.status === "running" || lane.status === "starting") && (
-            <span class="pulse" />
-          )}
+        <div class={`kagent${live ? " live" : ""}`}>
+          {live && <span class="pulse" />}
           <b>{lane.role}</b>
           <span class="model">
             {[lane.kind, modelAndEffort(lane.model, lane.effort)]
@@ -99,13 +349,13 @@ function TrackingCard({ card }: { card: Card }) {
           )}
         </div>
       )}
-      {!run && card.spec && (
+      {!run && !hasSubs && card.spec && (
         <Meter
           done={card.spec.progress.done}
           total={card.spec.progress.total}
         />
       )}
-      {run && card.spec && (
+      {run && !hasSubs && card.spec && (
         <a
           class="ksub"
           href={`#spec=${card.spec.number}`}
@@ -154,7 +404,16 @@ export function TrackingHome({
 }) {
   const t = useT(),
     [expanded, setExpanded] = useState(false),
+    // Kept here, by card key: a card that moves to another column is built anew.
+    [openSubs, setOpenSubs] = useState<ReadonlySet<string>>(new Set()),
+    [tip, setTip] = useState<Tip | null>(null),
     { counts } = overview.tracking;
+  const toggleSubs = (key: string) =>
+    setOpenSubs((now) => {
+      const next = new Set(now);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   return (
     <>
       <header class="panel top">
@@ -216,7 +475,14 @@ export function TrackingHome({
                 ) : (
                   <>
                     {shown.map((card) => (
-                      <TrackingCard key={card.key} card={card} />
+                      <TrackingCard
+                        key={card.key}
+                        card={card}
+                        subsOpen={openSubs.has(card.key)}
+                        toggleSubs={() => toggleSubs(card.key)}
+                        tip={tip?.card === card.key ? tip : null}
+                        setTip={setTip}
+                      />
                     ))}
                     {cards.length === 0 && <div class="kempty">—</div>}
                     {col === "done" && cards.length > 6 && (
@@ -237,6 +503,16 @@ export function TrackingHome({
           );
         })}
       </section>
+      {tip && (
+        <SubTip
+          tip={tip}
+          card={Object.values(overview.tracking.columns)
+            .flat()
+            .find((card) => card.key === tip.card)}
+          open={openSubs.has(tip.card)}
+          setTip={setTip}
+        />
+      )}
     </>
   );
 }

@@ -265,6 +265,7 @@ export class BoardState {
       specs,
       issues,
       subIssues: subIssuesOf(details),
+      repo: status.repo,
     });
     const comparable = JSON.stringify({
       current: this.current,

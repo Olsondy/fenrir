@@ -100,12 +100,13 @@ export function App() {
                   data.isSnapshot ? null : messageLoader(run.summary.id)
                 }
                 liveTick={data.liveTick}
+                task={route.task}
               />
             ) : (
               <WaitingView title={t("waitingRun", { id: route.id })} />
             )
           ) : spec ? (
-            <SpecView key={spec.spec.number} detail={spec} />
+            <SpecView key={spec.spec.number} detail={spec} task={route.task} />
           ) : (
             <WaitingView title={t("waitingSpec", { n: route.number })} />
           )}

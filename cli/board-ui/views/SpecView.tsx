@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { SpecDetail } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
 import { Icon, StatusToken } from "../components/common.js";
@@ -9,7 +9,14 @@ import { useNow } from "../lib/store.js";
 import { runStatusKey } from "../lib/tracking.js";
 import { Graph } from "./Graph.js";
 import { TaskRows } from "./RunView.js";
-export function SpecView({ detail }: { detail: SpecDetail }) {
+export function SpecView({
+  detail,
+  task: addressed,
+}: {
+  detail: SpecDetail;
+  /** The ticket that the address selects. */
+  task?: string | undefined;
+}) {
   const t = useT(),
     [selected, setSelected] = useState<string | null>(null),
     [showDone, setShowDone] = useState(detail.tasks.length <= 12),
@@ -37,6 +44,9 @@ export function SpecView({ detail }: { detail: SpecDetail }) {
           : runStatusKey(sp.status),
     href = githubUrl(sp.url),
     ticketHref = githubUrl(ticket?.url);
+  useEffect(() => {
+    if (addressed) setSelected(addressed);
+  }, [addressed]);
   const counts = [
     "waiting_user",
     "running",

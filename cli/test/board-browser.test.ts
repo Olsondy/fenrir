@@ -1,6 +1,35 @@
 import { ChildProcess, spawn } from "node:child_process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { openBrowser } from "../src/board/auto.js";
+import { renderBoardPage } from "../src/board/page.js";
+import type {
+  BoardOverview,
+  BoardSnapshot,
+  BoardTask,
+  RunDetail,
+  RunLaneSummary,
+  RunSummary,
+  SpecDetail,
+  SpecSummary,
+  SubTicketSummary,
+  TaskCounts,
+  TrackingCard,
+  TrackingColumn,
+} from "../src/board/types.js";
+import { within } from "./helpers/timing.js";
 
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
@@ -49,5 +78,735 @@ describe("browser opener", () => {
     const assertion = expect(result).rejects.toThrow("opener missing");
     child.emit("error", new Error("opener missing"));
     await assertion;
+  });
+});
+
+// ---------- the page, rendered by an installed browser ----------
+
+/** Chrome, Edge or Chromium where their installers put them; the CI machines have one. */
+function findBrowser(): string | undefined {
+  const env = process.env;
+  const places =
+    process.platform === "win32"
+      ? [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA]
+          .filter((root) => root !== undefined)
+          .flatMap((root) => [
+            join(root, "Google", "Chrome", "Application", "chrome.exe"),
+            join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+          ])
+      : process.platform === "darwin"
+        ? [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+          ]
+        : [
+            "google-chrome",
+            "google-chrome-stable",
+            "microsoft-edge",
+            "chromium",
+            "chromium-browser",
+          ].map((name) => join("/usr/bin", name));
+  return places.find((path) => existsSync(path));
+}
+
+type Rect = { left: number; top: number; right: number; bottom: number };
+/** One tab of a headless browser with a profile of its own, driven over the DevTools protocol. */
+class Tab {
+  #next = 0;
+  #open = new Map<
+    number,
+    { resolve: (value: never) => void; reject: (error: Error) => void }
+  >();
+  #session: string | undefined;
+  #script: string | undefined;
+  #files = 0;
+  private constructor(
+    private readonly child: ChildProcess,
+    private readonly socket: WebSocket,
+    private readonly directory: string,
+  ) {
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as {
+        id?: number;
+        result?: never;
+        error?: { message: string };
+      };
+      const call = this.#open.get(message.id ?? 0);
+      if (!call) return;
+      this.#open.delete(message.id ?? 0);
+      if (message.error) call.reject(new Error(message.error.message));
+      else call.resolve(message.result as never);
+    });
+    socket.addEventListener("close", () => {
+      for (const call of this.#open.values())
+        call.reject(new Error("The browser closed the connection."));
+      this.#open.clear();
+    });
+  }
+  static async start(browser: string): Promise<Tab> {
+    const directory = await mkdtemp(join(tmpdir(), "fenrir-board-page-"));
+    // The mock above is for the opener; this one has to start.
+    const { spawn: start } =
+      await vi.importActual<typeof import("node:child_process")>(
+        "node:child_process",
+      );
+    const child = start(
+      browser,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${join(directory, "profile")}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-extensions",
+        "--disable-sync",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true },
+    );
+    const address = await new Promise<string>((resolve, reject) => {
+      let output = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+        const found = /DevTools listening on (ws:\S+)/.exec(output)?.[1];
+        if (found) resolve(found);
+      });
+      child.once("error", reject);
+      child.once("exit", (code) =>
+        reject(new Error(`The browser ended with ${code}: ${output}`)),
+      );
+    });
+    const socket = new WebSocket(address);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    const tab = new Tab(child, socket, directory);
+    const { targetId } = await tab.send<{ targetId: string }>(
+      "Target.createTarget",
+      { url: "about:blank" },
+    );
+    const { sessionId } = await tab.send<{ sessionId: string }>(
+      "Target.attachToTarget",
+      { targetId, flatten: true },
+    );
+    tab.#session = sessionId;
+    await tab.send("Page.enable");
+    return tab;
+  }
+  async stop(): Promise<void> {
+    const ended = new Promise((resolve) => this.child.once("exit", resolve));
+    this.#session = undefined;
+    // The answer can be lost with the connection; the exit is what counts.
+    this.send("Browser.close").catch(() => undefined);
+    await ended;
+    await rm(this.directory, {
+      recursive: true,
+      force: true,
+      // Windows frees the profile's files a moment after the exit.
+      maxRetries: 20,
+    });
+  }
+  send<T = unknown>(method: string, params: object = {}): Promise<T> {
+    const id = ++this.#next;
+    return new Promise<T>((resolve, reject) => {
+      this.#open.set(id, { resolve, reject });
+      this.socket.send(
+        JSON.stringify({ id, method, params, sessionId: this.#session }),
+      );
+    });
+  }
+  async run<T>(expression: string): Promise<T> {
+    const { result, exceptionDetails } = await this.send<{
+      result: { value: T };
+      exceptionDetails?: { exception?: { description?: string } };
+    }>("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails)
+      throw new Error(exceptionDetails.exception?.description ?? expression);
+    return result.value;
+  }
+  async until(expression: string): Promise<void> {
+    const deadline = Date.now() + within(0.3);
+    while (!(await this.run<boolean>(`Boolean(${expression})`))) {
+      if (Date.now() > deadline) throw new Error(`Never true: ${expression}`);
+      await this.run("new Promise((done) => setTimeout(done, 20))");
+    }
+  }
+  /** Opens the page with embedded data, or, without any, as the live board with `push` for updates. */
+  async open(
+    snapshot: BoardSnapshot | null,
+    options: { hash?: string; width?: number; height?: number } = {},
+  ): Promise<void> {
+    const { hash = "", width = 1400, height = 900 } = options;
+    await this.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    // Still pictures: nothing moves between two of them.
+    await this.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    if (this.#script)
+      await this.send("Page.removeScriptToEvaluateOnNewDocument", {
+        identifier: this.#script,
+      });
+    const { identifier } = await this.send<{ identifier: string }>(
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: `localStorage.clear();
+          localStorage.setItem("fenrir-board-lang", "en");
+          localStorage.setItem("fenrir-board-theme", "light");
+          window.EventSource = class extends EventTarget {
+            constructor() { super(); window.board = this; }
+            close() {}
+          };`,
+      },
+    );
+    this.#script = identifier;
+    // A new file each time: the same address with another hash would not load again.
+    const file = join(this.directory, `board-${++this.#files}.html`);
+    await writeFile(file, renderBoardPage(snapshot ? { snapshot } : {}));
+    await this.send("Page.navigate", { url: pathToFileURL(file).href + hash });
+    await this.until(
+      snapshot
+        ? `document.querySelector(".kanban, .canvas")`
+        : `window.board && document.querySelector(".waiting")`,
+    );
+    // Until then a mouse move would meet a page that has not been painted.
+    await this.run(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
+  }
+  async push(overview: BoardOverview): Promise<void> {
+    await this.run(
+      `window.board.dispatchEvent(new MessageEvent("overview", { data: ${JSON.stringify(JSON.stringify(overview))} }))`,
+    );
+    await this.until(`document.querySelector(".kanban")`);
+  }
+  all<T>(selector: string, expression: string): Promise<T[]> {
+    return this.run(
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => ${expression})`,
+    );
+  }
+  texts(selector: string): Promise<string[]> {
+    return this.all(selector, "e.textContent");
+  }
+  async rect(selector: string): Promise<Rect> {
+    const [rect] = await this.all<Rect>(
+      selector,
+      "e.getBoundingClientRect().toJSON()",
+    );
+    if (!rect) throw new Error(`Not on the page: ${selector}`);
+    return rect;
+  }
+  async #mouse(type: string, x: number, y: number): Promise<void> {
+    await this.send("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: type === "mouseMoved" ? "none" : "left",
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  }
+  /** Moves the mouse to the middle of the element, or to a point `down` from its top. */
+  async hover(selector: string, down?: number): Promise<[number, number]> {
+    const { left, top, right, bottom } = await this.rect(selector);
+    const at: [number, number] = [
+      (left + right) / 2,
+      down === undefined ? (top + bottom) / 2 : top + down,
+    ];
+    await this.#mouse("mouseMoved", ...at);
+    return at;
+  }
+  async click(selector: string, down?: number): Promise<void> {
+    const at = await this.hover(selector, down);
+    await this.#mouse("mousePressed", ...at);
+    await this.#mouse("mouseReleased", ...at);
+  }
+  async key(key: "Tab" | "Enter" | "Escape"): Promise<void> {
+    const code = { Tab: 9, Enter: 13, Escape: 27 }[key];
+    const event = {
+      key,
+      code: key,
+      windowsVirtualKeyCode: code,
+      ...(key === "Enter" ? { text: "\r" } : {}),
+    };
+    await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...event });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  }
+  /** How many pixels of this part of the page an element draws, whatever is behind it. */
+  async pixelsOf(selector: string, clip: Rect): Promise<number> {
+    const picture = async () => {
+      const { data } = await this.send<{ data: string }>(
+        "Page.captureScreenshot",
+        {
+          format: "png",
+          clip: {
+            x: clip.left,
+            y: clip.top,
+            width: clip.right - clip.left,
+            height: clip.bottom - clip.top,
+            scale: 1,
+          },
+        },
+      );
+      return `data:image/png;base64,${data}`;
+    };
+    const drawn = await picture();
+    await this.run(
+      `document.querySelector(${JSON.stringify(selector)}).style.visibility = "hidden"`,
+    );
+    const hidden = await picture();
+    return this.run(`(async () => {
+      const pixels = async (src) => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height).data;
+      };
+      const [a, b] = [await pixels("${drawn}"), await pixels("${hidden}")];
+      let count = 0;
+      for (let i = 0; i < a.length; i += 4)
+        if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60)
+          count++;
+      return count;
+    })()`);
+  }
+}
+
+const at = "2026-01-01T00:00:00Z";
+const counts = (total: number, done: number): TaskCounts => ({
+  total,
+  done,
+  open: total - done,
+  waiting_user: 0,
+  running: total - done,
+  checking: 0,
+  rework: 0,
+  failed: 0,
+  ready: 0,
+  planned: 0,
+  dropped: 0,
+});
+const lane = (patch: Partial<RunLaneSummary> = {}): RunLaneSummary => ({
+  role: "worker",
+  kind: "codex",
+  model: "example-model",
+  effort: "high",
+  model_source: "config",
+  status: "running",
+  started_at: at,
+  ...patch,
+});
+const sub = (
+  number: number,
+  title: string,
+  status: SubTicketSummary["status"],
+  after: number[] = [],
+): SubTicketSummary => ({
+  id: `t${number}`,
+  number,
+  url: `https://github.com/example/garden/issues/${number}`,
+  title: `Garden part ${number - 10}: ${title}`,
+  status,
+  after: after.map((n) => `t${n}`),
+  lane:
+    status === "running"
+      ? lane()
+      : status === "done"
+        ? lane({ status: "succeeded" })
+        : null,
+});
+const four = (
+  first: SubTicketSummary["status"],
+  second: SubTicketSummary["status"],
+): SubTicketSummary[] => [
+  sub(11, "beds and paths", first),
+  sub(12, "water for every bed", second, [11]),
+  sub(13, "a fence around the beds", "planned", [12]),
+  sub(14, "tools and a shed", "running", [11]),
+];
+const run = (patch: Partial<RunSummary> = {}): RunSummary => ({
+  id: "issue-10-garden",
+  level: "full",
+  status: "active",
+  phase: "build",
+  counts: counts(4, 1),
+  active_agents: 1,
+  lanes: 1,
+  waiting: [],
+  host: {
+    state: "waiting",
+    note: null,
+    turns: 3,
+    model: null,
+    effort: null,
+    context_used: null,
+    usage: { cost: { amount: 2.4, currency: "USD" } },
+  },
+  updated_at: at,
+  warnings: [],
+  usage: null,
+  title: "Plan the garden",
+  issues: [10],
+  branches: [],
+  started_at: at,
+  latest_lane: lane(),
+  sub_tickets: [],
+  ...patch,
+});
+const spec = (): SpecSummary => ({
+  number: 10,
+  title: "Plan the garden",
+  url: "https://github.com/example/garden/issues/10",
+  state: "open",
+  status: "idle",
+  progress: { done: 1, total: 4 },
+  counts: counts(4, 1),
+  waiting: [],
+  updated_at: at,
+  closed_at: null,
+  prs: [],
+});
+const card = (
+  subs: SubTicketSummary[],
+  patch: Partial<TrackingCard> = {},
+): TrackingCard => ({
+  key: "run:issue-10-garden",
+  column: "build",
+  title: "Plan the garden",
+  waiting: false,
+  waiting_items: [],
+  issues: [{ number: 10, title: "Plan the garden", url: null, state: "open" }],
+  run: run({ sub_tickets: subs }),
+  spec: spec(),
+  sub_tickets: subs,
+  updated_at: at,
+  ...patch,
+});
+const board = (...cards: TrackingCard[]): BoardOverview => {
+  const columns: Record<TrackingColumn, TrackingCard[]> = {
+    todo: [],
+    plan: [],
+    build: [],
+    review: [],
+    ship: [],
+    done: [],
+  };
+  for (const item of cards) columns[item.column].push(item);
+  return {
+    generated_at: at,
+    project: "garden",
+    current_run: null,
+    runs: cards.flatMap((item) => item.run ?? []),
+    specs: cards.flatMap((item) => item.spec ?? []),
+    loose: [],
+    tracker: {
+      state: "ok",
+      repo: "example/garden",
+      synced_at: at,
+      error: null,
+    },
+    tracking: {
+      counts: { todo: 0, in_progress: cards.length, waiting: 0, done: 0 },
+      columns,
+    },
+    roles_config: {
+      status: "missing",
+      path: null,
+      legacy: false,
+      revision: null,
+      roles: [],
+      host: null,
+      error: null,
+    },
+  };
+};
+const task = (
+  id: string,
+  status: BoardTask["status"],
+  after: string[],
+  order: number,
+): BoardTask => ({
+  id,
+  title: `Task ${id}`,
+  owner: "worker",
+  after,
+  status,
+  note: null,
+  refs: [],
+  attempts: [],
+  lanes: [],
+  current_lane: null,
+  last_activity_at: at,
+  updated_at: at,
+  verdict: null,
+  verdict_at: null,
+  sent_back_by: null,
+  created_at: at,
+  order,
+});
+const detail = (tasks: BoardTask[]): RunDetail => ({
+  summary: run(),
+  phases: [],
+  tasks,
+  lanes: [],
+  files: [],
+  decisions: [],
+  event_count: tasks.length,
+  as_of: null,
+  reworks: [],
+  flow_steps: [],
+  talk: [],
+});
+const ticketDetail = (tasks: BoardTask[]): SpecDetail => ({
+  ...detail(tasks),
+  spec: spec(),
+  lanes_by: "role",
+  lane_labels: { worker: "worker" },
+});
+/** The home page with these cards; the run and the spec have the cards' sub-tickets as tasks. */
+const snapshot = (...cards: TrackingCard[]): BoardSnapshot => ({
+  overview: board(...cards),
+  runs: {
+    "issue-10-garden": detail(
+      cards[0]?.sub_tickets.map((item, i) =>
+        task(item.id, item.status, item.after, i),
+      ) ?? [],
+    ),
+  },
+  specs: {
+    10: ticketDetail([task("#11", "ready", [], 0)]),
+  },
+});
+
+const browser = findBrowser();
+it.runIf(process.env.CI)("has a browser to render the page with in CI", () => {
+  expect(browser).toBeDefined();
+});
+describe.skipIf(!browser)("board page in a browser", () => {
+  let tab: Tab;
+  beforeAll(async () => {
+    tab = await Tab.start(browser ?? "");
+  });
+  afterAll(() => tab?.stop());
+  const hash = () => tab.run<string>("location.hash");
+
+  it("shows the sub-tickets as a strip and a list", async () => {
+    await tab.open(snapshot(card(four("failed", "planned"))));
+    expect(await tab.texts(".kcell")).toEqual(["11", "12", "13", "14"]);
+    expect(await tab.all(".kcell", "e.className")).toEqual([
+      "kcell c-failed",
+      "kcell c-planned blocked",
+      "kcell c-planned",
+      "kcell c-running",
+    ]);
+    expect(await tab.texts(".kline .t")).toEqual([
+      "beds and paths",
+      "water for every bed",
+      "a fence around the beds",
+      "tools and a shed",
+    ]);
+    expect(await tab.texts(".kline .kdep")).toEqual(["←11", "←12"]);
+    expect(await tab.texts(".kline .kw")).toEqual([
+      "worker · codex · example-model",
+    ]);
+    const names = [
+      "#11 Garden part 1: beds and paths, Failed",
+      "#12 Garden part 2: water for every bed, Planned · waits for #11 (failed)",
+      "#13 Garden part 3: a fence around the beds, Planned · waits for #12",
+      "#14 Garden part 4: tools and a shed, Running · worker · codex · example-model · high",
+    ];
+    for (const selector of [".kcell", ".kline"])
+      expect(await tab.all(selector, "e.ariaLabel")).toEqual(names);
+    expect(await tab.texts(".kmeter, .ksub, .kagent")).toEqual([]);
+  });
+
+  it("shows only the strip once all are done, and other cards as before", async () => {
+    const done = four("done", "done").map(
+      (item): SubTicketSummary => ({ ...item, status: "done" }),
+    );
+    await tab.open(snapshot(card(done)));
+    expect(await tab.texts(".kcell")).toHaveLength(4);
+    expect(await tab.texts(".klines")).toEqual([]);
+    await tab.open(snapshot(card([])));
+    expect(await tab.texts(".ksubs")).toEqual([]);
+    expect(await tab.texts(".kmeter, .ksub, .kagent")).toHaveLength(3);
+  });
+
+  it("keeps the line of an agent that works on none of the sub-tickets", async () => {
+    const subs = four("done", "done").slice(0, 2);
+    const reviewer = lane({ role: "reviewer" });
+    await tab.open(
+      snapshot(
+        card(subs, { run: run({ sub_tickets: subs, latest_lane: reviewer }) }),
+      ),
+    );
+    expect(await tab.texts(".kagent b")).toEqual(["reviewer"]);
+  });
+
+  it("opens the sub-ticket from a cell or a row, and the run from the rest", async () => {
+    const page = snapshot(card(four("done", "running")));
+    await tab.open(page);
+    await tab.click(".kcell:nth-child(2)");
+    expect(await hash()).toBe("#run=issue-10-garden&task=t12");
+    await tab.until(`document.querySelector(".node.sel")`);
+    expect(await tab.texts(".node.sel .title")).toEqual(["Task t12"]);
+
+    await tab.open(page);
+    await tab.click(".kline:nth-child(3)");
+    expect(await hash()).toBe("#run=issue-10-garden&task=t13");
+
+    await tab.open(page);
+    await tab.run(`document.querySelector(".kcell:nth-child(4)").focus()`);
+    await tab.key("Enter");
+    expect(await hash()).toBe("#run=issue-10-garden&task=t14");
+
+    await tab.open(page);
+    await tab.click(".ktitle");
+    expect(await hash()).toBe("#run=issue-10-garden");
+  });
+
+  it("opens the ticket in the spec when there is no run", async () => {
+    const subs = [{ ...sub(11, "beds and paths", "ready"), id: "#11" }];
+    await tab.open(
+      snapshot(card(subs, { key: "spec:10", column: "todo", run: null })),
+    );
+    await tab.click(".kcell");
+    expect(await hash()).toBe("#spec=10&task=%2311");
+    await tab.until(`document.querySelector(".side-head .x")`);
+    expect(await tab.texts(".side-head h2")).toEqual(["Task #11"]);
+  });
+
+  it("folds the done ones of many, and keeps them open over live updates", async () => {
+    const subs = Array.from({ length: 9 }, (_, i) =>
+      sub(11 + i, `bed ${i + 1}`, i < 5 ? "done" : i < 7 ? "running" : "ready"),
+    );
+    const fold = () =>
+      tab.all<string>(".fold", "e.ariaExpanded + ' ' + e.ariaLabel");
+    await tab.open(null);
+    await tab.push(board(card(subs)));
+    expect(await tab.texts(".kcell")).toEqual(["5", "16", "17", "18", "19"]);
+    expect(await tab.texts(".kline b")).toEqual(["16", "17"]);
+    expect(await fold()).toEqual(["false 5 done, show all 9"]);
+    await tab.click(".fold");
+    expect(await fold()).toEqual(["true 5 done, collapse"]);
+    expect(await tab.texts(".kcell")).toHaveLength(10);
+    expect(await tab.texts(".kline")).toHaveLength(9);
+    // The card moves to another column, so it is built anew.
+    await tab.push(board(card(subs, { column: "review", title: "Moved" })));
+    expect(await tab.texts(".k-review .ktitle")).toEqual(["Moved"]);
+    expect(await tab.texts(".kline")).toHaveLength(9);
+    await tab.run(`document.querySelector(".fold").focus()`);
+    await tab.key("Enter");
+    expect(await tab.texts(".kline")).toHaveLength(2);
+    expect(await hash()).toBe("");
+  });
+
+  it("explains a cell in a tooltip outside the card", async () => {
+    await tab.open(snapshot(card(four("done", "running"))));
+    await tab.hover(".kcell:nth-child(3)");
+    expect(await tab.texts(".ktip")).toEqual([
+      "#13 Garden part 3: a fence around the bedsPlanned · waits for #12",
+    ]);
+    expect(await tab.texts(".kcard .ktip")).toEqual([]);
+    expect(await tab.texts(".kcell.dep")).toEqual(["12"]);
+    expect(await tab.texts(".kline.peer b")).toEqual(["13"]);
+    expect((await tab.rect(".ktip")).top).toBeGreaterThanOrEqual(
+      (await tab.rect(".ksubs")).bottom,
+    );
+    await tab.key("Escape");
+    expect(await tab.texts(".ktip, .dep, .peer")).toEqual([]);
+
+    // Keyboard focus shows it as well, and moving on takes it to the next one.
+    await tab.run(`document.querySelector(".kcard").focus()`);
+    await tab.key("Tab");
+    expect((await tab.texts(".ktip"))[0]).toContain("#11 ");
+    await tab.key("Tab");
+    expect((await tab.texts(".ktip"))[0]).toContain("#12 ");
+
+    // No room below the sub-tickets.
+    const { bottom } = await tab.rect(".ksubs");
+    await tab.open(snapshot(card(four("done", "running"))), {
+      width: 1200,
+      height: Math.round(bottom) + 20,
+    });
+    await tab.hover(".kcell:nth-child(1)");
+    const tip = await tab.rect(".ktip");
+    expect(tip.bottom).toBeLessThanOrEqual((await tab.rect(".ksubs")).top);
+    expect(tip.top).toBeGreaterThanOrEqual(0);
+  });
+
+  it("fits a narrow column, with the cost at the end of the host's line", async () => {
+    const subs = four("failed", "planned").map((item) => ({
+      ...item,
+      number: 1000 + (item.number ?? 0),
+      title: `${item.title} and every other thing that a garden of this size needs`,
+    }));
+    await tab.open(snapshot(card(subs)), { width: 1200 });
+    expect(
+      await tab.all(
+        ".kcard, .ksubs, .kcells, .kcell, .kline, .khost, .krun",
+        "[e.className, e.scrollWidth - e.clientWidth]",
+      ),
+    ).toSatisfy((all: [string, number][]) =>
+      all.every(([, over]) => over <= 0),
+    );
+    expect(await tab.texts(".khost")).toEqual(["Host waitingEst. cost $2.40"]);
+    const line = await tab.rect(".khost"),
+      cost = await tab.rect(".kcost");
+    expect(Math.abs(line.right - cost.right)).toBeLessThan(1);
+    expect(cost.bottom - cost.top).toBeLessThanOrEqual(line.bottom - line.top);
+    const quiet = run();
+    await tab.open(
+      snapshot(
+        card([], {
+          run: { ...quiet, host: quiet.host && { ...quiet.host, usage: null } },
+        }),
+      ),
+    );
+    expect(await tab.texts(".khost")).toEqual(["Host waiting"]);
+  });
+
+  it.each([
+    ["run", "#run=issue-10-garden"],
+    ["spec", "#spec=10"],
+  ])("draws the line between two neighbors in a %s", async (_, address) => {
+    const tasks = [task("a", "done", [], 0), task("b", "running", ["a"], 1)];
+    await tab.open(
+      {
+        overview: board(card([])),
+        runs: { "issue-10-garden": detail(tasks) },
+        specs: { 10: ticketDetail(tasks) },
+      },
+      { hash: address },
+    );
+    const { left, top, right, bottom } = await tab.rect(".edge");
+    expect(bottom - top, "a level line").toBe(0);
+    // The middle, away from the two tasks and the arrow.
+    const quarter = (right - left) / 4;
+    const middle = {
+      left: Math.round(left + quarter),
+      right: Math.round(right - quarter),
+      top: Math.round(top) - 6,
+      bottom: Math.round(top) + 6,
+    };
+    // Dashed, so the line covers about half of its length.
+    expect(await tab.pixelsOf(".edge", middle)).toBeGreaterThan(
+      (middle.right - middle.left) / 2,
+    );
   });
 });

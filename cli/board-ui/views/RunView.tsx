@@ -102,6 +102,7 @@ export function RunView({
   loadFrame,
   loadMessage,
   liveTick = 0,
+  task,
 }: {
   detail: RunDetail;
   overview: BoardOverview;
@@ -112,6 +113,8 @@ export function RunView({
   /** Loads a whole message; null in a static export. */
   loadMessage: LoadMessage | null;
   liveTick?: number;
+  /** The task that the address selects. */
+  task?: string | undefined;
 }) {
   const t = useT(),
     [dock, setDock] = useState(() => initialDockState(readDockPref())),
@@ -140,6 +143,9 @@ export function RunView({
     idx = phases.indexOf(sum.phase || ""),
     heading = runHeading(overview, sum.id, sum.title),
     title = heading.title;
+  useEffect(() => {
+    if (task) setSelected(task);
+  }, [task]);
   async function seek(step: number, armed = false) {
     const n = Math.max(0, Math.min(steps.length, step)),
       request = ++seq.current,

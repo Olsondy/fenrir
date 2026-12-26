@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { buildSpecDetail, type RawIssue } from "../src/board/tickets.js";
 import {
   buildTrackingBoard,
+  subIssuesOf,
   type TrackingInput,
 } from "../src/board/tracking.js";
 import type {
   IssueRef,
   RunSummary,
   SpecSummary,
+  SubTicketSummary,
   TaskCounts,
   TrackingBoard,
 } from "../src/board/types.js";
@@ -47,6 +50,7 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
     updated_at: earlier,
     started_at: earlier,
     latest_lane: null,
+    sub_tickets: [],
     host: null,
     warnings: [],
     usage: null,
@@ -107,6 +111,257 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+function rawIssue(number: number, extra: Partial<RawIssue> = {}): RawIssue {
+  return {
+    number,
+    title: `Garden task ${number}`,
+    url: `https://github.com/acme/garden/issues/${number}`,
+    state: "OPEN",
+    stateReason: null,
+    createdAt: earlier,
+    updatedAt: earlier,
+    closedAt: null,
+    labels: [],
+    assignees: [],
+    blockedBy: [],
+    prs: [],
+    subIssues: [],
+    subIssuesSummary: { total: 0, completed: 0 },
+    ...extra,
+  };
+}
+
+function subTicket(
+  number: number | null,
+  extra: Partial<SubTicketSummary> = {},
+): SubTicketSummary {
+  return {
+    id: `task-${number}`,
+    number,
+    url:
+      number === null
+        ? null
+        : `https://github.com/acme/garden/issues/${number}`,
+    title: `Garden sub-ticket ${number}`,
+    status: "ready",
+    after: [],
+    lane: null,
+    ...extra,
+  };
+}
+
+describe("tracking sub-tickets", () => {
+  function inputForSpec(): TrackingInput {
+    const detail = buildSpecDetail(
+      rawIssue(10, {
+        subIssues: [
+          rawIssue(30, { labels: ["needs-info"] }),
+          rawIssue(20, {
+            blockedBy: [
+              { number: 30, state: "OPEN", url: rawIssue(30).url },
+              { number: 21, state: "OPEN", url: rawIssue(21).url },
+              { number: 10, state: "OPEN", url: rawIssue(10).url },
+            ],
+            subIssues: [rawIssue(21)],
+          }),
+          rawIssue(11, {
+            state: "CLOSED",
+            url: "https://github.com/acme/tools/issues/11",
+          }),
+        ],
+      }),
+      new Map(),
+    );
+    // Graph order is authoritative even when the task array is sorted by status.
+    const order = ["#30", "#20", "acme/tools#11", "#21"];
+    for (const task of detail.tasks) task.order = order.indexOf(task.id);
+    return {
+      runs: [],
+      specs: [detail.spec],
+      issues: [],
+      subIssues: subIssuesOf(new Map([[10, detail]])),
+    };
+  }
+
+  it("shows direct spec children in graph order, including cross-repository children", () => {
+    const input = inputForSpec();
+    const result = buildTrackingBoard(input);
+    expect(cards(result)[0]?.sub_tickets).toEqual([
+      {
+        id: "#30",
+        number: 30,
+        url: rawIssue(30).url,
+        title: "Garden task 30",
+        status: "waiting-user",
+        after: [],
+        lane: null,
+      },
+      {
+        id: "#20",
+        number: 20,
+        url: rawIssue(20).url,
+        title: "Garden task 20",
+        status: "planned",
+        after: ["#30"],
+        lane: null,
+      },
+      {
+        id: "acme/tools#11",
+        number: 11,
+        url: "https://github.com/acme/tools/issues/11",
+        title: "Garden task 11",
+        status: "done",
+        after: [],
+        lane: null,
+      },
+    ]);
+    expect(result.counts).toEqual({
+      todo: 1,
+      in_progress: 0,
+      waiting: 1,
+      done: 0,
+    });
+  });
+
+  it("falls back to spec children only for the run on the parent and prefers its recorded list", () => {
+    const input = inputForSpec();
+    const expected = cards(buildTrackingBoard(input))[0]?.sub_tickets;
+    input.runs = [run("parent", { issues: [10] })];
+    expect(cards(buildTrackingBoard(input))[0]?.sub_tickets).toEqual(expected);
+    const recorded = [subTicket(45, { status: "running" })];
+    input.runs = [run("parent", { issues: [10], sub_tickets: recorded })];
+    expect(cards(buildTrackingBoard(input))[0]?.sub_tickets).toEqual(recorded);
+    input.runs = [run("child", { issues: [20] })];
+    const result = buildTrackingBoard(input);
+    expect(result.columns.build[0]).toMatchObject({
+      spec: { number: 10 },
+      sub_tickets: [],
+    });
+    expect(result.columns.todo[0]).toMatchObject({
+      key: "spec:10",
+      sub_tickets: expected,
+    });
+  });
+
+  it("does not attach a foreign child's spec to a same-number local run", () => {
+    const input = inputForSpec();
+    input.runs = [run("local", { issues: [11] })];
+    expect(buildTrackingBoard(input).columns.build[0]).toMatchObject({
+      spec: null,
+      sub_tickets: [],
+    });
+  });
+
+  it.each(["open", "closed"] as const)(
+    "hides recorded %s orphan issues and specs from cards and counts",
+    (state) => {
+      const result = board({
+        runs: [
+          run("parent", {
+            issues: [10],
+            sub_tickets: [
+              subTicket(11),
+              subTicket(20),
+              subTicket(99, { url: null }),
+            ],
+          }),
+        ],
+        issues: [
+          issue(11, { state }),
+          issue(99, { state, url: "" }),
+          issue(12),
+        ],
+        specs: [spec(20, { state })],
+      });
+      expect(cards(result).map((card) => card.key)).toEqual([
+        "issue:12",
+        "run:parent",
+      ]);
+      expect(result.counts).toEqual({
+        todo: 1,
+        in_progress: 1,
+        waiting: 0,
+        done: 0,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    "does not hide a same-number local issue for a foreign sub-ticket (explicit repo: %s)",
+    (explicit) => {
+      const result = board({
+        ...(explicit ? { repo: "ACME/GARDEN" } : {}),
+        runs: [
+          run("parent", {
+            sub_tickets: [
+              subTicket(11, { url: "https://github.com/acme/tools/issues/11" }),
+            ],
+          }),
+        ],
+        issues: [issue(11)],
+      });
+      expect(result.columns.todo.map((card) => card.key)).toEqual(["issue:11"]);
+    },
+  );
+
+  it("falls back to numbers when the repository cannot be identified and keeps a sub-issue's own run", () => {
+    const input = {
+      runs: [run("parent", { sub_tickets: [subTicket(11)] })],
+      issues: [issue(11, { url: "" })],
+    };
+    expect(board(input).columns.todo).toEqual([]);
+    const result = board({
+      ...input,
+      runs: [...input.runs, run("child", { issues: [11] })],
+    });
+    expect(cards(result).map((card) => card.key)).toEqual([
+      "run:child",
+      "run:parent",
+    ]);
+  });
+
+  it("returns no arrays shared with the input, including nested run/spec and sub-ticket data", () => {
+    const input = inputForSpec();
+    input.runs = [
+      run("parent", {
+        issues: [10],
+        sub_tickets: [subTicket(11, { after: ["other"] })],
+      }),
+    ];
+    freeze(input);
+    const before = structuredClone(input);
+    const result = buildTrackingBoard(input);
+    const arrays = (value: unknown): unknown[] => {
+      if (!value || typeof value !== "object") return [];
+      return [
+        ...(Array.isArray(value) ? [value] : []),
+        ...Object.values(value).flatMap(arrays),
+      ];
+    };
+    const originals = new Set(arrays(input));
+    expect(arrays(result).some((array) => originals.has(array))).toBe(false);
+    expect(input).toEqual(before);
+    expect(buildTrackingBoard(input)).toEqual(result);
+  });
+
+  it("clears unsafe spec child URLs", () => {
+    const detail = buildSpecDetail(
+      rawIssue(10, {
+        subIssues: [rawIssue(11, { url: "javascript:alert(1)" })],
+      }),
+      new Map(),
+    );
+    expect(
+      cards(
+        board({
+          specs: [detail.spec],
+          subIssues: subIssuesOf(new Map([[10, detail]])),
+        }),
+      )[0]?.sub_tickets[0]?.url,
+    ).toBeNull();
+  });
+});
+
 describe("buildTrackingBoard", () => {
   it("combines explicit issues into one run card, sorted and deduplicated", () => {
     const gardenRun = run("garden", { issues: [12, 11, 12] });
@@ -128,6 +383,7 @@ describe("buildTrackingBoard", () => {
         })),
         run: gardenRun,
         spec: null,
+        sub_tickets: [],
         updated_at: earlier,
       },
     ]);
@@ -261,6 +517,7 @@ describe("buildTrackingBoard", () => {
         ],
         spec: gardenSpec,
         run: null,
+        sub_tickets: [],
         updated_at: state === "closed" ? later : earlier,
       });
     },

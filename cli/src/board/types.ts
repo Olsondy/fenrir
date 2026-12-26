@@ -272,6 +272,22 @@ export interface RunSummary {
   started_at: string | null;
   /** The newest live lane, else the newest lane; null without lanes. */
   latest_lane: RunLaneSummary | null;
+  sub_tickets: SubTicketSummary[];
+}
+
+/** A sub-ticket as the parent's card shows it. */
+export interface SubTicketSummary {
+  /** Task id in the run; for a spec, the task id in the spec's graph, `#<n>`. */
+  id: string;
+  /** Issue number; null without GitHub. */
+  number: number | null;
+  url: string | null;
+  title: string;
+  status: TaskStatus;
+  /** Ids of the sub-tickets in the same list that it depends on. */
+  after: string[];
+  /** Its live or latest agent. */
+  lane: RunLaneSummary | null;
 }
 
 /** A lane in a run summary, enough for a board card. */
@@ -404,6 +420,7 @@ export interface TrackingCard {
   run: RunSummary | null;
   /** The spec this card stands for or belongs to; with a run the card opens the run. */
   spec: SpecSummary | null;
+  sub_tickets: SubTicketSummary[];
   updated_at: string | null;
 }
 

@@ -296,6 +296,7 @@ export function buildSpecDetail(
       branches: [],
       started_at: null,
       latest_lane: null,
+      sub_tickets: [],
     },
     tasks: [...tasks].sort(
       (a, b) =>

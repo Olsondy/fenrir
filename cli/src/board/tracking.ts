@@ -1,20 +1,24 @@
 import type {
+  BoardTask,
   IssueRef,
   RunSummary,
   SpecDetail,
   SpecSummary,
+  SubTicketSummary,
   TrackingBoard,
   TrackingCard,
   TrackingColumn,
 } from "./types.js";
 
-/** A spec's sub-issue in the board's own repository, as a run may work on it. */
+/** A spec's sub-issue, including children from other repositories. */
 export interface SubIssueRef {
   number: number;
   title: string;
   url: string | null;
   state: "open" | "closed";
   spec: number;
+  /** Graph data for the parent's card; absent in older tracking inputs. */
+  task?: BoardTask;
 }
 
 export interface TrackingInput {
@@ -23,15 +27,17 @@ export interface TrackingInput {
   /** Root issues without sub-issues, open or closed in the last 30 days. */
   issues: readonly IssueRef[];
   subIssues: readonly SubIssueRef[];
+  /** Board repository (`owner/name`), when the tracker knows it. */
+  repo?: string | null;
 }
 
-/** Sub-issues of the board's repository; ids from other repositories are not `#N`. */
+/** All spec children; ids from other repositories are not `#N`. */
 export function subIssuesOf(
   details: ReadonlyMap<number, SpecDetail>,
 ): SubIssueRef[] {
   return [...details].flatMap(([spec, detail]) =>
     detail.tasks.flatMap((task) =>
-      task.ticket && task.id === `#${task.ticket.number}`
+      task.ticket
         ? [
             {
               number: task.ticket.number,
@@ -42,6 +48,7 @@ export function subIssuesOf(
                   ? ("closed" as const)
                   : ("open" as const),
               spec,
+              task,
             },
           ]
         : [],
@@ -50,6 +57,41 @@ export function subIssuesOf(
 }
 
 type Requirement = IssueRef | SpecSummary;
+
+function repositoryOf(url: string | null): string | null {
+  return (
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\//
+      .exec(url ?? "")?.[1]
+      ?.toLowerCase() ?? null
+  );
+}
+
+function specTickets(
+  number: number,
+  subIssues: readonly SubIssueRef[],
+): SubTicketSummary[] {
+  const children = subIssues
+    .filter(
+      (issue) => issue.spec === number && issue.task?.ticket?.group === null,
+    )
+    .sort((a, b) => (a.task?.order ?? 0) - (b.task?.order ?? 0));
+  const ids = new Set(children.map((issue) => issue.task?.id));
+  return children.flatMap((issue) => {
+    const task = issue.task;
+    if (!task) return [];
+    return [
+      {
+        id: task.id,
+        number: issue.number,
+        url: issue.url?.startsWith("https://github.com/") ? issue.url : null,
+        title: task.title,
+        status: task.status,
+        after: task.after.filter((id) => ids.has(id)),
+        lane: null,
+      },
+    ];
+  });
+}
 
 function newestFirst(a: string | null, b: string | null): number {
   if (a === b) return 0;
@@ -135,12 +177,25 @@ function runCard(
   requirements: ReadonlyMap<number, Requirement>,
   specs: ReadonlyMap<number, SpecSummary>,
   subIssues: ReadonlyMap<number, SubIssueRef>,
+  allSubIssues: readonly SubIssueRef[],
 ): TrackingCard {
   const issues = numbers.map((number) =>
     cardIssue(number, requirements.get(number) ?? subIssues.get(number)),
   );
   const column = runColumn(run, issues);
   const waiting = column !== "done" && run.status === "waiting-user";
+  // The spec itself, else the spec a worked-on sub-issue belongs to.
+  const spec =
+    numbers
+      .flatMap((number) => {
+        const parent = subIssues.get(number)?.spec;
+        return (
+          specs.get(number) ??
+          (parent === undefined ? undefined : specs.get(parent)) ??
+          []
+        );
+      })
+      .at(0) ?? null;
   return {
     key: `run:${run.id}`,
     column,
@@ -150,25 +205,22 @@ function runCard(
     waiting_items: waiting ? run.waiting.map((item) => ({ ...item })) : [],
     issues,
     run,
-    // The spec itself, else the spec a worked-on sub-issue belongs to.
-    spec:
-      numbers
-        .flatMap((number) => {
-          const parent = subIssues.get(number)?.spec;
-          return (
-            specs.get(number) ??
-            (parent === undefined ? undefined : specs.get(parent)) ??
-            []
-          );
-        })
-        .at(0) ?? null,
+    spec,
+    sub_tickets: run.sub_tickets.length
+      ? run.sub_tickets
+      : spec && numbers.includes(spec.number)
+        ? specTickets(spec.number, allSubIssues)
+        : [],
     updated_at: run.updated_at,
   };
 }
 
 // Plan, build, review and ship hold fenrir runs only: an issue without a run
 // waits in todo whatever its sub-issues' labels say.
-function requirementCard(requirement: Requirement): TrackingCard {
+function requirementCard(
+  requirement: Requirement,
+  subIssues: readonly SubIssueRef[],
+): TrackingCard {
   const spec = "status" in requirement ? requirement : null;
   const column = requirement.state === "closed" ? "done" : "todo";
   const waiting = column !== "done" && (spec?.waiting.length ?? 0) > 0;
@@ -182,6 +234,7 @@ function requirementCard(requirement: Requirement): TrackingCard {
     issues: [cardIssue(requirement.number, requirement)],
     run: null,
     spec,
+    sub_tickets: spec ? specTickets(spec.number, subIssues) : [],
     updated_at:
       requirement.state === "closed"
         ? requirement.closed_at
@@ -210,15 +263,41 @@ export function buildTrackingBoard(input: TrackingInput): TrackingBoard {
     [...input.specs, ...input.issues].map((issue) => [issue.number, issue]),
   );
   const subIssues = new Map(
-    input.subIssues.map((issue) => [issue.number, issue]),
+    input.subIssues
+      .filter((issue) => !issue.task || issue.task.id === `#${issue.number}`)
+      .map((issue) => [issue.number, issue]),
   );
+  const recorded = input.runs.flatMap((run) => run.sub_tickets);
+  const repository =
+    input.repo?.toLowerCase() ??
+    [...requirements.values()]
+      .map((issue) => repositoryOf(issue.url))
+      .find((repo) => repo !== null) ??
+    null;
   const cards = [
     ...input.runs.map((run, index) =>
-      runCard(run, links[index] ?? [], requirements, specs, subIssues),
+      runCard(
+        run,
+        links[index] ?? [],
+        requirements,
+        specs,
+        subIssues,
+        input.subIssues,
+      ),
     ),
     ...[...input.specs, ...input.issues]
-      .filter((issue) => !linked.has(issue.number))
-      .map(requirementCard),
+      .filter(
+        (issue) =>
+          !linked.has(issue.number) &&
+          !recorded.some(
+            (ticket) =>
+              ticket.number === issue.number &&
+              (!repository ||
+                !repositoryOf(ticket.url) ||
+                repositoryOf(ticket.url) === repository),
+          ),
+      )
+      .map((issue) => requirementCard(issue, input.subIssues)),
   ];
   for (const card of cards) {
     board.columns[card.column].push(card);
@@ -230,5 +309,6 @@ export function buildTrackingBoard(input: TrackingInput): TrackingBoard {
     }
   }
   for (const column of Object.values(board.columns)) column.sort(compareCards);
-  return board;
+  // Cards expose run/spec data too; no nested arrays may alias the input.
+  return structuredClone(board);
 }
