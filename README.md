@@ -35,19 +35,14 @@ flowchart LR
 - **The skill** holds the workflow. Your agent follows it as the **host**: it plans, writes the task cards and checks the results.
 - **The `fenrir` CLI** is the skill's required helper. It starts the other agents in the background, tells the host when they finish and records the run. The host calls it for you.
 
-The [skill](skills/fenrir/SKILL.md) says which steps a change needs.
-
 ## Getting started
 
-You need Git, [Node.js](https://nodejs.org) 22+, [pnpm](https://pnpm.io) 10 and at least one logged-in agent CLI (`claude`, `codex` or `agy`). Cross-vendor review needs two. Projects on GitHub also need the [GitHub CLI](https://cli.github.com).
+You need Git, [Node.js](https://nodejs.org) 22+ and at least one logged-in agent CLI (`claude`, `codex` or `agy`). Cross-vendor review needs two. Projects on GitHub also need the [GitHub CLI](https://cli.github.com).
 
 **1. Install fenrir**
 
 ```bash
-git clone https://github.com/Olsondy/fenrir.git
-cd fenrir
-pnpm install --frozen-lockfile && pnpm build
-npm install -g ./cli
+npm install -g @olsondy/fenrir
 ```
 
 **2. Set up your project**
@@ -65,7 +60,7 @@ For example, in Claude Code:
 Use the fenrir skill to add CSV export to the orders page.
 ```
 
-From here on you talk to your agent. After upgrading fenrir, run `fenrir setup` again.
+From here on you talk to your agent. To upgrade, run steps 1 and 2 again.
 
 ## Board
 
@@ -73,26 +68,49 @@ To see your runs at a glance, open the local board with `fenrir board`.
 
 ![The fenrir board with four example requirements in the Plan, Build, Review and Done columns](docs/assets/board.png)
 
-## Documentation
+## Commands
 
-- [CLI guide](docs/cli.md): commands, configuration, the board, Windows
-- [Example configuration](skills/fenrir/fenrir.example.yaml)
-- [Workflow rules](skills/fenrir/SKILL.md)
-- [Architecture decisions](docs/decisions/)
+You need these:
 
-## Repository layout
+| Command | What it does |
+| --- | --- |
+| `fenrir setup` | Install or update the skill, and create the project's configuration |
+| `fenrir doctor` | Check the configuration, agent CLIs and logins |
+| `fenrir status` | Show the current run: agents, tasks, tokens and results |
+| `fenrir board` | Open the local board; `--out <file>` saves it as one HTML file, `--stop` ends it |
 
-```text
-skills/fenrir/          The workflow skill: host rules, role packets, templates
-cli/                    The CLI the skill uses, and the board (TypeScript)
-skills/dev-sop-herdr/   The first version, frozen: ticket workflow in Herdr panes
-docs/                   CLI guide, architecture decisions, notes
-install.sh              Installs the skills from a clone, for contributors
-```
+The skill runs these for you:
+
+| Command | What it does |
+| --- | --- |
+| `fenrir dispatch` | Start or resume an agent in its own worktree |
+| `fenrir watch` | Wait until an agent finishes |
+| `fenrir task add`, `set`, `batch` | Record tasks and their status |
+| `fenrir mark` | Record the phase: plan, sign-off, build, review, CI or merge |
+| `fenrir ticket create` | Create sub-tickets on GitHub |
+| `fenrir host start`, `wait`, `answer`, `check`, `resume`, `stop` | Run the host in a separate session, when that is configured |
+
+`fenrir <command> --help` lists the options.
+
+## Guide
+
+- [Set up a project](docs/cli.md#setup)
+- [Choose agents, models and commands](docs/cli.md#configuration)
+- [Use a different account per role](docs/cli.md#homes-an-account-per-role)
+- [Read the board](docs/cli.md#board)
+- [Run on Windows](docs/cli.md#windows)
 
 ## Contributing
 
-[Issues](https://github.com/Olsondy/fenrir/issues) and pull requests are welcome. Read [AGENTS.md](AGENTS.md) for the project rules, and run the [development checks](docs/cli.md#development-checks) before opening a pull request.
+[Issues](https://github.com/Olsondy/fenrir/issues) and pull requests are welcome. See [Development](docs/development.md) to build and test fenrir, and [AGENTS.md](AGENTS.md) for the project rules.
+
+```text
+skills/fenrir/          The skill: workflow rules, role packets, templates
+skills/dev-sop-herdr/   The first version, frozen: ticket workflow in Herdr panes
+cli/                    The CLI the skill uses, and the board (TypeScript)
+docs/                   Guide, development docs, architecture decisions
+install.sh              Installs the skills from a clone
+```
 
 ## License
 

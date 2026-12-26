@@ -35,19 +35,14 @@ flowchart LR
 - **技能**承载整个流程。你的 Agent 按它担任**主持者（host）**：做计划、写任务卡、检查结果。
 - **`fenrir` CLI** 是技能必需的辅助工具：在后台启动其他 Agent，完成时通知主持者，并记录过程。它由主持者替你调用。
 
-一次改动需要哪些步骤，见[技能文件](skills/fenrir/SKILL.md)。
-
 ## 快速开始
 
-需要 Git、[Node.js](https://nodejs.org) 22+、[pnpm](https://pnpm.io) 10，以及至少一个已登录的 Agent CLI（`claude`、`codex` 或 `agy`）；跨厂商审查需要两个。GitHub 上的项目还需要 [GitHub CLI](https://cli.github.com)。
+需要 Git、[Node.js](https://nodejs.org) 22+，以及至少一个已登录的 Agent CLI（`claude`、`codex` 或 `agy`）；跨厂商审查需要两个。GitHub 上的项目还需要 [GitHub CLI](https://cli.github.com)。
 
 **1. 安装 fenrir**
 
 ```bash
-git clone https://github.com/Olsondy/fenrir.git
-cd fenrir
-pnpm install --frozen-lockfile && pnpm build
-npm install -g ./cli
+npm install -g @olsondy/fenrir
 ```
 
 **2. 配置你的项目**
@@ -65,7 +60,7 @@ fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 用 fenrir 技能给订单页增加 CSV 导出。
 ```
 
-之后只需要和你的 Agent 对话。升级 fenrir 后，重新运行一次 `fenrir setup`。
+之后只需要和你的 Agent 对话。升级时，重新执行第 1、2 步。
 
 ## 看板
 
@@ -73,28 +68,51 @@ fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 
 ![fenrir 看板：四个示例需求分别处于计划、构建、审查和完成列](docs/assets/board.png)
 
-## 文档
+## 命令
 
-以下文档为英文。
+你会用到的：
 
-- [CLI 指南](docs/cli.md)：命令、配置、看板、Windows
-- [配置示例](skills/fenrir/fenrir.example.yaml)
-- [流程规则](skills/fenrir/SKILL.md)
-- [架构决策](docs/decisions/)
+| 命令 | 作用 |
+| --- | --- |
+| `fenrir setup` | 安装或更新技能，并创建项目配置 |
+| `fenrir doctor` | 检查配置、Agent CLI 和登录状态 |
+| `fenrir status` | 查看当前运行：Agent、任务、token 用量和结果 |
+| `fenrir board` | 打开本地看板；`--out <file>` 存成一个 HTML 文件，`--stop` 关闭看板 |
 
-## 目录结构
+由技能替你调用的：
 
-```text
-skills/fenrir/          流程技能：主持规则、角色文件、模板
-cli/                    技能使用的 CLI，以及看板（TypeScript）
-skills/dev-sop-herdr/   已冻结的第一版：在 Herdr 面板中运行的工单流程
-docs/                   CLI 指南、架构决策、笔记
-install.sh              从克隆的仓库安装技能，供贡献者使用
-```
+| 命令 | 作用 |
+| --- | --- |
+| `fenrir dispatch` | 在独立的 worktree 里启动或继续一个 Agent |
+| `fenrir watch` | 等待 Agent 完成 |
+| `fenrir task add`、`set`、`batch` | 记录任务及其状态 |
+| `fenrir mark` | 记录当前阶段：计划、确认、构建、审查、CI 或合并 |
+| `fenrir ticket create` | 在 GitHub 上创建子工单 |
+| `fenrir host start`、`wait`、`answer`、`check`、`resume`、`stop` | 在单独的会话里运行主持者（需要在配置中开启） |
+
+用 `fenrir <command> --help` 查看各命令的选项。
+
+## 使用指南
+
+以下内容为英文。
+
+- [配置一个项目](docs/cli.md#setup)
+- [选择 Agent、模型和验证命令](docs/cli.md#configuration)
+- [给不同角色使用不同账号](docs/cli.md#homes-an-account-per-role)
+- [看懂看板](docs/cli.md#board)
+- [在 Windows 上使用](docs/cli.md#windows)
 
 ## 参与贡献
 
-欢迎提交 [issue](https://github.com/Olsondy/fenrir/issues) 和 pull request。项目规则见 [AGENTS.md](AGENTS.md)；提交 pull request 前请先运行[开发检查](docs/cli.md#development-checks)。
+欢迎提交 [issue](https://github.com/Olsondy/fenrir/issues) 和 pull request。构建和测试方法见[开发文档](docs/development.md)，项目规则见 [AGENTS.md](AGENTS.md)。
+
+```text
+skills/fenrir/          技能：流程规则、角色文件、模板
+skills/dev-sop-herdr/   已冻结的第一版：在 Herdr 面板中运行的工单流程
+cli/                    技能使用的 CLI，以及看板（TypeScript）
+docs/                   使用指南、开发文档、架构决策
+install.sh              从克隆的仓库安装技能
+```
 
 ## 许可证
 
