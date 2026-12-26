@@ -2,8 +2,6 @@
 
 :root {
   color-scheme: light;
-  --bg: #fafafa;
-  --panel: #ffffff;
   --line: #eaeaea;
   --lane-fill: #fcfcfc;
   --lane-line: #e5e5e5;
@@ -37,8 +35,6 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #000000;
-  --panel: #0a0a0a;
   --line: #1f1f1f;
   --lane-fill: #050505;
   --lane-line: #222222;
@@ -148,19 +144,6 @@ button {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
-}
-.meter {
-  height: 3px;
-  border-radius: 3px;
-  background: var(--idle-fill);
-  margin-top: 8px;
-  overflow: hidden;
-}
-.meter > i {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--done);
 }
 .conn {
   padding: 10px 16px;
@@ -371,10 +354,6 @@ html[data-motion="live"] .phases li.now::before {
   gap: 10px;
   font-size: 12px;
   color: var(--text-2);
-}
-.progress .meter {
-  width: 140px;
-  margin: 0;
 }
 .ask {
   display: flex;
@@ -1176,19 +1155,6 @@ html[data-motion="live"] .caption .what {
 a.tool {
   text-decoration: none;
   color: inherit;
-}
-.top-row.spec-row {
-  flex-wrap: nowrap;
-}
-.top-row.spec-row > :not(h1) {
-  flex: none;
-}
-.top h1.spec-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .lang {
   border: 1px solid var(--line);

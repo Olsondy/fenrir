@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { BOARD_STRINGS } from "../../src/board/strings.js";
-import { stamp } from "../lib/format.js";
+import { repoUrl, stamp } from "../lib/format.js";
 import { I18n, type Lang, useT } from "../lib/i18n.js";
 import { BrandMark, Icon } from "./common.js";
 
@@ -9,33 +9,40 @@ const HOME_HASH = "#";
 export function TopBar({
   project,
   repo,
-  crumb,
+  home,
   waiting,
   online,
   snapshotAt,
 }: {
   project: string;
   repo: string | null;
-  crumb?: string;
+  /** The tracking page itself; every other page links back to it. */
+  home: boolean;
   waiting: number;
   online: boolean;
   /** Set on a static export: when its data was read. */
   snapshotAt?: string;
 }) {
   const t = useT(),
-    valid = repo && /^[\w.-]+\/[\w.-]+$/.test(repo),
-    label = t(valid ? "projectRepo" : "projectDir", {
-      name: valid ? repo : project,
+    href = repoUrl(repo),
+    label = t(href ? "projectRepo" : "projectDir", {
+      name: (href && repo) || project,
     });
   return (
     <nav class="gbar" aria-label={t("tracking")}>
       <span class="gbrand">
-        <BrandMark />
-        <b>fenrir</b>
+        <a
+          class="ghome"
+          href={HOME_HASH}
+          aria-label={`fenrir · ${t("tracking")}`}
+        >
+          <BrandMark />
+          <b>fenrir</b>
+        </a>
         <span class="project">
-          {valid ? (
+          {href ? (
             <a
-              href={`${"https:" + "//github.com/"}${repo}`}
+              href={href}
               target="_blank"
               rel="noopener noreferrer"
               title={label}
@@ -52,17 +59,8 @@ export function TopBar({
           )}
         </span>
       </span>
-      <a class={`gcrumb${crumb ? "" : " here"}`} href={HOME_HASH}>
-        {t("tracking")}
-      </a>
-      {crumb && (
-        <>
-          <span class="gsep">›</span>
-          <span class="gcur">{crumb}</span>
-        </>
-      )}
       <span class="gfill" />
-      {crumb && waiting > 0 && (
+      {!home && waiting > 0 && (
         <a class="gwait" href={HOME_HASH}>
           {t("waitButton", { n: waiting })}
         </a>
@@ -79,6 +77,45 @@ export function TopBar({
         </span>
       )}
     </nav>
+  );
+}
+export function BackLink() {
+  const t = useT();
+  return (
+    <a class="back" href={HOME_HASH}>
+      ← {t("tracking")}
+    </a>
+  );
+}
+/** The issues a page is about, as the largest thing in its header. */
+export function IssueNumbers({
+  numbers,
+  repo,
+}: {
+  numbers: number[];
+  repo: string | null;
+}) {
+  const t = useT(),
+    base = repoUrl(repo);
+  if (!numbers.length) return null;
+  return (
+    <span class="hero">
+      {numbers.map((number) =>
+        base ? (
+          <a
+            key={number}
+            href={`${base}/issues/${number}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t("openOnGitHub")}
+          >
+            #{number}
+          </a>
+        ) : (
+          <span key={number}>#{number}</span>
+        ),
+      )}
+    </span>
   );
 }
 export function Tools({ lead }: { lead?: ComponentChildren }) {

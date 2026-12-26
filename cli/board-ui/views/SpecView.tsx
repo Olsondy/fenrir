@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { SpecDetail } from "../../src/board/types.js";
-import { Tools } from "../components/chrome.js";
-import { Icon, StatusToken } from "../components/common.js";
+import { BackLink, IssueNumbers, Tools } from "../components/chrome.js";
+import { Icon, Meter, StatusToken } from "../components/common.js";
 import { ticketLaneName } from "../flow/layout.js";
 import { clock, githubUrl } from "../lib/format.js";
 import { useT } from "../lib/i18n.js";
@@ -11,9 +11,11 @@ import { Graph } from "./Graph.js";
 import { TaskRows } from "./RunView.js";
 export function SpecView({
   detail,
+  repo,
   task: addressed,
 }: {
   detail: SpecDetail;
+  repo: string | null;
   /** The ticket that the address selects. */
   task?: string | undefined;
 }) {
@@ -22,9 +24,6 @@ export function SpecView({
     [showDone, setShowDone] = useState(detail.tasks.length <= 12),
     now = useNow(false),
     sp = detail.spec,
-    pct = sp.progress.total
-      ? Math.round((sp.progress.done / sp.progress.total) * 100)
-      : 0,
     task = detail.tasks.find((item) => item.id === selected),
     ticket = task?.ticket,
     shown = showDone
@@ -42,7 +41,6 @@ export function SpecView({
               ? "planned"
               : "idle"
           : runStatusKey(sp.status),
-    href = githubUrl(sp.url),
     ticketHref = githubUrl(ticket?.url);
   useEffect(() => {
     if (addressed) setSelected(addressed);
@@ -61,10 +59,12 @@ export function SpecView({
   return (
     <>
       <header class="panel top">
-        <div class="top-row spec-row">
-          <h1 class="spec-title" title={sp.title}>
-            {sp.title}
-          </h1>
+        <div class="top-row">
+          <BackLink />
+          <Tools />
+        </div>
+        <div class="top-row hero-row">
+          <IssueNumbers numbers={[sp.number]} repo={repo} />
           <StatusToken
             status={status}
             label={t(
@@ -75,26 +75,14 @@ export function SpecView({
           />
           <span class="progress">
             {sp.progress.done} / {sp.progress.total}
-            <span class="meter">
-              <i style={{ width: `${pct}%` }} />
-            </span>
+            <Meter done={sp.progress.done} total={sp.progress.total} />
           </span>
-          <Tools
-            lead={
-              href && (
-                <a
-                  class="tool"
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={t("openOnGitHub")}
-                >
-                  <Icon name="ext" />#{sp.number}
-                </a>
-              )
-            }
-          />
         </div>
+        <h1 class="name rt">
+          <span class="rt-issue" title={sp.title}>
+            {sp.title}
+          </span>
+        </h1>
         <div class="counts">
           {counts
             .filter((key) => sp.counts[key])

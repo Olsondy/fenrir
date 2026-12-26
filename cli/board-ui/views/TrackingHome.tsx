@@ -6,7 +6,7 @@ import type {
   TrackingColumn,
 } from "../../src/board/types.js";
 import { Tools } from "../components/chrome.js";
-import { Icon, StatusToken } from "../components/common.js";
+import { Icon, Meter, StatusToken } from "../components/common.js";
 import { ModelsButton } from "../components/RoleModels.js";
 import { isLiveLane } from "../lib/dock.js";
 import { usagePair } from "../lib/format.js";
@@ -39,15 +39,6 @@ const columns: TrackingColumn[] = [
   "ship",
   "done",
 ];
-function Meter({ done, total }: { done: number; total: number }) {
-  return (
-    <span class="kmeter">
-      <i
-        style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }}
-      />
-    </span>
-  );
-}
 /** The element under the pointer or with the keyboard focus that the tooltip is about. */
 interface Tip {
   card: string;
@@ -301,12 +292,9 @@ function TrackingCard({
           </span>{" "}
           · {run.phase ? t(`phase.${run.phase}`) : "—"}
           {!hasSubs && run.counts.total > 0 && (
-            <>
-              <Meter done={run.counts.done} total={run.counts.total} />
-              <span class="mono">
-                {run.counts.done}/{run.counts.total}
-              </span>
-            </>
+            <span class="mono">
+              · {run.counts.done}/{run.counts.total}
+            </span>
           )}
         </div>
       )}

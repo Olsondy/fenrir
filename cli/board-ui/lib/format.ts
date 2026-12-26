@@ -92,6 +92,12 @@ export function tidyPaths(text: string): string {
 export function githubUrl(url: string | null | undefined): string | null {
   return url?.startsWith("https://github.com/") ? url : null;
 }
+/** The address of a repository named `owner/name`; null for anything else. */
+export function repoUrl(repo: string | null): string | null {
+  return repo && /^[\w.-]+\/[\w.-]+$/.test(repo)
+    ? `https://github.com/${repo}`
+    : null;
+}
 
 /** "↑in ↓out" with a dash for a count the vendor did not report (never a stand-in 0). */
 export function usagePair(usage: {

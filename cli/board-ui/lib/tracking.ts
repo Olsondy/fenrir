@@ -1,6 +1,7 @@
 import type {
   BoardOverview,
   ManagedHost,
+  RunDetail,
   RunLaneSummary,
   RunStatus,
   SubTicketSummary,
@@ -34,6 +35,22 @@ export function waitingKey(card: TrackingCard): string {
 /** The managed host's own cost, once one is reported. */
 export function hostCost(host: ManagedHost): string | null {
   return host.usage?.cost ? money(host.usage.cost) : null;
+}
+/**
+ * What the whole run cost, once anyone reported a cost. Not every vendor does: with an agent that
+ * reported usage without a cost, the amount is only a lower bound.
+ */
+export function runCost(
+  detail: RunDetail,
+): { amount: string; partial: boolean } | null {
+  const { usage, host } = detail.summary;
+  if (!usage?.cost) return null;
+  return {
+    amount: money(usage.cost),
+    partial: [...detail.lanes, ...(host ? [host] : [])].some(
+      (item) => item.usage && !item.usage.cost,
+    ),
+  };
 }
 export function doneCards<T>(cards: T[], expanded: boolean): T[] {
   return expanded ? cards : cards.slice(0, 6);

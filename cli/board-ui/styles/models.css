@@ -147,7 +147,7 @@
 }
 .rm-seg button[aria-pressed="true"] {
   font-weight: 700;
-  color: var(--cream);
+  color: var(--page);
   background: var(--ink);
 }
 /* Greyed out as a whole, with the current level still readable. */
@@ -166,7 +166,7 @@
 /* An account this computer does not define, also on a read-only page. */
 .rm-seg button.gone[aria-pressed="true"],
 .rm-seg button.gone:disabled[aria-pressed="true"] {
-  color: var(--cream);
+  color: var(--page);
   background: var(--fail);
 }
 .rm-pick:focus-visible,

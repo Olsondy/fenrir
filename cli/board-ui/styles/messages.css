@@ -111,7 +111,7 @@ html[data-motion="live"] .people .on {
 }
 .face.host {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--page);
 }
 .face .logo {
   width: 19px;

@@ -13,7 +13,6 @@ import { frameLoader } from "./lib/replay.js";
 import { type BoardRoute, initialRoute, parseHash } from "./lib/router.js";
 import { readSnapshot, useBoardData } from "./lib/store.js";
 import { messageLoader } from "./lib/talk.js";
-import { runHeading } from "./lib/tracking.js";
 import { RunView } from "./views/RunView.js";
 import { SpecView, WaitingView } from "./views/SpecView.js";
 import { TrackingHome } from "./views/TrackingHome.js";
@@ -45,20 +44,6 @@ export function App() {
     run = data.runDetail,
     spec = data.specDetail,
     waiting = overview?.tracking.counts.waiting ?? 0;
-  const heading =
-    route.kind === "run" && overview && run
-      ? runHeading(overview, route.id, run.summary.title)
-      : null;
-  const crumb =
-    route.kind === "run"
-      ? heading
-        ? `${heading.numbers.length ? `${heading.numbers.map((n) => `#${n}`).join(" · ")} ` : ""}${heading.title}`
-        : route.id
-      : route.kind === "spec"
-        ? spec
-          ? `#${spec.spec.number} ${spec.spec.title}`
-          : `#${route.number}`
-        : undefined;
   return (
     <I18n.Provider value={{ lang, t, setLang }}>
       <SvgDefs />
@@ -66,7 +51,7 @@ export function App() {
         <TopBar
           project={overview?.project ?? "fenrir"}
           repo={overview?.tracker.repo ?? null}
-          {...(crumb ? { crumb } : {})}
+          home={route.kind === "home"}
           waiting={waiting}
           online={data.online}
           {...(data.isSnapshot && overview
@@ -106,7 +91,12 @@ export function App() {
               <WaitingView title={t("waitingRun", { id: route.id })} />
             )
           ) : spec ? (
-            <SpecView key={spec.spec.number} detail={spec} task={route.task} />
+            <SpecView
+              key={spec.spec.number}
+              detail={spec}
+              repo={overview?.tracker.repo ?? null}
+              task={route.task}
+            />
           ) : (
             <WaitingView title={t("waitingSpec", { n: route.number })} />
           )}

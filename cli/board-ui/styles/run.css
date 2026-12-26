@@ -37,7 +37,7 @@
 }
 .view-switch button[aria-pressed="true"] {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--page);
 }
 
 /* The dock. */

@@ -104,6 +104,16 @@ export function SvgDefs() {
     </svg>
   );
 }
+/** Finished tasks of all tasks, as a solid bar. */
+export function Meter({ done, total }: { done: number; total: number }) {
+  return (
+    <span class="kmeter">
+      <i
+        style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }}
+      />
+    </span>
+  );
+}
 export function BrandMark() {
   return (
     <svg
