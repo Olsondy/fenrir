@@ -300,6 +300,192 @@ function fixture(): RunEvent[] {
   ];
 }
 
+describe("run sub-ticket summaries", () => {
+  const subTicket = (id: string, second: number, after: string[] = []) =>
+    event(second, {
+      source: "host",
+      type: "task.added",
+      task: id,
+      title: `Task ${id}`,
+      owner: "worker",
+      branch: `feat/${id}`,
+      after,
+    });
+  const linked = (
+    task: string,
+    second: number,
+    issue: number,
+    url = `https://github.com/acme/garden/issues/${issue}`,
+  ) => event(second, { source: "cli", type: "task.issue", task, issue, url });
+  const events = () => [
+    added("plan", 0),
+    status("plan", "done", 1),
+    subTicket("soil", 2),
+    subTicket("water", 3, ["soil", "plan"]),
+    subTicket("flowers", 4, ["water", "plan"]),
+    linked("soil", 5, 11),
+    linked("water", 6, 12),
+    status("soil", "done", 7),
+    dispatched("builder", 1, 8, "water"),
+    event(9, {
+      source: "cli",
+      type: "agent.started",
+      agent: "builder",
+      attempt: 1,
+      pid: 42,
+    }),
+    event(10, {
+      source: "agent",
+      type: "agent.model",
+      agent: "builder",
+      attempt: 1,
+      model: "garden-model",
+    }),
+  ];
+
+  it("preserves registration order, dependencies and the running worker independently of task sorting", () => {
+    const detail = buildRunDetail(snapshot(events()));
+    expect(detail.tasks.map((task) => task.id)).toEqual([
+      "water",
+      "flowers",
+      "plan",
+      "soil",
+    ]);
+    expect(detail.summary.sub_tickets).toEqual([
+      {
+        id: "soil",
+        number: 11,
+        url: "https://github.com/acme/garden/issues/11",
+        title: "Task soil",
+        status: "done",
+        after: [],
+        lane: null,
+      },
+      {
+        id: "water",
+        number: 12,
+        url: "https://github.com/acme/garden/issues/12",
+        title: "Task water",
+        status: "running",
+        after: ["soil"],
+        lane: {
+          role: "worker",
+          kind: "codex",
+          model: "garden-model",
+          effort: null,
+          model_source: "agent",
+          status: "running",
+          started_at: at(9),
+        },
+      },
+      {
+        id: "flowers",
+        number: null,
+        url: null,
+        title: "Task flowers",
+        status: "planned",
+        after: ["water"],
+        lane: null,
+      },
+    ]);
+  });
+
+  it("replays task registration, issue links and worker state only as of until", () => {
+    const source = snapshot(events());
+    for (let until = 0; until <= source.events.length; until++) {
+      expect(
+        buildRunDetail(replayLog(source), { until }).summary.sub_tickets,
+      ).toEqual(buildRunDetail(source, { until }).summary.sub_tickets);
+    }
+    expect(buildRunDetail(source, { until: 2 }).summary.sub_tickets).toEqual(
+      [],
+    );
+    expect(
+      buildRunDetail(source, { until: 3 }).summary.sub_tickets,
+    ).toMatchObject([
+      { id: "soil", number: null, url: null, status: "ready", lane: null },
+    ]);
+    expect(
+      buildRunDetail(source, { until: 6 }).summary.sub_tickets,
+    ).toMatchObject([{ number: 11 }, { number: null }, { number: null }]);
+    expect(
+      buildRunDetail(source, { until: 8 }).summary.sub_tickets[1],
+    ).toMatchObject({ status: "ready", lane: null });
+    expect(
+      buildRunDetail(source).flow_steps.map((step) => step.index),
+    ).not.toContain(6);
+    expect(
+      buildRunDetail(source).flow_steps.map((step) => step.index),
+    ).not.toContain(7);
+  });
+
+  it("selects the newest live lane, then the newest completed lane for each sub-ticket", () => {
+    const source = snapshot([
+      subTicket("soil", 0),
+      dispatched("first", 1, 1, "soil"),
+      dispatched("second", 1, 2, "soil"),
+      dispatched("third", 1, 3, "soil"),
+      exited("third", 1, 4),
+      exited("second", 1, 5),
+      exited("first", 1, 6),
+    ]);
+    expect(
+      buildRunDetail(source, { until: 4 }).summary.sub_tickets[0]?.lane,
+    ).toEqual(
+      buildRunDetail(snapshot([dispatched("third", 1, 3, "soil")])).summary
+        .latest_lane,
+    );
+    expect(
+      buildRunDetail(source, { until: 5 }).summary.sub_tickets[0]?.lane
+        ?.started_at,
+    ).toBeNull();
+    // Model and effort identify which lane was selected, including live preference.
+    source.events[1] = {
+      ...source.events[1],
+      model: "first-model",
+    } as RunEvent;
+    source.events[2] = {
+      ...source.events[2],
+      model: "second-model",
+      effort: "high",
+    } as RunEvent;
+    source.events[3] = {
+      ...source.events[3],
+      model: "third-model",
+    } as RunEvent;
+    expect(
+      buildRunDetail(source, { until: 5 }).summary.sub_tickets[0]?.lane,
+    ).toMatchObject({
+      model: "second-model",
+      effort: "high",
+      model_source: "config",
+      status: "starting",
+    });
+    expect(
+      buildRunDetail(source, { until: 6 }).summary.sub_tickets[0]?.lane?.model,
+    ).toBe("first-model");
+    expect(buildRunDetail(source).summary.sub_tickets[0]?.lane).toMatchObject({
+      model: "third-model",
+      status: "succeeded",
+    });
+  });
+
+  it("uses events without run.json and keeps old logs empty and unsafe issue URLs null", () => {
+    const source = snapshot([
+      subTicket("soil", 0),
+      linked("soil", 1, 11, "javascript:alert(1)"),
+    ]);
+    source.run_error = "Invalid run record";
+    expect(buildRunDetail(source).summary.sub_tickets).toMatchObject([
+      { number: 11, url: null, lane: null },
+    ]);
+    expect(
+      buildRunDetail(snapshot([subTicket("soil", 0)])).summary.sub_tickets,
+    ).toMatchObject([{ number: null, url: null }]);
+    expect(buildRunDetail(snapshot(fixture())).summary.sub_tickets).toEqual([]);
+  });
+});
+
 describe("board model", () => {
   it("keeps effort on its own attempt and replays model and effort together", () => {
     const events = [
@@ -1083,6 +1269,7 @@ describe("board model", () => {
       branches: [],
       started_at: null,
       latest_lane: null,
+      sub_tickets: [],
     });
   });
 

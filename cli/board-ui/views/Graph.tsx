@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   BoardTask,
   RunDetail,
   SpecDetail,
 } from "../../src/board/types.js";
-import { Icon } from "../components/common.js";
+import { Icon, RoughLines } from "../components/common.js";
 import {
   diffEffects,
   type Effect,
@@ -81,6 +81,8 @@ export function Graph({
     l = layout(all, detail),
     byId = new Map(tasks.map((task) => [task.id, task])),
     since = judgedSince(detail),
+    roughId = `rough-lines-${useId()}`,
+    rough = `url(#${roughId})`,
     canvas = useRef<HTMLDivElement>(null),
     scrolled = useRef<string | null>(null),
     overlay = useRef<SVGSVGElement>(null),
@@ -244,6 +246,7 @@ export function Graph({
           aria-label={t("graphAria")}
         >
           <defs>
+            <RoughLines id={roughId} width={l.width} height={l.height} />
             {[
               ["arrow", "var(--edge-done)"],
               ["arrow-live", "var(--accent)"],
@@ -311,6 +314,7 @@ export function Graph({
                     key={`${id}>${task.id}`}
                     class={`edge ${state}`}
                     d={geo.d}
+                    filter={rough}
                     marker-end={`url(#${marker[state]})`}
                   />
                   {(state === "returned" || state === "passed") && (
@@ -350,6 +354,7 @@ export function Graph({
                   ["arc"],
                 )}
                 d={arcGeometry(a, b)}
+                filter={rough}
                 marker-end="url(#arrow-rw)"
               />
             ) : null;

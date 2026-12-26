@@ -1,27 +1,38 @@
+/** `task` is the run's task, or the spec's ticket, that the page selects. */
 export type BoardRoute =
   | { kind: "home" }
-  | { kind: "run"; id: string }
-  | { kind: "spec"; number: number };
-export function parseHash(hash: string): BoardRoute {
-  const spec = /^#spec=([1-9]\d{0,9})$/.exec(hash);
-  if (spec) return { kind: "spec", number: Number(spec[1]) };
-  if (hash.startsWith("#run=")) {
-    try {
-      const id = decodeURIComponent(hash.slice(5));
-      if (/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id))
-        return { kind: "run", id };
-    } catch {
-      /* Invalid escape. */
-    }
+  | { kind: "run"; id: string; task?: string }
+  | { kind: "spec"; number: number; task?: string };
+function decode(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    // An invalid escape names nothing.
+    return null;
   }
-  return { kind: "home" };
+}
+export function parseHash(hash: string): BoardRoute {
+  const match = /^#(run|spec)=([^&]*)(?:&task=([^&]+))?$/.exec(hash);
+  if (!match) return { kind: "home" };
+  const [, kind, name = "", rawTask = ""] = match,
+    decoded = decode(rawTask),
+    task = decoded ? { task: decoded } : {};
+  if (kind === "spec")
+    return /^[1-9]\d{0,9}$/.test(name)
+      ? { kind: "spec", number: Number(name), ...task }
+      : { kind: "home" };
+  const id = decode(name);
+  return id !== null && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)
+    ? { kind: "run", id, ...task }
+    : { kind: "home" };
 }
 export function routeHash(route: BoardRoute): string {
-  return route.kind === "home"
-    ? ""
-    : route.kind === "run"
+  if (route.kind === "home") return "";
+  const base =
+    route.kind === "run"
       ? `#run=${encodeURIComponent(route.id)}`
       : `#spec=${route.number}`;
+  return route.task ? `${base}&task=${encodeURIComponent(route.task)}` : base;
 }
 /**
  * The page to open first: the address's hash, else the page a static export was asked to open

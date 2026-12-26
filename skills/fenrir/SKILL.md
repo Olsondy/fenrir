@@ -38,7 +38,7 @@ fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 
 ## 1. Size and level
 
-One run is one requirement that one host can hold in context. If it is larger, ask the user whether to split it or use the first-version ticket workflow.
+One run is one requirement that one host can hold in context. If it is larger, ask the user whether to split it into several runs or use the first-version ticket workflow. Within a `full` run, the plan can split the work into sub-tickets that workers build side by side (§4.1).
 
 Every run has a level. Recommend **full** when any of these holds, **lite** otherwise:
 
@@ -51,7 +51,7 @@ Every run has a level. Recommend **full** when any of these holds, **lite** othe
 | | Lite | Full |
 |---|---|---|
 | Plan (§3) | short host plan and sign-off only when §3 requires them | two independent plans, merged, reviewed by the plan partner and signed off |
-| Task cards (§4) | one, checked once after handover | four at most, checked together |
+| Workers (§4) | one card, one worker | one card, or one per sub-ticket, each with its own worker and branch |
 | Review (§5) | one alongside CI for code changes beyond docs, text, styles or tests | at most two cycles before CI |
 | Ship (§6) | pull request, CI, user agrees to merge | pull request, CI, user agrees to merge |
 
@@ -78,7 +78,9 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
   plan-review.md                 # 3.2 partner's findings on plan.md + host disposition (full)
   prototype/                     # 3.3 host.html, partner.html, final.html (requirements with a user interface)
   cards/<n>-<slug>.md            # 4.2 task cards
+  tickets/<task>.md              # 4.5 texts of the sub-tickets on GitHub
   receipts/<n>-<slug>.md         # 4.3 worker final messages
+  check.md                       # 5 what the review and the merge need to know (full)
   reviews/cycle-<c>.md           # 5 reviewer final messages + host disposition
 ```
 
@@ -90,16 +92,17 @@ Write the host-authored files yourself. Copy an agent's output from the `final_m
 
 The event log shows the user where the work is and what is still open. The CLI records agent lifecycle and activity; you record tasks and phases.
 
-Record all updates that are due at the same moment in one call of `fenrir task batch`. Use `fenrir task add`, `fenrir task set` and `fenrir mark` only for an update that stands alone. After the user signs off, for example at `full`:
+Record all updates that are due at the same moment in one call of `fenrir task batch`. Use `fenrir task add`, `fenrir task set` and `fenrir mark` only for an update that stands alone. After the user signs off, for example at `full` with two sub-tickets:
 
 ```bash
 fenrir task batch --run <id> <<'EOF'
 set signoff done --note "Option A"
 mark build
-add card-1 --title "Export endpoint" --owner worker --after signoff
-add page --title "Export page" --owner host --after signoff
-add receipt-1 --title "Check the export endpoint" --owner host --after card-1
-add review-1 --title "Review cycle 1" --owner reviewer --after receipt-1 --after page
+add export --title "Export endpoint" --owner worker --after signoff --branch feat/orders-export
+add import --title "Import endpoint" --owner worker --after signoff --branch feat/orders-import
+add page --title "Orders page" --owner host --after signoff
+add merge-1 --title "Check and merge export and import" --owner host --after export --after import
+add review-1 --title "Review cycle 1" --owner reviewer --after merge-1 --after page
 EOF
 ```
 
@@ -113,7 +116,8 @@ What to record:
 - On the first phase, name the requirement for the board: `--title <text>` (in the user's language), and `--issue <n>` for each GitHub issue the run works on, when there is one.
 - Register a task before work on it starts: `add <task> --title <text> --owner <host|user|role> --after <task>`. Repeat `--after` per dependency; omit it when there is none.
   - Register sign-off (user) only when §3 requires it. When §3.3 applies, register both prototypes: `prototype-host` (host) and `prototype-partner` (the plan partner's role). At `full`, register the partner plan, the plan merge and the partner's review of the merged plan (`plan-review`, the plan partner's role) when you mark `plan`. Sign-off comes `--after` all of these.
-  - With `mark build`, register the card or cards, their receipt checks and any work the host owns. Wait for sign-off if required. At `full`, register the first review too.
+  - With `mark build`, register the card and its receipt check, or every sub-ticket with `--branch <its branch>` and one check for each batch (§4.5), and any work the host owns. Wait for sign-off if required. At `full`, register the first review too.
+  - `--branch` is for sub-tickets only: it makes the task one, and the board shows it in the parent's card. Its `--after` names the sub-tickets whose merged work it needs.
   - At `lite`, register CI and, when needed, review after the receipt check and any host work. Start them in the same turn (§5). With no CI, register the local full-suite check in its place. At `full`, register CI or the local full-suite check after the passing review.
   - Register the merge task after verification and any review or corrections are complete. Use `--after` for CI or the local check and for the review when there was one.
   - Reopen the card for worker rework. Register any host fix, new receipt check or review as required by §4.4 and §5.
@@ -181,7 +185,7 @@ At `full`, start with §3.1 and get the user's sign-off before building.
 
 Write `plan.md`:
 
-- **Plan**: goal, scope, out of scope, level, interfaces, acceptance criteria, the files and sibling places each change touches, the split of work (§4.1): the task cards in their order, and what the host writes; verification commands. At `lite`, write one card. At `full`, give the reason if the plan has no card. A small change alone does not justify skipping the card.
+- **Plan**: goal, scope, out of scope, level, interfaces, acceptance criteria, the files and sibling places each change touches, the split of work (§4.1): the card, or the sub-tickets with the interface, acceptance criteria, owned files and dependencies of each, and what the host writes; verification commands. At `full`, say in one sentence why the work is split or not, and give the reason if the plan has no card. A small change alone does not justify skipping the card.
 - **Adoption record** (full): points both plans agree on; points adopted from the partner and why; partner points rejected and why; host points dropped and why. Where the plans disagree, check the code and data; facts beat opinions. Verify anything the partner marked as a guess before adopting it.
 - **Open decisions**: disagreements that the code does not settle and that change the result. Give each one your recommendation and the consequence of each option.
 
@@ -191,7 +195,7 @@ At `full`, the plan partner then reviews `plan.md` once, before any prototype an
 2. Copy the final message to `plan-review.md` and add a `## Disposition` section: for each finding, adopted (what changed in `plan.md`) or rejected (reason, with evidence). Check a finding against the code before you decide. Changes to the plan do not start another review.
 3. In the sign-off message, give every finding with what you did about it, and the reason for each rejected one. If there were none, say so.
 
-When sign-off is required, show the plan summary and open decisions in one message. Include both prototypes when §3.3 applies. Record the user's answer under `## Sign-off` in `plan.md` before starting the build.
+When sign-off is required, show the plan summary and open decisions in one message. Include both prototypes when §3.3 applies. When the work is split, list the sub-tickets and say that the sign-off also covers creating them on GitHub; do not ask for that again. Record the user's answer under `## Sign-off` in `plan.md` before starting the build.
 
 ### 3.3 UI prototypes
 
@@ -224,8 +228,11 @@ Whoever writes the code tests it and fixes it.
   - the visible user interface: layout, styling, interaction. Follow the prototype named in `plan.md` and record deliberate deviations in the card or plan;
   - text for the user and rule texts;
   - what the worker's sandbox cannot do: installing dependencies, commits, merges, pushes, checks that need the network.
-- **Several cards** (full only, four at most): split the plan when it divides into parts with a fixed interface between them. They run one after another on the feature branch, each in a worker session of its own, and are checked once, together, after the last one. Dispatch the next card when the previous agent succeeded and its receipt starts with `STATUS: done`; do not check or commit in between. Otherwise deal with that card first.
-- While a worker runs, work on the host's own parts.
+- **One ticket, one worker.** Work that one worker can finish gets one card on the feature branch.
+- **Sub-tickets** (`full` only, never at `lite`): split the work when its parts change different files, have a fixed interface between them, and are each large enough to be worth a worker of its own. Otherwise do not split. Each sub-ticket has one worker, a card, and a branch and worktree of its own. Build them as §4.5 says.
+  - At most `sub_tickets.max_count` in the config (default 4).
+  - Sub-tickets that run at the same time never own the same file. Let one wait for the other, or join them.
+- While workers run, work on the host's own parts, on the feature branch.
 
 ### 4.2 Task card
 
@@ -236,11 +243,11 @@ fenrir dispatch --run <id> --role <worker-role> --branch <feature-branch> --prom
 ```
 
 - List the exact commands for the affected tests, type-check, lint, and the build when the change can break it. List a full-suite command only when the change affects the whole suite, such as a change to its setup. Give the reason. Omit commands covered by another listed command. Leave checks that also read files you edit meanwhile for the host.
-- While the worker runs, do not edit the files its card owns, nor files that its verification reads.
+- While the worker runs, do not edit the files its card owns, nor, in the same worktree, files that its verification reads.
 
 ### 4.3 Receipt
 
-At `lite`, check the card once after handover. At `full`, check all the cards together after the last card ends.
+Check the card once after handover. Check sub-tickets per batch, with the differences in §4.5.
 
 1. Copy each final message to `receipts/<n>-<slug>.md`; after a resume, to `receipts/<n>-<slug>-<attempt>.md`. It must name every command of the card's verification with its exit code, or the reason why it did not run.
 2. Read the worktree diff and check it against each card's acceptance criteria and sibling list.
@@ -264,7 +271,7 @@ Put all findings that qualify and are known at that point into one correction. A
 
 Send corrections to the worker that wrote the work. Leave the worker's logic to that worker. Do not fix it yourself or hand it to a subagent.
 
-1. Collect the findings that need fixing first and sort them by the card that owns the file or behavior, so that one resume per card carries them all. A finding between two cards goes to the card whose interface is not met. Resume the workers one after the other, each in its own session.
+1. Collect the findings that need fixing first and sort them by the card that owns the file or behavior, so that one resume per card carries them all. A finding between two cards goes to the card whose interface is not met. Each worker is resumed in its own session; those of different sub-tickets can work at the same time.
 2. Record it: `fenrir task set --run <id> <card-task> rework --by <task that found it> --note <what is wrong>`. Leave `--by` out when no registered task found it. An open receipt check of that card stays open until the card passes. When the receipt check is already `done`, register a new one (`--after <card-task>`).
 3. Write the correction to a file: each finding with its evidence (location, failing command, error text), the expected behavior, the guard it needs (§5), the verification to run, and what changed in the worktree since the worker's last receipt. Do not prescribe the code.
 4. Resume the worker, then check its receipt (§4.3):
@@ -288,11 +295,53 @@ Send corrections to the worker that wrote the work. Leave the worker's logic to 
 - **The session cannot be resumed**, or the agent's account has reached its limit and the user has given the role another one: resume with `--new-session` added. The agent goes on in a new session that gets its earlier prompts and replies.
 - **The worker's sandbox blocks the fix:** do the blocked step yourself and record it in the receipt copy.
 
+### 4.5 Sub-tickets
+
+The **parent's branch** is the run's feature branch. A **batch** is every sub-ticket whose dependencies are merged into it.
+
+**Create them** after the sign-off, all at once:
+
+1. Register them (§2.1), each with a branch beside the parent's: `feat/orders-export` for `feat/orders`, never `feat/orders/export`.
+2. Write a card for each. Under "Not yours", name the files of the other sub-tickets and of the host.
+3. With a GitHub remote, write a text for each to `tickets/<task>.md`: goal, interface, acceptance criteria, out of scope, in the project's language and without paths of the run directory. Then, in the order of their dependencies:
+
+   ```bash
+   fenrir ticket create --run <id> --task <task> --title <text> --body-file .fenrir/runs/<id>/tickets/<task>.md
+   ```
+
+   It links the issue under the run's issue and sets what blocks it. When it fails, run the same command again; it never creates a second issue. Without a GitHub remote, skip this step: the cards are the sub-tickets.
+
+**Build a batch:**
+
+1. Commit your own work on the parent's branch, so that the batch starts from it.
+2. When the project has dependencies to install, create each worktree and install them: `git worktree add .worktree/<branch> -b <branch> <parent's branch>`.
+3. Dispatch every sub-ticket of the batch, with `--from <parent's branch>`. At most `sub_tickets.max_parallel` workers run at once (default 2). In a managed run, the others wait and start by themselves; otherwise dispatch the next one when a worker has ended.
+4. When the interface between them turns out wrong while they run, let them finish and send the affected card a correction. Ask the user when it contradicts the signed-off plan.
+
+**Check and merge a batch** when all its workers have ended:
+
+1. Copy the receipts (§4.3). One subagent reads the diff of each sub-ticket against its card, acceptance criteria and owned files. It returns a verdict and findings with their locations for each, nothing else. Without subagents, do it yourself.
+2. Send back what qualifies (§4.4). Merge the sub-tickets that passed; the others follow when they pass.
+3. For each one that passed, in the order of their dependencies:
+   1. commit its work on its branch;
+   2. merge the parent's branch into it: `git -C <its worktree> merge <parent's branch>`. On a conflict, resume its worker with the conflicting files; the worker edits them and you commit the merge;
+   3. merge it into the parent's branch: `git -C <feature worktree> merge --no-ff <its branch>`.
+4. Run one verification round on the parent's branch (§2.3), not one per sub-ticket.
+5. Set the merged sub-tickets `done` and build the next batch.
+
+**A worker fails or reports `blocked`:** the others run on. Find out why, correct the card and dispatch again. When it fails again, or the plan would have to change, set it `failed` with a `--note` and ask the user. Go on with the sub-tickets that do not depend on it; the others stay `planned`.
+
+**A finding after the merge** (verification, review, CI): commit your own work, merge the parent's branch into the sub-ticket's branch, resume its worker there, commit, and merge it back as above.
+
+Keep the worktrees and branches of the sub-tickets until the run is merged: their workers may have to go on.
+
 ## 5. Review
 
 At `lite`, decide after your check passes. If the diff changes only docs, text, styles or tests, skip review. If any other code changes, dispatch one review with `review.role` and start CI in the same turn. Without CI, run the local full-suite check after dispatching the review. Use §4.4 to decide which findings go back. A correction does not start another review unless code changed to resolve a merge conflict.
 
-At `full`, review before CI. Use `review.role` and at most `review.max_cycles` cycles.
+At `full`, review before CI. Use `review.role` and at most `review.max_cycles` cycles. When the work was split, review once everything is merged into the feature branch, never per sub-ticket.
+
+At `full`, write `check.md` before the first review: the commit under review, each card with its branch, agent and receipt, the verification run and its results, deviations from the plan and the prototype, findings left open with their scenario, and what is still to do. Whoever goes on from here may know nothing but this file and `plan.md`.
 
 Prefer a reviewer whose vendor differs from the one that wrote most of the diff. A user may run only two vendors, or one; then same-vendor review is allowed. Say so in the review prompt's context and record it in `reviews/cycle-<c>.md` and the PR.
 
@@ -330,10 +379,10 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 
 ## 6. CI and merge
 
-1. Open the PR when §5 calls for CI. If review is skipped, open it after your check passes. Include the card or plan summary, the adoption summary at `full`, any review record, verification results, and each finding left open with its scenario or a note that it has none.
+1. Open the PR when §5 calls for CI. If review is skipped, open it after your check passes. Include the card or plan summary, the adoption summary at `full`, any review record, verification results, and each finding left open with its scenario or a note that it has none. Close the run's issue and every sub-ticket that was not dropped with a line of its own, `Closes #<n>`.
 2. Wait for CI to pass on the current commit. Without CI, run the full suite once before asking to merge. Handle failures under §4.4. Fix failures in your own work with a guard (§5). Recheck affected commands, commit and push when there is a remote. Review code changed to resolve a merge conflict before asking for the merge.
 3. Ask the user to agree to the merge and decide on all open findings. Include the same details in the merge question when there is no PR. If the latest lite review says `needs_changes`, make the merge question depend on that review. Record the user's decision on that task before marking `merge`. In a managed GitHub run, do this when the front reports the merge.
-4. Once the user agrees, merge without switching the main checkout's branch. Remove the feature worktree after merge and keep the run directory.
+4. Once the user agrees, merge without switching the main checkout's branch. After the merge, remove the feature worktree and the worktrees and branches of the sub-tickets, and keep the run directory. Ask the user before you close the issue of a dropped sub-ticket.
 
 ## 7. Waiting
 

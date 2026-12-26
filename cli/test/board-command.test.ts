@@ -12,14 +12,16 @@ import {
   it,
   vi,
 } from "vitest";
-import type {
-  BoardServer,
-  BoardServerOptions,
-  TrackerSource,
+import {
+  type BoardServer,
+  type BoardServerOptions,
+  BoardState,
+  type TrackerSource,
 } from "../src/board/server.js";
 import type { BoardSnapshot } from "../src/board/types.js";
 import { board, exportBoard } from "../src/commands/board.js";
 import { mark, taskAdd } from "../src/commands/task.js";
+import { appendEvent } from "../src/events/log.js";
 import { createRepoTemplate, type RepoTemplate } from "./helpers/git-repo.js";
 import { within } from "./helpers/timing.js";
 
@@ -214,6 +216,39 @@ describe("fenrir board --out", () => {
     expect(snapshot.start).toBeUndefined();
     expect(warnings).toEqual([]);
     expect(await listing()).not.toContainEqual(expect.stringMatching(/\.tmp$/));
+  });
+
+  it("embeds the live sub-ticket lists without GitHub", async () => {
+    await appendEvent(root, "r1", {
+      source: "host",
+      type: "task.added",
+      task: "soil",
+      title: "Prepare soil",
+      owner: "worker",
+      after: [],
+      branch: "feat/soil",
+    });
+    const state = new BoardState(root, () => {});
+    await state.poll();
+    const { path } = await write({ out: "board.html" });
+    const snapshot = embedded(await readFile(path, "utf8"));
+    const expected = [
+      {
+        id: "soil",
+        number: null,
+        url: null,
+        title: "Prepare soil",
+        status: "ready",
+        after: [],
+        lane: null,
+      },
+    ];
+    expect(snapshot.overview.runs[0]?.sub_tickets).toEqual(expected);
+    expect(snapshot.runs.r1?.summary.sub_tickets).toEqual(expected);
+    expect(snapshot.overview.tracking).toEqual(state.overview?.tracking);
+    expect(snapshot.overview.tracking.columns.plan[0]?.sub_tickets).toEqual(
+      expected,
+    );
   });
 
   it("overwrites an existing file", async () => {

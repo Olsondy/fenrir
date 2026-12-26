@@ -22,10 +22,10 @@ Every sibling place that must change in the same step: other callers, variants, 
 
 ## Files
 - Yours: paths the worker may create or edit.
-- Not yours: paths the host is editing or that must not change.
+- Not yours: paths the host or another sub-ticket is editing, or that must not change.
 
 ## Verification
 List the affected tests and their exact commands, type-check, lint, and the build if the change can break it. Give a reason if the change affects the full suite and requires it. Omit any command covered by another listed command. The worker reports each command with its exit code.
 
 ## Context
-Neighbouring modules and tests to read first. Project rules that apply. For a card that follows another one: what the earlier cards add to the worktree, uncommitted, and that this card must not undo it.
+Neighbouring modules and tests to read first. Project rules that apply. For a sub-ticket: what the merged ones have added that this card builds on, and which others are being built at the same time, with the interface to them.

@@ -136,6 +136,7 @@ describe("effort configuration", () => {
       ),
       host: { kind: "claude", launch_args: [], max_turns: 30, max_open: 1 },
       board: { auto_start: true },
+      sub_tickets: { max_parallel: 2, max_count: 4 },
       verification: {},
       skills: { optional: [] },
       agents: {

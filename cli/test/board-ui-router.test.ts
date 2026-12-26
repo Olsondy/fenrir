@@ -25,6 +25,28 @@ describe("board routes", () => {
     expect(parseHash("#run=%61bc")).toEqual({ kind: "run", id: "abc" });
   });
 
+  it("selects a task of a run and a ticket of a spec", () => {
+    for (const [route, hash] of [
+      [
+        { kind: "run", id: "alpha", task: "beds & paths" },
+        "beds%20%26%20paths",
+      ],
+      [{ kind: "spec", number: 12, task: "#13" }, "%2313"],
+    ] as const) {
+      expect(routeHash(route)).toMatch(new RegExp(`&task=${hash}$`));
+      expect(parseHash(routeHash(route))).toEqual(route);
+    }
+    for (const hash of ["#run=alpha&task=%", "#run=alpha&task=%E4"])
+      expect(parseHash(hash)).toEqual({ kind: "run", id: "alpha" });
+    for (const hash of [
+      "#run=alpha&task=",
+      "#run=alpha&other=x",
+      "#run=alpha&task=a&task=b",
+      "#spec=0&task=%2313",
+    ])
+      expect(parseHash(hash)).toEqual({ kind: "home" });
+  });
+
   it("opens a static export on its start page only without a hash", () => {
     const start = { kind: "run", id: "demo" } as const;
     expect(initialRoute("file:///tmp/board.html", start)).toEqual(start);

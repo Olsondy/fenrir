@@ -21,11 +21,12 @@ import {
   runDirectory,
   withRunLock,
 } from "../run/store.js";
-import { type MergeFacts, mergeFacts } from "./merge.js";
+import { type MergeFacts, mergeFacts, subTicketReasons } from "./merge.js";
 import { requirementFile, wakePrompt } from "./prompts.js";
 import {
   attemptKeyOf,
   closingGaps,
+  freshReason,
   latestLink,
   needsFreshSession,
   probeCommands,
@@ -41,6 +42,7 @@ import {
   beatIntervalMs,
   type HostRecord,
   HostTakenOverError,
+  type QueuedCard,
   readHost,
   updateHost,
 } from "./state.js";
@@ -168,21 +170,23 @@ export class Supervisor {
 
   /** One decision and its effect; false when this supervisor is finished. */
   private async advance(): Promise<boolean> {
-    const { host, tasks, agents } = await this.read();
+    let { host, tasks, agents, events } = await this.read();
     if (host.stop !== null) {
       await this.finish("stopped", host.stop);
       return false;
     }
     // A run.json launch is committed before host.json removes its queue entry.
     // Repair that boundary before consulting the predecessor or dispatching again.
-    const head = host.queue[0];
+    const head = host.queue.find((entry) =>
+      agents.some((agent) => agent.queue_id === entry.id),
+    );
     const committed =
       head && agents.find((agent) => agent.queue_id === head.id);
     if (head && committed) {
       await this.update((next) => {
-        if (next.queue[0]?.id !== head.id) return;
-        next.queue.shift();
-        next.chain = committed.task ?? null;
+        if (!next.queue.some((entry) => entry.id === head.id)) return;
+        next.queue = next.queue.filter((entry) => entry.id !== head.id);
+        if (head.after !== null) next.chain = committed.task ?? null;
       });
       return true;
     }
@@ -200,17 +204,53 @@ export class Supervisor {
             this.task.id,
           );
         } catch (error) {
-          await this.breakChain(
-            `Could not start task ${agent.task}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          if (agent.task === host.chain)
+            await this.breakChain(
+              `Could not start task ${agent.task}: ${error instanceof Error ? error.message : String(error)}`,
+            );
         }
         return true;
       }
     }
+    if (host.resumed && agents.length > 0) {
+      await watchRun(this.task.root, this.task.run, { timeout: "0" });
+      ({ host, tasks, agents, events } = await this.read());
+    }
+    const slot = host.queue.find((entry) => entry.after === null);
+    const running = agents.filter(
+      (agent) =>
+        agent.status === "running" &&
+        tasks.some((task) => task.id === agent.task && task.branch !== null),
+    );
+    if (
+      slot &&
+      running.length <
+        (await loadConfig(this.task.root)).sub_tickets.max_parallel
+    ) {
+      try {
+        await this.startEntry(slot);
+      } catch (error) {
+        const recorded = (
+          await readRunOrEmpty(this.task.root, this.task.run)
+        ).agents.some((agent) => agent.queue_id === slot.id);
+        if (!recorded)
+          await this.update((next) => {
+            if (!next.queue.some((entry) => entry.id === slot.id)) return;
+            next.queue = next.queue.filter((entry) => entry.id !== slot.id);
+            next.start_failures.push({
+              task: slot.task,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          });
+      }
+      return true;
+    }
     if (host.chain !== null && !host.resumed) {
       const agent = latestLink(agents, host.chain);
       const message =
-        agent && agent.status === "succeeded" && host.queue.length > 0
+        agent &&
+        agent.status === "succeeded" &&
+        host.queue.some((entry) => entry.after !== null)
           ? await readFile(agent.final_message_file, "utf8").catch(
               (error: NodeJS.ErrnoException) => {
                 if (error.code === "ENOENT") return "";
@@ -246,26 +286,10 @@ export class Supervisor {
           await watchRun(this.task.root, this.task.run, { timeout: "0" });
           return true;
         }
+        const head = host.queue.find((entry) => entry.after !== null);
         if (!head) throw new Error("The chain has no successor.");
         try {
-          await dispatch(
-            {
-              run: this.task.run,
-              task: head.task,
-              role: head.role,
-              branch: head.branch,
-              promptFile: head.promptFile,
-              ...(head.resume === undefined ? {} : { resume: head.resume }),
-              ...(head.newSession === undefined
-                ? {}
-                : { newSession: head.newSession }),
-              ...(head.attachDiff === undefined
-                ? {}
-                : { attachDiff: head.attachDiff }),
-            },
-            this.task.root,
-            { id: head.id, supervisor: this.task.id },
-          );
+          await this.startEntry(head);
         } catch (error) {
           await this.breakChain(
             `Could not start task ${head.task}: ${error instanceof Error ? error.message : String(error)}`,
@@ -274,7 +298,34 @@ export class Supervisor {
         return true;
       }
     }
-    let step = stepFromRun(host, tasks, agents);
+    const firstLines = new Map<string, string>();
+    for (const agent of [...host.chain_results, ...agents]) {
+      if (
+        agent.status !== "succeeded" ||
+        host.delivered.includes(attemptKeyOf(agent))
+      )
+        continue;
+      const message = await readFile(agent.final_message_file, "utf8").catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "";
+          throw error;
+        },
+      );
+      firstLines.set(
+        attemptKeyOf(agent),
+        message
+          .split(/\r?\n/)
+          .find((line) => line.trim())
+          ?.trim() ?? "",
+      );
+    }
+    let step = stepFromRun(
+      host,
+      tasks,
+      agents,
+      firstLines,
+      freshReason(events),
+    );
     if (!step) {
       const facts = await this.facts(host);
       if (!facts) {
@@ -282,18 +333,43 @@ export class Supervisor {
         return true;
       }
       const gaps = closingGaps(tasks, facts, await this.summaryLength());
+      gaps.push(...(await subTicketReasons(this.task.root, host, tasks)));
       step = stepFromMerge(host, facts, gaps, this.checksSettled(facts));
     }
     return this.perform(step, host);
+  }
+
+  private startEntry(entry: QueuedCard): Promise<string> {
+    return dispatch(
+      {
+        run: this.task.run,
+        task: entry.task,
+        role: entry.role,
+        branch: entry.branch,
+        promptFile: entry.promptFile,
+        ...(entry.from === undefined ? {} : { from: entry.from }),
+        ...(entry.resume === undefined ? {} : { resume: entry.resume }),
+        ...(entry.newSession === undefined
+          ? {}
+          : { newSession: entry.newSession }),
+        ...(entry.attachDiff === undefined
+          ? {}
+          : { attachDiff: entry.attachDiff }),
+      },
+      this.task.root,
+      { id: entry.id, supervisor: this.task.id },
+    );
   }
 
   private async breakChain(reason: string): Promise<void> {
     await this.update((host) => {
       host.queue_break = {
         reason,
-        tasks: host.queue.map((entry) => entry.task),
+        tasks: host.queue
+          .filter((entry) => entry.after !== null)
+          .map((entry) => entry.task),
       };
-      host.queue = [];
+      host.queue = host.queue.filter((entry) => entry.after === null);
       host.chain = null;
     });
   }
@@ -316,8 +392,16 @@ export class Supervisor {
         return true;
       case "ask":
         // An answer that arrived meanwhile keeps this supervisor at work.
-        return !(await this.update((next) => {
-          if (next.answers.length > 0 || next.stop !== null) return false;
+        return !(await this.update(async (next) => {
+          if (
+            next.answers.length > 0 ||
+            next.stop !== null ||
+            next.queue.length > 0 ||
+            (await readRunOrEmpty(this.task.root, this.task.run)).agents.some(
+              (agent) => agent.status === "running",
+            )
+          )
+            return false;
           next.state = "waiting-user";
           next.supervisor = null;
           return true;
@@ -430,7 +514,16 @@ export class Supervisor {
         if (error.code === "ENOENT") return "";
         throw error;
       });
-      if (needsFreshSession(host, events, plan.trim().length)) {
+      const check = await readFile(
+        join(runDirectory(root, run), "check.md"),
+        "utf8",
+      ).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      });
+      if (
+        needsFreshSession(host, events, plan.trim().length, check.trim().length)
+      ) {
         await this.update((next) => {
           next.fresh = true;
           next.session_id = null;
@@ -440,7 +533,12 @@ export class Supervisor {
       }
     }
     if (host.fresh)
-      wake = { why: "fresh", agents: "agents" in wake ? wake.agents : [] };
+      wake = {
+        why: "fresh",
+        reason: freshReason(events),
+        agents: "agents" in wake ? wake.agents : [],
+        ...("running" in wake ? { running: wake.running } : {}),
+      };
     const prompt = await wakePrompt(host, wake, requirement, runLevel(events));
     const agents = "agents" in wake ? wake.agents.map(attemptKeyOf) : [];
     const delivers =
@@ -451,6 +549,7 @@ export class Supervisor {
       wake.why === "news" || wake.why === "resumed" || wake.why === "fresh"
         ? host.queue_break
         : null;
+    const startFailures = "agents" in wake ? host.start_failures : [];
     const before = await this.progress(host);
     const baseline = host.fresh ? undefined : hostSessionUsage(events);
     const number = host.turns + 1;
@@ -538,6 +637,13 @@ export class Supervisor {
         (agent) => !agents.includes(attemptKeyOf(agent)),
       );
       next.answers.splice(0, delivers);
+      for (const failure of startFailures) {
+        const index = next.start_failures.findIndex(
+          (entry) =>
+            entry.task === failure.task && entry.reason === failure.reason,
+        );
+        if (index >= 0) next.start_failures.splice(index, 1);
+      }
       if (JSON.stringify(next.queue_break) === JSON.stringify(deliveredBreak))
         next.queue_break = null;
       next.fresh = false;

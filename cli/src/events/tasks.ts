@@ -7,6 +7,8 @@ export interface TaskAttempt {
 }
 
 export interface Task {
+  branch: string | null;
+  issue: { number: number; url: string } | null;
   id: string;
   title: string;
   owner: string;
@@ -45,6 +47,8 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
       case "task.added":
         if (!tasks.has(event.task)) {
           tasks.set(event.task, {
+            branch: event.branch ?? null,
+            issue: null,
             id: event.task,
             title: event.title,
             owner: event.owner,
@@ -58,6 +62,12 @@ export function reduceTasks(events: readonly RunEvent[]): Task[] {
             updated_at: event.at,
           });
         }
+        break;
+      case "task.issue":
+        update(event.task, event.at, (task) => ({
+          ...task,
+          issue: { number: event.issue, url: event.url },
+        }));
         break;
       case "task.status":
         update(event.task, event.at, (task) => ({

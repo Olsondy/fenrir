@@ -137,10 +137,9 @@ body {
   border-radius: 4px 10px 5px 9px;
 }
 
-/* Flow graph: rough strokes, hachure fills like Excalidraw. */
+/* Flow graph: rough strokes, hachure fills like Excalidraw. Graph.tsx gives the lines a filter of
+   their own (RoughLines). */
 .node .box,
-.edge,
-.arc,
 .lane-box,
 .tag rect {
   filter: url(#sk-rough);

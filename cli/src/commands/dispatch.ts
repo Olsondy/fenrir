@@ -25,6 +25,7 @@ import { reduceTasks } from "../events/tasks.js";
 import { usageBaseline } from "../events/usage.js";
 import { missingReworkAnswer, queueAfterReason } from "../host/rules.js";
 import {
+  type HostRecord,
   isFinished,
   readHost,
   supervisorAlive,
@@ -33,7 +34,12 @@ import {
 } from "../host/state.js";
 import { startDetached } from "../run/detached.js";
 import { buildHandover } from "../run/handover.js";
-import { isInside, isRelativeCommandPath, samePath } from "../run/paths.js";
+import {
+  branchesOverlap,
+  isInside,
+  isRelativeCommandPath,
+  samePath,
+} from "../run/paths.js";
 import { reviewInputs, validateDiffBase } from "../run/review-inputs.js";
 import { selectRun } from "../run/select.js";
 import {
@@ -65,6 +71,7 @@ export interface DispatchOptions {
   /** A base to diff against: status, commits and diff are appended to the prompt. */
   attachDiff?: string;
   after?: string;
+  from?: string;
 }
 
 interface QueueStart {
@@ -124,7 +131,14 @@ export async function validateBranch(
   branch: string,
 ): Promise<string> {
   const worktree = projectFile(join(root, ".worktree"), branch);
-  await git("git", ["check-ref-format", "--branch", branch], { cwd: root });
+  await git("git", ["check-ref-format", "--branch", branch], {
+    cwd: root,
+  }).catch((error: unknown) => {
+    throw new Error(
+      `"${branch}" is not a valid branch name. Choose a branch such as feat/x-1.`,
+      { cause: error },
+    );
+  });
   return worktree;
 }
 
@@ -136,6 +150,7 @@ export async function validateBranch(
 export async function ensureWorktree(
   root: string,
   branch: string,
+  from = "HEAD",
 ): Promise<string> {
   const target = projectFile(join(root, ".worktree"), branch);
   if (await existingWorktree(root, branch)) return target;
@@ -158,7 +173,7 @@ export async function ensureWorktree(
       "add",
       ...(exists ? [] : ["-b", branch]),
       target,
-      ...(exists ? [branch] : ["HEAD"]),
+      ...(exists ? [branch] : [from]),
     ],
     { cwd: root },
   );
@@ -260,6 +275,9 @@ async function readDispatchState(
   run: RunRecord;
   previous: AgentRecord | undefined;
   taskId: string | null;
+  subTicket: boolean;
+  host: HostRecord | null;
+  running: AgentRecord[];
 }> {
   const run = await readRunOrEmpty(root, id);
   const previous = options.resume
@@ -280,17 +298,32 @@ async function readDispatchState(
       );
   }
   const taskId = options.task ?? previous?.task ?? null;
-  const events = taskId !== null ? await readEvents(root, id) : [];
-  if (
-    taskId !== null &&
-    !reduceTasks(events).some((entry) => entry.id === taskId)
-  )
+  const events =
+    taskId !== null || options.after !== undefined
+      ? await readEvents(root, id)
+      : [];
+  const tasks = reduceTasks(events);
+  const task = tasks.find((entry) => entry.id === taskId);
+  if (taskId !== null && !task)
     throw new Error(
       `Unknown task "${taskId}" in run "${id}". Add it with fenrir task add.`,
     );
   if (previous && !samePath(previous.worktree, worktree))
     throw new Error("Resume requires the original worktree branch.");
   const host = await readHost(root, id);
+  if (task?.branch && task.branch !== options.branch)
+    throw new Error(
+      `Task "${task.id}" uses branch "${task.branch}". Dispatch with --branch ${task.branch}.`,
+    );
+  if (
+    taskId &&
+    run.agents.some(
+      (agent) => agent.task === taskId && agent.status === "running",
+    )
+  )
+    throw new Error(
+      `Task "${taskId}" already has a running agent. Wait for it to finish.`,
+    );
   if (taskId !== null) {
     const reason = missingReworkAnswer(host, events, taskId);
     if (reason) throw new Error(reason);
@@ -302,6 +335,10 @@ async function readDispatchState(
   )
     host.turn_news = null;
   if (options.after !== undefined) {
+    if (tasks.some((entry) => entry.branch !== null))
+      throw new Error(
+        "Dispatch without --after: sub-tickets wait for a free slot by themselves.",
+      );
     if (!host || isFinished(host.state))
       throw new Error(
         "--after requires an open managed host. Dispatch after the previous agent has exited.",
@@ -323,7 +360,7 @@ async function readDispatchState(
       isFinished(host.state) ||
       host.stop !== null ||
       host.supervisor !== queued.supervisor ||
-      host.queue[0]?.id !== queued.id
+      !host.queue.some((entry) => entry.id === queued.id)
     )
       throw new Error(
         "The queued card is no longer available to this supervisor.",
@@ -343,7 +380,22 @@ async function readDispatchState(
     options.branch,
     options.after !== undefined,
   );
-  return { run, previous, taskId };
+  if (host?.stop !== null && host?.stop !== undefined)
+    throw new Error(
+      "The host is stopping. Start another run before dispatching.",
+    );
+  return {
+    run,
+    previous,
+    taskId,
+    subTicket: task?.branch != null,
+    host,
+    running: run.agents.filter(
+      (agent) =>
+        agent.status === "running" &&
+        tasks.some((entry) => entry.id === agent.task && entry.branch !== null),
+    ),
+  };
 }
 
 /**
@@ -367,11 +419,19 @@ export async function requireFreeBranch(
     (entry) => entry.isDirectory() && isValidId(entry.name),
   )) {
     const host = name === run ? null : await readHost(root, name);
-    if (
-      host &&
-      !isFinished(host.state) &&
-      samePath(join(root, ".worktree", host.branch), worktree)
-    )
+    if (host && !isFinished(host.state)) {
+      const conflict = reduceTasks(await readEvents(root, name)).find(
+        (task) =>
+          task.branch !== null &&
+          task.status !== "dropped" &&
+          branchesOverlap(task.branch, branch),
+      );
+      if (conflict)
+        throw new Error(
+          `Run "${name}" owns sub-ticket ${conflict.id} on branch "${branch}". Choose another branch.`,
+        );
+    }
+    if (host && !isFinished(host.state) && branchesOverlap(host.branch, branch))
       throw new Error(
         `Run "${name}" has an open host on branch "${branch}". Choose another branch.`,
       );
@@ -395,11 +455,29 @@ export async function dispatch(
 ): Promise<string> {
   if (options.newSession && !options.resume)
     throw new Error("--new-session requires --resume.");
+  if (options.from !== undefined && options.resume)
+    throw new Error(
+      "--from cannot be used with --resume. Resume the existing branch as it is.",
+    );
+  if (options.from?.startsWith("-"))
+    throw new Error(
+      "--from must name a commit ref and must not start with '-'.",
+    );
   if (options.resume) validateId(options.resume);
   if (options.task) validateId(options.task, "task");
   if (options.after !== undefined) validateId(options.after, "task");
   const { root } = await projectPaths(cwd);
   const id = selectRun(root, options.run);
+  if (options.from !== undefined)
+    await git(
+      "git",
+      ["rev-parse", "--verify", "--end-of-options", `${options.from}^{commit}`],
+      { cwd: root },
+    ).catch(() => {
+      throw new Error(
+        `--from "${options.from}" is not a commit. Choose an existing commit ref.`,
+      );
+    });
   if (options.after !== undefined) {
     const host = await readHost(root, id);
     if (!host || isFinished(host.state))
@@ -487,6 +565,7 @@ export async function dispatch(
           ...(options.attachDiff === undefined
             ? {}
             : { attachDiff: options.attachDiff }),
+          ...(options.from === undefined ? {} : { from: options.from }),
         });
         host.chain ??= after;
         await writeHost(root, host);
@@ -616,23 +695,82 @@ export async function dispatch(
     if (queued) {
       const host = await readHost(root, id);
       if (!host) throw new Error("The managed host disappeared.");
-      host.queue.shift();
-      host.chain = taskId;
+      const entry = host.queue.find((entry) => entry.id === queued.id);
+      host.queue = host.queue.filter((entry) => entry.id !== queued.id);
+      if (entry?.after !== null) host.chain = taskId;
       await writeHost(root, host);
     }
     await writeCurrentRun(root, id);
     return prepared;
   };
   const prepared = await withDispatchLock(root, async () => {
-    await withRunLock(root, async () => {
-      const { previous } = await readState();
+    await existingWorktree(root, options.branch);
+    const state = await withRunLock(root, async () => {
+      const state = await readState();
+      const { previous, subTicket, host, running, taskId } = state;
       // Automatic hand-overs need the recorded agent; queued ones reach this
       // check only at launch. Refuse bad present homes before worktree writes.
       if (await newSessionReason(previous, options.newSession, provider))
         await resolveRoleHome();
+      if (
+        !queued &&
+        subTicket &&
+        (running.length >= config.sub_tickets.max_parallel ||
+          host?.queue.some((entry) => entry.after === null))
+      ) {
+        if (!host || isFinished(host.state))
+          throw new Error(
+            `No free sub-ticket slot. Running: ${running.map((agent) => `${agent.name} (${agent.task})`).join(", ")}. Wait for one to finish.`,
+          );
+        if (!taskId) throw new Error("A sub-ticket needs a task.");
+        host.queue.push({
+          id: randomUUID(),
+          after: null,
+          task: taskId,
+          role: options.role,
+          branch: options.branch,
+          promptFile: resolve(cwd, options.promptFile),
+          ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.newSession === undefined
+            ? {}
+            : { newSession: options.newSession }),
+          ...(options.attachDiff === undefined
+            ? {}
+            : { attachDiff: options.attachDiff }),
+          ...(options.from === undefined ? {} : { from: options.from }),
+        });
+        await writeHost(root, host);
+        return `Queued ${taskId}: ${running.length} workers are running.`;
+      }
+      return state;
     });
+    if (typeof state === "string") return state;
+    const branchExists = await git(
+      "git",
+      ["show-ref", "--verify", "--quiet", `refs/heads/${options.branch}`],
+      { cwd: root },
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (
+      !branchExists &&
+      state.subTicket &&
+      !state.host &&
+      options.from === undefined
+    )
+      throw new Error(
+        "A new sub-ticket branch without a managed host needs --from <ref>. Name the parent's commit or branch.",
+      );
     // Git may take long here, so other processes must be able to use the state.
-    await ensureWorktree(root, options.branch);
+    await ensureWorktree(
+      root,
+      options.branch,
+      options.from ??
+        (state.host && options.branch !== state.host.branch
+          ? `refs/heads/${state.host.branch}`
+          : "HEAD"),
+    );
     const attached =
       options.attachDiff === undefined
         ? ""
@@ -642,6 +780,7 @@ export async function dispatch(
     if (queued) await startQueuedAgent(root, id, prepared.agent);
     return prepared;
   });
+  if (typeof prepared === "string") return prepared;
   if (queued) {
     reportNewSession(prepared);
     return prepared.agent.name;
@@ -726,31 +865,31 @@ export async function startQueuedAgent(
   const pending = agent.pending_dispatch;
   if (!pending || agent.status !== "running" || agent.monitor_pid) return;
   const attempt = { agent: agent.name, attempt: agent.attempt ?? 1 };
-  if (
-    !(await readEvents(root, run)).some(
-      (event) =>
-        event.type === "agent.dispatched" &&
-        event.agent === agent.name &&
-        event.attempt === attempt.attempt,
-    )
-  ) {
-    await appendEvent(root, run, {
-      source: "cli",
-      type: "agent.dispatched",
-      ...attempt,
-      role: agent.role,
-      kind: agent.kind,
-      branch: pending.branch,
-      task: agent.task ?? null,
-      resumed: pending.resumed,
-      ...(pending.new_session ? { new_session: pending.new_session } : {}),
-      sent: pending.sent,
-      ...(agent.model ? { model: agent.model } : {}),
-      ...(agent.effort ? { effort: agent.effort } : {}),
-      ...(agent.home ? { home: agent.home } : {}),
-    });
-  }
   try {
+    if (
+      !(await readEvents(root, run)).some(
+        (event) =>
+          event.type === "agent.dispatched" &&
+          event.agent === agent.name &&
+          event.attempt === attempt.attempt,
+      )
+    ) {
+      await appendEvent(root, run, {
+        source: "cli",
+        type: "agent.dispatched",
+        ...attempt,
+        role: agent.role,
+        kind: agent.kind,
+        branch: pending.branch,
+        task: agent.task ?? null,
+        resumed: pending.resumed,
+        ...(pending.new_session ? { new_session: pending.new_session } : {}),
+        sent: pending.sent,
+        ...(agent.model ? { model: agent.model } : {}),
+        ...(agent.effort ? { effort: agent.effort } : {}),
+        ...(agent.home ? { home: agent.home } : {}),
+      });
+    }
     await startWorker({
       root,
       run,

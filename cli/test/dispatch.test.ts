@@ -77,6 +77,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       briefed: true,
       resumed: false,
       queue: [],
+      start_failures: [],
       chain_results: [],
       chain: null,
       queue_break: null,

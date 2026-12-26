@@ -35,6 +35,32 @@ export interface DoctorReport {
   ok: boolean;
 }
 
+/** Split permission entries only outside tool-pattern parentheses. */
+function allowsTicketCreate(args: readonly string[]): boolean {
+  const allowed = new Set([
+    "Bash",
+    ...["fenrir", "fenrir ticket", "fenrir ticket create"].flatMap(
+      (command) => [`Bash(${command}:*)`, `Bash(${command} *)`],
+    ),
+  ]);
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? "";
+    const flag = /^--(?:allowedTools|allowed-tools)(?:=(.*))?$/.exec(arg);
+    if (!flag) continue;
+    const values: string[] = [];
+    if (flag[1] !== undefined) values.push(flag[1]);
+    else {
+      while (index + 1 < args.length && !args[index + 1]?.startsWith("-"))
+        values.push(args[++index] ?? "");
+    }
+    for (const value of values) {
+      const entries = value.split(/[\s,]+(?![^()]*\))/);
+      if (entries.some((entry) => allowed.has(entry))) return true;
+    }
+  }
+  return false;
+}
+
 async function readableFile(path: string): Promise<void> {
   if (!(await stat(path)).isFile()) throw new Error("Expected a file.");
   await access(path, constants.R_OK);
@@ -401,6 +427,12 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
   const repo = await detectRepo(root);
   if (repo) {
     add("github.repo", "ok", `GitHub repository ${repo}.`);
+    if (config?.host && !allowsTicketCreate(config.host.launch_args))
+      add(
+        "host.ticket",
+        "warn",
+        'Add --allowedTools and "Bash(fenrir ticket:*)" to host.launch_args (or add that entry to the existing allowed tools). This is only needed for runs that are split.',
+      );
     try {
       await probe("gh", ["auth", "status"], root);
       add("gh.auth", "ok", "gh auth status succeeded.");

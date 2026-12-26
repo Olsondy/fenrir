@@ -167,10 +167,18 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.object({
     ...host,
     type: z.literal("task.added"),
+    branch: z.string().optional(),
     task: z.string(),
     title: z.string(),
     owner: z.string(),
     after: z.array(z.string()),
+  }),
+  z.object({
+    ...cli,
+    type: z.literal("task.issue"),
+    task: z.string(),
+    issue: z.number().int().positive(),
+    url: z.string(),
   }),
   z.object({
     ...host,

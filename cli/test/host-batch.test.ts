@@ -32,6 +32,7 @@ describe("batch sign-off rules", () => {
       briefed: true,
       resumed: false,
       queue: [],
+      start_failures: [],
       chain_results: [],
       chain: null,
       queue_break: null,

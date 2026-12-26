@@ -10,6 +10,7 @@ const ICONS: Record<string, string> = {
   ready: "M8 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",
   planned: "M8 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",
   dropped: "M4.5 8h7",
+  chev: "M3 5.5l5 5 5-5",
   idle: "M8 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",
   command: "M3.5 5l3 3-3 3M8 11.5h4.5",
   file_change: "M4 12l.6-2.6L10.5 3.5l2 2L6.6 11.4zM9.5 4.5l2 2",
@@ -29,25 +30,59 @@ const ICONS: Record<string, string> = {
   inbox: "M3 9.5l1.5-5h7l1.5 5v3H3zM3 9.5h3l.7 1.3h2.6l.7-1.3h3",
   gh: "M6 12.5c-2.5.8-2.5-1.3-3.5-1.5M9.5 14v-2a1.7 1.7 0 0 0-.5-1.4c1.7-.2 3.5-.8 3.5-3.7a2.9 2.9 0 0 0-.8-2 2.7 2.7 0 0 0 0-2s-.6-.2-2.1.8a7.2 7.2 0 0 0-3.8 0C4.3 2.7 3.7 2.9 3.7 2.9a2.7 2.7 0 0 0 0 2 2.9 2.9 0 0 0-.8 2c0 2.9 1.8 3.5 3.5 3.7a1.7 1.7 0 0 0-.5 1.4v2",
 };
+/** What the hand-drawn look does to a shape; the filter around it sets the region. */
+function RoughStroke() {
+  return (
+    <>
+      <feTurbulence
+        type="fractalNoise"
+        baseFrequency="0.035"
+        numOctaves="2"
+        seed="4"
+        result="noise"
+      />
+      <feDisplacementMap
+        in="SourceGraphic"
+        in2="noise"
+        scale="3.2"
+        xChannelSelector="R"
+        yChannelSelector="G"
+      />
+    </>
+  );
+}
+/**
+ * The hand-drawn look for lines in a drawing of this size. `sk-rough` takes its region from the
+ * shape's box, which has no height for a level line, so such a line would not be drawn at all.
+ */
+export function RoughLines({
+  id,
+  width,
+  height,
+}: {
+  id: string;
+  width: number;
+  height: number;
+}) {
+  return (
+    <filter
+      id={id}
+      filterUnits="userSpaceOnUse"
+      x="0"
+      y="0"
+      width={width}
+      height={height}
+    >
+      <RoughStroke />
+    </filter>
+  );
+}
 export function SvgDefs() {
   return (
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <defs>
         <filter id="sk-rough" x="-3%" y="-3%" width="106%" height="106%">
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.035"
-            numOctaves="2"
-            seed="4"
-            result="noise"
-          />
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="noise"
-            scale="3.2"
-            xChannelSelector="R"
-            yChannelSelector="G"
-          />
+          <RoughStroke />
         </filter>
         <filter id="sk-rough-2" x="-3%" y="-3%" width="106%" height="106%">
           <feTurbulence

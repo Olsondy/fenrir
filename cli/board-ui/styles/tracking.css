@@ -398,6 +398,275 @@ a.kcard:hover .kgh {
   filter: none;
 }
 
+/* Sub-tickets on a card: a strip with one cell each, then a list of them. */
+:root {
+  --sub-done: color-mix(in oklab, #2f9e44 30%, var(--card-paper));
+  --sub-done-line: color-mix(in oklab, #2f9e44 70%, var(--ink));
+  --sub-run: color-mix(in oklab, var(--cobalt) 14%, var(--sky));
+  --sub-focus: var(--cobalt);
+}
+:root[data-theme="dark"] {
+  --sub-done: color-mix(in oklab, #2f9e44 48%, var(--card-paper));
+  --sub-run: color-mix(in oklab, #1971c2 62%, var(--card-paper));
+  --sub-focus: #ffd43b;
+}
+.krun.one {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.krun.one .mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.khost .kcost {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ksubs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.kcells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kcell {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 38px;
+  max-width: 66px;
+  height: 22px;
+  padding: 0 3px;
+  font: 700 11px var(--mono);
+  white-space: nowrap;
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+  background: var(--card-paper);
+  border: 1.5px solid var(--ink);
+  border-radius: 9px 4px 8px 5px / 5px 8px 4px 9px;
+}
+.kcell:hover {
+  box-shadow: 1.5px 1.5px 0 var(--ink);
+}
+.ki {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.ki svg {
+  display: block;
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.9;
+}
+.kcell.c-done {
+  background: var(--sub-done);
+  border-color: var(--sub-done-line);
+}
+.kcell.c-running {
+  background: var(--sub-run);
+}
+:is(.kcell, .kline).c-running .ki svg {
+  fill: currentColor;
+}
+html[data-motion="live"] .kcell.c-running .ki::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--cobalt);
+  animation: ping 2s ease-out infinite;
+  pointer-events: none;
+}
+.kcell.c-checking {
+  background: color-mix(in oklab, #9775fa 26%, var(--card-paper));
+}
+.kcell:is(.c-planned, .c-ready) {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--ink) 60%, transparent);
+  color: var(--text-2);
+  font-weight: 500;
+}
+.kcell.c-failed {
+  background: var(--tomato);
+  border-color: var(--tomato);
+  color: var(--cream);
+}
+.kcell.c-rework {
+  background: color-mix(in oklab, var(--tomato) 20%, var(--card-paper));
+  border: 2px solid var(--tomato);
+}
+.kcell.c-waiting-user {
+  background: #fcc419;
+  color: #1e1e1e;
+}
+.kcell.c-dropped {
+  border-color: transparent;
+  background: none;
+  color: var(--text-2);
+  font-weight: 500;
+  text-decoration: line-through;
+}
+.kcell.blocked {
+  border-color: var(--fail);
+  color: var(--fail);
+  background: var(--fail-fill);
+}
+.kcell.fold {
+  box-shadow:
+    2px 2px 0 -0.5px var(--card-paper),
+    2px 2px 0 1px var(--sub-done-line);
+}
+.kcell.fold .chev svg {
+  width: 8px;
+  height: 8px;
+  margin-left: 1px;
+  stroke-width: 2.4;
+}
+.kcell.fold[aria-expanded="true"] {
+  box-shadow: none;
+}
+.kcell.fold[aria-expanded="true"] .chev {
+  transform: rotate(180deg);
+}
+.kcell.dep {
+  outline: 2.5px solid var(--ink);
+  outline-offset: 1px;
+}
+.klines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.kline {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 23px;
+  padding: 2px 6px;
+  font: 500 11.5px var(--btn-font);
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+  background: var(--card-paper);
+  border: 1.4px solid color-mix(in oklab, var(--ink) 38%, transparent);
+  border-radius: 6px 9px 5px 8px / 8px 5px 9px 6px;
+}
+.kline .km {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.kline b {
+  font: 700 11px var(--mono);
+}
+.kline .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kline:hover .t {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.kline .kw {
+  font: 500 10.5px / 1.25 var(--mono);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kline .kdep {
+  flex: none;
+  padding: 0 4px;
+  font: 600 10px / 1.4 var(--mono);
+  color: var(--text-2);
+  border: 1px dashed color-mix(in oklab, var(--ink) 45%, transparent);
+  border-radius: 4px;
+}
+.kline.c-done {
+  background: color-mix(in oklab, var(--sub-done) 45%, var(--card-paper));
+  border-color: color-mix(in oklab, var(--sub-done-line) 55%, transparent);
+  color: var(--text-2);
+}
+.kline.c-running {
+  background: color-mix(in oklab, var(--sub-run) 55%, var(--card-paper));
+  border-color: var(--ink);
+}
+.kline:is(.c-planned, .c-ready) {
+  border-style: dashed;
+  background: none;
+  color: var(--text-2);
+}
+:root[data-theme="dark"] .kline:is(.c-done, .c-planned, .c-ready) {
+  background: var(--card-paper);
+}
+.kline:is(.c-failed, .c-rework) {
+  background: color-mix(in oklab, var(--tomato) 20%, var(--card-paper));
+  border-color: var(--fail);
+}
+:root[data-theme="dark"] .kline:is(.c-failed, .c-rework) {
+  background: color-mix(in oklab, var(--tomato) 30%, var(--card-paper));
+}
+.kline.c-waiting-user {
+  background: color-mix(in oklab, #fcc419 48%, var(--card-paper));
+  border-color: var(--ink);
+}
+:root[data-theme="dark"] .kline.c-waiting-user {
+  background: color-mix(in oklab, #fcc419 24%, var(--card-paper));
+}
+.kline.c-dropped .t {
+  text-decoration: line-through;
+}
+.kline.blocked {
+  border-color: var(--fail);
+}
+.kline.blocked .kdep {
+  color: var(--fail);
+  border: 1px solid var(--fail);
+  background: var(--fail-fill);
+}
+.kline.peer {
+  box-shadow: 1.5px 1.5px 0 var(--ink);
+}
+:is(.kcell, .kline):focus-visible {
+  outline: 3px solid var(--sub-focus);
+  outline-offset: 1px;
+}
+.ktip {
+  position: fixed;
+  z-index: 30;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 20px));
+  padding: 7px 10px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  font: 600 12.5px / 1.45 var(--btn-font);
+  color: var(--ink);
+  background: var(--card-paper);
+  border: 1.6px solid var(--ink);
+  border-radius: 7px;
+  box-shadow: var(--shadow-cut);
+}
+.ktip span {
+  display: block;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
 /* Page frame without the rail: top bar, then the routed view. */
 .app {
   display: block;

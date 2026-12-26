@@ -12,6 +12,13 @@ export function samePath(a: string, b: string): boolean {
   return relative(resolve(a), resolve(b)) === "";
 }
 
+/** Git refs and worktree directories must not collide on case-folding filesystems. */
+export function branchesOverlap(left: string, right: string): boolean {
+  const a = left.toLowerCase();
+  const b = right.toLowerCase();
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
 /** True when `path` is strictly inside `root`, on any platform. */
 export function isInside(root: string, path: string): boolean {
   const rest = relative(resolve(root), resolve(path));

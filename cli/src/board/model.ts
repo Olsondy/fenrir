@@ -432,7 +432,10 @@ export function buildRunDetail(
       if (task) task.verdict_at = null;
     }
   }
-  const tasks = reduceTasks(events)
+  const reduced = reduceTasks(events);
+  const subTickets = reduced.filter((task) => task.branch !== null);
+  const subTicketIds = new Set(subTickets.map((task) => task.id));
+  const tasks = reduced
     .map((task) => {
       const taskLanes = lanes.filter((lane) => lane.task === task.id);
       const refs = [
@@ -555,6 +558,17 @@ export function buildRunDetail(
           ? null
           : oldest(snapshot.run?.agents.map((a) => a.started_at) ?? [])),
       latest_lane: latestLane(lanes),
+      sub_tickets: subTickets.map((task) => ({
+        id: task.id,
+        number: task.issue?.number ?? null,
+        url: task.issue?.url.startsWith("https://github.com/")
+          ? task.issue.url
+          : null,
+        title: task.title,
+        status: task.status,
+        after: task.after.filter((id) => subTicketIds.has(id)),
+        lane: latestLane(lanes.filter((lane) => lane.task === task.id)),
+      })),
     },
     phases,
     tasks,

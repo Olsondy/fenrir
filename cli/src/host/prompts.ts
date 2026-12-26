@@ -96,6 +96,28 @@ function queueNews(host: HostRecord): string[] {
     : [];
 }
 
+function workNews(
+  host: HostRecord,
+  running: readonly AgentRecord[] = [],
+): string[] {
+  const waiting = host.queue.filter((entry) => entry.after === null);
+  return [
+    ...host.start_failures.map(
+      ({ task, reason }) => `Could not start task ${task}: ${reason}`,
+    ),
+    ...(running.length
+      ? [
+          `Still running: ${running.map((agent) => `${agent.task ?? "-"} (${agent.name})`).join(", ")}`,
+        ]
+      : []),
+    ...(waiting.length
+      ? [
+          `Waiting for a free slot: ${waiting.map((entry) => entry.task).join(", ")}`,
+        ]
+      : []),
+  ];
+}
+
 export async function wakePrompt(
   host: HostRecord,
   wake: Wake,
@@ -110,14 +132,18 @@ export async function wakePrompt(
     case "fresh":
       return [
         await brief(host, requirement, level),
-        `This session continues the run after the user's answer to the sign-off. Read .fenrir/runs/${host.run}/plan.md. Look at fenrir status --run ${host.run} before repeating anything. If the user asked for changes, revise the plan and ask for sign-off again.`,
+        wake.reason === "review"
+          ? `This session continues the run at the review. The work is brought together on the branch and checked. Read .fenrir/runs/${host.run}/plan.md and .fenrir/runs/${host.run}/check.md. Look at fenrir status --run ${host.run} before repeating anything.`
+          : `This session continues the run after the user's answer to the sign-off. Read .fenrir/runs/${host.run}/plan.md. Look at fenrir status --run ${host.run} before repeating anything. If the user asked for changes, revise the plan and ask for sign-off again.`,
         ...agentNews(host.run, wake.agents),
+        ...workNews(host, wake.running),
         ...queueNews(host),
         ...answerNews(host),
       ].join("\n\n");
     case "news":
       return [
         ...agentNews(host.run, wake.agents),
+        ...workNews(host, wake.running),
         ...queueNews(host),
         ...answerNews(host),
         "Continue.",
@@ -126,6 +152,7 @@ export async function wakePrompt(
       return [
         `The run was interrupted and continues now. Your last turn may have stopped halfway, and permissions may have changed. Check fenrir status --run ${host.run} and the worktree before you repeat anything.`,
         ...agentNews(host.run, wake.agents),
+        ...workNews(host, wake.running),
         ...queueNews(host),
         ...answerNews(host),
         "Continue.",

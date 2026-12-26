@@ -9,9 +9,10 @@ You are the conversation the user has open. A managed host does the work of each
 3. Write the requirement to a file outside `.fenrir/runs/`: goal, scope, out of scope, constraints, decisions the user has made and their reasons, issue numbers, files and links that matter. Use the user's words where they are precise. Name the language the user reads.
 4. Recommend a level, `lite` or `full`, by the rules in §1 of [SKILL.md](SKILL.md), with the reason in one sentence. The user decides. Pass the choice with `--level`; never start a run without it.
 5. At `lite`, pass on the ticket's acceptance criteria and open choices. The host asks for sign-off when §3 of [SKILL.md](SKILL.md) requires it.
-6. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
+6. At `full` in a project on GitHub, the requirement needs an issue before the start: when the host splits the work, it links the sub-tickets under it. If there is none, offer to create it. Name its number in the requirement.
+7. Bring the main checkout's branch up to date with its remote (`git pull --ff-only`): the feature branch starts from it.
 
-One run is one requirement that one host can hold in context. Split a larger one, or an ADR that needs several, into runs.
+One run is one requirement that one host can hold in context. Split a larger one, or an ADR that needs several, into runs. Do not split a requirement because it needs several workers: at `full` the host does that itself, with sub-tickets.
 
 `host.max_open` in `.fenrir/config.yaml` says how many hosts may be open at once (default 1). The user picks which runs work side by side; never start one that they did not name. If two of them will change the same files, or one builds on the other, say so before you start the second.
 
@@ -52,5 +53,6 @@ After `answer` and `resume`, wait again. When the user asks where things stand, 
 
 ## 3. After a run
 
-- Bring the main checkout's branch up to date, and remove the feature worktree and branch once the run is closed. The run directory stays.
+- Bring the main checkout's branch up to date. Once the run is closed, remove the feature worktree and branch, and those of its sub-tickets (`fenrir status --run <id>` lists their branches). The run directory stays.
+- The merge of the pull request closes the issues of the run. Issues of sub-tickets that were dropped, or that belong to a stopped run, stay open: ask the user, then close them.
 - `fenrir host stop --run <id> --reason <text>` abandons a run. Ask the user first.

@@ -15,6 +15,7 @@ import {
 import { setup } from "./commands/setup.js";
 import { status } from "./commands/status.js";
 import { mark, taskAdd, taskBatch, taskSet } from "./commands/task.js";
+import { ticketCreate } from "./commands/ticket.js";
 import { watch } from "./commands/watch.js";
 
 const program = new Command()
@@ -56,6 +57,7 @@ program
     "Queue after the last task of this managed run's chain",
   )
   .option("--task <id>", "Task this attempt works on (see fenrir task add)")
+  .option("--from <ref>", "Where a new branch starts")
   .option(
     "--attach-diff <base>",
     "Append the worktree status, commits and diff since <base> to the prompt",
@@ -140,6 +142,21 @@ host
   .requiredOption("--run <id>", "Run id")
   .requiredOption("--reason <text>", "Why the run is abandoned")
   .action(async (options) => console.log(await hostStop(options)));
+
+program
+  .command("ticket")
+  .description("Create GitHub sub-tickets for the run's tasks")
+  .command("create")
+  .description("Create or recover a task issue and link it under its parent")
+  .requiredOption("--run <id>", "Run id")
+  .requiredOption("--task <task>", "Task with a branch")
+  .requiredOption("--title <text>", "Issue title")
+  .requiredOption("--body-file <file>", "Issue body as a UTF-8 file")
+  .option(
+    "--parent <n>",
+    "Parent issue number (defaults to the run's only issue)",
+  )
+  .action(async (options) => console.log(await ticketCreate(options)));
 
 const task = program
   .command("task")

@@ -1,6 +1,6 @@
 # ADR 0004: The new runtime is lite mode and the board; no full mode
 
-- Status: accepted; "read-only view" amended by [ADR 0007](0007-board-role-model-config.md) (a role's model may be set)
+- Status: accepted; "read-only view" amended by [ADR 0007](0007-board-role-model-config.md) (a role's model may be set); splitting amended by [ADR 0014](0014-sub-tickets.md) (one host may run sub-tickets in parallel)
 - Date: 2026-12-08
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (two modes, delivery), [ADR 0002](0002-observable-workflow-board.md) (full mode reusing the board)
 

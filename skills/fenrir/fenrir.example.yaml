@@ -26,6 +26,10 @@ roles:
 #   launch_args: [--permission-mode, default, --allowedTools, "Read,Bash(git:*)"]
 #   max_open: 1                # hosts open at once; each uses tokens of its own
 
+# sub_tickets:                 # optional: a full run can split its work; these are the defaults
+#   max_parallel: 2            # workers at once
+#   max_count: 4               # sub-tickets per requirement
+
 # board:
 #   auto_start: false          # optional: `fenrir host start` no longer starts the board
 
