@@ -10,3 +10,4 @@ coverage/
 *.log
 cli/src/board/generated/
 cli/skills/
+cli/LICENSE

@@ -3,6 +3,25 @@
   "version": "0.1.0",
   "description": "A vendor-neutral workflow CLI for coding agents",
   "license": "MIT",
+  "homepage": "https://github.com/Olsondy/fenrir#readme",
+  "bugs": "https://github.com/Olsondy/fenrir/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Olsondy/fenrir.git",
+    "directory": "cli"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "skill",
+    "code-review"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"
