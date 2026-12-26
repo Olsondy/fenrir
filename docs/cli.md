@@ -10,7 +10,7 @@ node cli/dist/cli.js --help
 
 The executable is `cli/dist/cli.js` (`node cli/dist/cli.js --help` also works).
 The package is `@olsondy/fenrir` and installs the `fenrir` executable.
-`setup`, `dispatch`, `status`, `watch`, `doctor`, `task`, `mark`, `host` and `board` are implemented. Help exits 0; usage and
+`setup`, `dispatch`, `status`, `watch`, `doctor`, `task`, `ticket`, `mark`, `host` and `board` are implemented. Help exits 0; usage and
 configuration errors exit 1. Watch returns 2 for a failed agent and 3 for a timeout.
 
 ## Setup
@@ -154,6 +154,9 @@ Checks include:
   specs through it. Without a GitHub remote it reports `warn` with
   `not checked`. Authentication probe stdout/stderr is discarded; reports
   contain only a bounded failure reason and repair steps.
+- With a GitHub remote and a `host` section: `warn` when `host.launch_args` do not
+  allow `fenrir ticket create`. A managed host needs it to split a run into
+  [sub-tickets](#sub-tickets); add `Bash(fenrir ticket:*)` to its allowed tools.
 - Every declared optional skill's project-relative `source`: either a readable
   file or a directory containing readable `SKILL.md`. Missing, unreadable or
   invalid sources report `warn` with `using built-in fallback` and the
@@ -161,7 +164,8 @@ Checks include:
 
 Status probes run without a shell, with stdin closed, a 10-second timeout and
 a 1 MiB output limit. Adapter version probes also have a 10-second timeout.
-Apart from `sandbox.<role>`, doctor does not validate launch arguments. It does
+Apart from `sandbox.<role>` and the managed host's permission for `fenrir ticket`,
+doctor does not validate launch arguments. It does
 not prove that a future inference request will succeed; authentication results reflect the status probe only.
 
 ## Dispatch and status
@@ -189,6 +193,12 @@ Dispatch creates or reuses `<main checkout>/.worktree/<branch>` without
 switching the main checkout's branch. A reused worktree must have the requested
 branch checked out. Two running agents cannot share a worktree, including across
 runs. Dependencies in new worktrees remain the host's responsibility.
+
+`--from <ref>` says where a new branch starts. Without it, a new branch starts from
+the managed host's branch, or from the main checkout's `HEAD` in a run without
+one. A branch or worktree that exists is used as it is. A `<ref>` that is no
+commit or starts with `-` is exit 1 before any state is written, and so is
+`--from` with `--resume`.
 
 `--run <id>` is required on `dispatch`, `watch`, `task` and `mark`: a default
 could put one run's records into another. Dispatch creates the run when it does
@@ -435,7 +445,8 @@ state, agent state and the workflow phase are computed from it.
 | `agent` | `agent.usage` | `agent`, `attempt`, `usage` | monitor, while the agent runs |
 | `cli` | `agent.exited` | `agent`, `attempt`, `status`, `exit_code`, `recovered`, `reply?` | monitor; dispatch on a failed start; watch on recovery |
 | `cli` | `agent.reported` | `agent`, `attempt` | watch |
-| `host` | `task.added` | `task`, `title`, `owner`, `after` | `fenrir task add` |
+| `host` | `task.added` | `task`, `title`, `owner`, `after`, `branch?` | `fenrir task add` |
+| `cli` | `task.issue` | `task`, `issue`, `url` | `fenrir ticket create` |
 | `host` | `task.status` | `task`, `status`, `note?`, `ref?`, `verdict?`, `by?` | `fenrir task set` |
 | `host` | `phase.marked` | `phase`, `note?`, `title?`, `issues?`, `level?` | `fenrir mark` |
 
@@ -491,7 +502,8 @@ The log holds local paths, commands and message text.
 **Tasks.** `fenrir task add <task> --title <text> --owner <who> [--after <task>]...`
 registers a task. Task ids follow the run id rules; the owner is `host`, `user`
 or a configured role; each `--after` task must already exist; a
-duplicate id or self-dependency is exit 1. `fenrir task set <task> <status>`
+duplicate id or self-dependency is exit 1. `--branch <branch>` makes the task a
+[sub-ticket](#sub-tickets). `fenrir task set <task> <status>`
 records a status: `planned`, `ready`, `running`, `checking`, `rework`,
 `waiting-user`, `done`, `failed` or `dropped`. `waiting-user` (what the user must
 decide), `rework` (what is wrong), `failed` and `dropped` (why) require
@@ -536,7 +548,8 @@ review alongside CI. Code changed to resolve a merge conflict is reviewed again.
 
 At `full` and without a recorded level, the host and a partner write
 independent plans. The partner reviews the merged plan once, the user signs off
-with its findings at hand, and the host can use up to four cards.
+with its findings at hand, and the host can split the work into
+[sub-tickets](#sub-tickets).
 
 At both levels, a new or changed user interface that needs sign-off gets two
 prototypes, one from the host and one from the partner. The user picks one or
@@ -546,8 +559,9 @@ back one correction automatically across its checks and review.
 
 Both levels run affected tests locally and the full suite in CI. Without CI
 the host runs the suite before merge. The user agrees to every merge. See the
-[skill](../skills/fenrir/SKILL.md), [ADR 0012](decisions/0012-lite-and-full.md)
-and [ADR 0013](decisions/0013-more-work-for-the-plan-partner.md).
+[skill](../skills/fenrir/SKILL.md), [ADR 0012](decisions/0012-lite-and-full.md),
+[ADR 0013](decisions/0013-more-work-for-the-plan-partner.md) and
+[ADR 0014](decisions/0014-sub-tickets.md).
 
 `fenrir mark merge` is exit 1 while the latest review verdict of the run is
 `needs_changes`. A later review must pass, or a task with `--owner user` and
@@ -558,6 +572,10 @@ With several [managed hosts](#managed-host) (`host.max_open` above 1), `mark
 merge` of a managed run is also exit 1 while its branch lacks the latest commit
 of the base branch. On GitHub this needs an open or merged pull request. The
 check uses the network and also applies in a batch.
+
+In a managed run with [sub-tickets](#sub-tickets), `mark merge` is exit 1 while the
+branch of one is not merged into the run's branch or its worktree has uncommitted
+changes, whatever `host.max_open` is.
 
 **Batches.** `fenrir task batch --run <id>` records any number of these updates
 in one call:
@@ -602,6 +620,62 @@ no `run.json`, and do not change `current-run`. `task add`, `task set` and
 names, and `mark merge` in a managed run reads `host.max_open`; the others need
 no configuration.
 
+## Sub-tickets
+
+A run at level `full` can split its work into sub-tickets that several workers
+build side by side ([ADR 0014](decisions/0014-sub-tickets.md)). A sub-ticket is a
+task with a branch of its own:
+
+```sh
+fenrir task add --run example export --title "Export endpoint" --owner worker --branch feat/orders-export
+fenrir ticket create --run example --task export --title "Export endpoint" --body-file export.md
+fenrir dispatch --run example --role worker --branch feat/orders-export --from feat/orders --prompt-file card.md --task export
+```
+
+```yaml
+sub_tickets:
+  max_parallel: 2   # workers at once, 1 to 10
+  max_count: 4      # sub-tickets of a run, 1 to 20
+```
+
+**`task add --branch`** is exit 1:
+
+- at level `lite`;
+- for an invalid name, the run's own branch, or the branch of another task;
+- for a name below or above one of these, such as `feat/orders/export` beside
+  `feat/orders`: Git cannot store both;
+- when the run has `max_count` sub-tickets that are not dropped.
+
+**Slots.** A dispatch for a sub-ticket needs its branch. At most `max_parallel`
+agents work on sub-tickets at once; other agents do not count.
+
+- **Managed run:** a dispatch beyond the limit waits and prints `Queued`. The
+  supervisor starts the next one when a worker ends, from the state of the run's
+  branch at that moment. Resumes wait in the same way.
+- **Without a managed host:** it is exit 1 and names the running agents. A new
+  branch needs `--from`.
+
+**When the managed host is woken.** Once, when nothing runs or waits any more. At
+once, while the others run on, when an agent fails, when its final message starts
+with a `STATUS:` other than `done`, or when a waiting one cannot be started. The
+others that wait stay. `host resume` continues a batch without waking the host,
+unless its last turn was interrupted; `host stop` drops what waits.
+
+**`ticket create`** creates the sub-ticket on GitHub and prints `#<n> <url>`:
+
+- It creates the issue from `--title` and `--body-file`, links it under
+  `--parent <n>`, by default the only issue the run has recorded with
+  `mark --issue`, and sets `blocked by` for each `--after` task that has an issue.
+- It can be repeated. It finds its issue in the event log, or by the marker
+  `<!-- fenrir:<run>/<task> -->` in the bodies of the 100 newest issues, and adds
+  only what is missing.
+- When the issue cannot be linked under the parent it is exit 1; a repeat links
+  it. When `blocked by` cannot be set it warns and is exit 0.
+- Without a GitHub remote it is exit 1. The run works without it.
+- It never edits, closes or deletes an issue.
+
+`fenrir status` shows the branch and issue of each sub-ticket.
+
 ## Managed host
 
 By default the host of a run is the conversation that runs the fenrir skill.
@@ -641,14 +715,16 @@ against mistakes and are not a sandbox.
 **How it runs.** `start` creates the run, the branch and its worktree, keeps the
 requirement as `requirement.md` in the run directory, and leaves a detached
 supervisor. The supervisor runs the host one turn at a time (`claude -p`, resumed
-in the same session) and wakes it when an agent of the run exits, the user
-answered, or the checks of the pull request finished. No process waits for the
+in the same session) and wakes it when the agents of the run have ended, one of
+them failed, the user answered, or the checks of the pull request finished. No process waits for the
 user. Commands that the host runs accept only its own run.
 
 `start` and `resume` also make sure that the project has a running
 [board](#automatic-start) and print its address.
 
-**Queued cards.** The host can queue work that follows on other work:
+**Queued cards.** Kept for runs that were started before
+[sub-tickets](#sub-tickets); the skill no longer uses it, and a run with sub-tickets
+refuses `--after`. The host can queue work that follows on other work:
 
 ```sh
 fenrir dispatch --role worker --branch feat/example --prompt-file card-1.md --run example --task card-1
@@ -672,6 +748,11 @@ answer to the sign-off starts a new session of the host. It gets the rules, the
 requirement, the answer and the path of `plan.md` in the run directory; without that
 file the session stays the same. `host.turn_started` then has `fresh: true`.
 
+**New session at the review.** At level `full`, the first news after the first
+`mark review` starts a new session too, when the run directory has `plan.md` and
+`check.md`. It gets the rules, the requirement and both paths. Later reviews stay
+in that session.
+
 Each turn reads the configuration again, so a changed `model` or `effort` applies
 from the next turn. After a change of the model that turn probably has to read
 the conversation without its cache, which costs more once.
@@ -683,7 +764,8 @@ while it waits for the user or is blocked.
 - `start` is exit 1 when the limit is reached, and names the open runs. The limit
   does not affect `resume`, so lowering it stops no open run.
 - `start` and `dispatch` are exit 1 for a branch that an open host of another run
-  uses, or in whose worktree an agent of any run works.
+  uses, also for one of its sub-tickets, or in whose worktree an agent of any run
+  works.
 - Follow each run with its own `wait`.
 - Each host and its agents use tokens at the same time. The board shows the usage
   per run.
@@ -698,9 +780,11 @@ with the reasons:
 - a check is pending or failed. A pull request without checks passes, and the
   output says so;
 - the branch lacks the latest commit of the base branch;
-- the feature worktree has uncommitted changes.
+- the feature worktree has uncommitted changes;
+- the branch of a sub-ticket is not merged into the run's branch, or its worktree
+  has uncommitted changes. Dropped sub-tickets and deleted branches do not count.
 
-Without a GitHub remote only the last two apply, against the main checkout's
+Without a GitHub remote only the last three apply, against the main checkout's
 branch at the time of `start`. `check` changes nothing and cannot stop a merge made
 directly on GitHub; branch protection can, by requiring branches to be up to date.
 
@@ -748,6 +832,8 @@ agent results and answers that no finished turn received.
   without a GitHub remote, the main checkout's branch does. A branch without a
   commit of its own has nothing to merge;
 - no agent runs, and the worktree has no uncommitted changes;
+- the branch of every sub-ticket is merged into the run's branch, and its worktree
+  has no uncommitted changes;
 - `summary.md` exists and has at most 6000 characters.
 
 If something is missing, the host is told; after two reminders that change
@@ -811,7 +897,16 @@ board:
 - **Older boards:** a board started by a fenrir without this feature is not
   recognized. End it by hand; until then a second board runs on another port.
 
-The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state, and its cost once reported. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+The home page is a tracking board with Todo, Plan, Build, Review, Ship and Done columns. Waiting work is highlighted; Done shows six cards until expanded. Requirements without a run open their GitHub issue. The card of a run with a managed host shows the host's state and, once reported, its own estimated cost, without that of the agents. The top bar shows the project, connection and current page. There is no rail or Spec tab, and `#unfiled` goes home.
+
+Sub-tickets are shown inside their parent's card and have no card of their own: a
+strip of numbers with the status of each, and below it a list with titles, the
+agent at work and what a waiting one waits for. Once all are done only the strip
+stays. With more than six, the finished ones fold into one cell and the list shows
+the four that matter most; the cell unfolds all. A cell or a row opens the
+sub-ticket (`#run=<id>&task=<task>`, or `#spec=<n>&task=<task>`), the rest of the
+card opens the run. The list is that of the run, or the direct sub-issues of the
+card's own issue when the run has no sub-tickets.
 
 A run page is titled by its requirement and shows the phase strip, anything
 waiting for the user, the latest decisions (notes from `fenrir task set --note`
@@ -1002,6 +1097,8 @@ issues, tracker state, and `tracking`: requirement cards in the columns
 `todo`, `plan`, `build`, `review`, `ship` and `done` with counts; a run's
 issues are those it recorded, else the issues whose closing PR comes from one
 of the run's branches; one card per run, then specs and issues without a run;
+cards and run summaries carry `sub_tickets` (`id`, `number`, `url`, `title`,
+`status`, `after`, `lane`), and an issue recorded as one has no card;
 run summaries carry `title`, `issues`, `branches`, `started_at` and
 `latest_lane`); `GET /api/runs/<id>` (`?until=<n>` for the run as of
 its first `n` events; each lane carries `model`, `model_source` (`agent`,
@@ -1086,6 +1183,8 @@ agents:
 - `host` is optional and turns on the [managed host](#managed-host).
 - `board.auto_start` is `true` by default, also without a `board` section. `false`
   turns off the [automatic start](#automatic-start) of the board.
+- `sub_tickets` is optional: `max_parallel` (1 to 10, default 2) and `max_count`
+  (1 to 20, default 4), see [Sub-tickets](#sub-tickets).
 - `plan_partner` and `review.role` name existing roles. `review.max_cycles` must
   be an integer from 1 to 2. The `lite` workflow uses the review rules in the
   [skill](../skills/fenrir/SKILL.md).

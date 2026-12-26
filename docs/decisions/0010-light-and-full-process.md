@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Amended by: [ADR 0012](0012-lite-and-full.md) (level names, lite process, where tests run)
+- Amended by: [ADR 0012](0012-lite-and-full.md) (level names, lite process, where tests run), [ADR 0014](0014-sub-tickets.md) (sub-tickets replace chains of cards, a new session at the review)
 - Amends: [ADR 0009](0009-managed-host.md) (when the host is woken, one session per run)
 - Issue: [#82](https://github.com/Olsondy/fenrir/issues/82)
 

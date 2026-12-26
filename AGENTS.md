@@ -1,6 +1,6 @@
 # fenrir — agent instructions
 
-fenrir is an open-source workflow for multi-vendor coding agents. It ships skills and the `fenrir` CLI. Before changing the workflow, read [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md), [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md) (scope: one workflow and the board, no ticket workflow) and [ADR 0012](docs/decisions/0012-lite-and-full.md) (the levels `lite` and `full`).
+fenrir is an open-source workflow for multi-vendor coding agents. It ships skills and the `fenrir` CLI. Before changing the workflow, read [ADR 0001](docs/decisions/0001-headless-multi-vendor-lite-mode.md), [ADR 0004](docs/decisions/0004-lite-and-board-no-full-mode.md) (scope: one workflow and the board, no ticket workflow), [ADR 0012](docs/decisions/0012-lite-and-full.md) (the levels `lite` and `full`) and [ADR 0014](docs/decisions/0014-sub-tickets.md) (one worker per ticket, sub-tickets).
 
 ## Layout and ownership
 

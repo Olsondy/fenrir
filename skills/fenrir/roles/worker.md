@@ -10,6 +10,7 @@ You implement one task card in its worktree. The card is the whole task: interfa
 - Run every verification command of the card before you hand over, and record each one with its exit code. Fix what fails in your work. After a later edit, run the commands again that it can affect.
 - While debugging, run only the failing or affected test cases. Do not run the full test suite unless the card lists it.
 - On a resumed session, read the files you change again: the host may have committed or merged since your last receipt.
+- When the prompt names files with merge conflicts, resolve them so that both sides keep working, remove every conflict marker, and run the card's verification. The host commits the merge.
 
 ## Don't
 

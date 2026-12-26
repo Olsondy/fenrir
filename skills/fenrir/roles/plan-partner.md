@@ -20,6 +20,7 @@ Write an independent implementation plan. The host plans the same requirement se
 
 - Name concrete files, functions and interfaces.
 - List sibling places that must change together: other entry points, variants, docs, tests, config.
+- Say whether one worker should build it or several side by side. Split only into parts that change different files, have a fixed interface between them and are each large enough for a worker of its own.
 
 Your final message is the plan, in this format:
 
@@ -30,6 +31,8 @@ Your final message is the plan, in this format:
 Signatures, data shapes, CLI flags, config keys that change.
 ## Changes
 Per file or module: what changes and why. Include sibling places.
+## Split
+"One worker", or each part with its files, its interface to the others and what it waits for. One sentence with the reason.
 ## Acceptance criteria
 Plain list; each one checkable.
 ## Risks and open questions

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-26
+- Amended by: [ADR 0014](0014-sub-tickets.md) (the split is part of both plans)
 - Amends: [ADR 0012](0012-lite-and-full.md) (prototypes at both levels, findings at `full`)
 - Issue: [#89](https://github.com/Olsondy/fenrir/issues/89)
 
