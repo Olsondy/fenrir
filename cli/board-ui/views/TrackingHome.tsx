@@ -430,7 +430,9 @@ export function TrackingHome({
           <span class="kstat done">
             <b>{counts.done}</b> {t("count.done")}
           </span>
-          <Tools lead={<SettingsButton onOpen={openSettings} />} />
+          <Tools>
+            <SettingsButton onOpen={openSettings} />
+          </Tools>
         </div>
       </header>
       <section class="kanban" aria-label={t("tracking")}>

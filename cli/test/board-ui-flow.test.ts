@@ -162,7 +162,7 @@ describe("board flow", () => {
     const d = detail([{ ...task("docs", "host", [], 0), status: "running" }]);
     expect(caption(d, 0, translator("zh")).text).toBe("Fenrir 正在处理：docs");
     expect(caption(d, 0, translator("en")).text).toBe(
-      "Host is working on docs",
+      "Fenrir is working on docs",
     );
   });
   it("shortens activity paths before truncating the caption", () => {

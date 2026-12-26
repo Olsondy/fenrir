@@ -118,7 +118,7 @@ export function IssueNumbers({
     </span>
   );
 }
-export function Tools({ lead }: { lead?: ComponentChildren }) {
+export function Tools({ children }: { children?: ComponentChildren }) {
   const { lang, t, setLang } = useContext(I18n);
   const [motion, setMotion] = useState(() =>
     typeof document !== "undefined"
@@ -136,7 +136,6 @@ export function Tools({ lead }: { lead?: ComponentChildren }) {
   }, [t]);
   return (
     <div class="tools">
-      {lead}
       <button
         type="button"
         class="tool"
@@ -181,6 +180,7 @@ export function Tools({ lead }: { lead?: ComponentChildren }) {
           <option value={k}>{BOARD_STRINGS[k].langName}</option>
         ))}
       </select>
+      {children}
     </div>
   );
 }
