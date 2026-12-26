@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { type BoardOpenOptions, ensureBoard } from "../board/auto.js";
 import { detectRepo, GhError, runGh } from "../board/github.js";
 import { dispatch, recoverQueuedAgent } from "../commands/dispatch.js";
 import { watchRun } from "../commands/watch.js";
@@ -67,8 +68,13 @@ export class Supervisor {
   private firstSeen = new Map<string, number>();
   private githubFailures = 0;
   private readonly pollMs: number;
+  private boardDone = false;
+  private boardCheck: Promise<void> = Promise.resolve();
 
-  constructor(private readonly task: SupervisorTask) {
+  constructor(
+    private readonly task: SupervisorTask,
+    private readonly boardOptions: BoardOpenOptions = {},
+  ) {
     // Only tests shorten the wait.
     const poll = Number(process.env.FENRIR_HOST_POLL_MS);
     this.pollMs = poll > 0 ? poll : defaultPollMs;
@@ -87,6 +93,34 @@ export class Supervisor {
     return appendEvent(this.task.root, this.task.run, event);
   }
 
+  /**
+   * Shows the board once the run has a task to show, one time for each `host
+   * start` or `host resume`. Never throws, and checks do not overlap.
+   */
+  private showBoard(): Promise<void> {
+    const { root, run, id } = this.task;
+    this.boardCheck = this.boardCheck.then(async () => {
+      if (this.boardDone || this.stopping.signal.aborted) return;
+      try {
+        const host = await readHost(root, run);
+        if (host?.supervisor !== id || host.stop !== null) return;
+        if (host.board === null) {
+          if (reduceTasks(await readEvents(root, run)).length === 0) return;
+          this.boardDone = true;
+          const line = await ensureBoard(root, run, this.boardOptions);
+          if (line)
+            await this.update((next) => {
+              next.board = line;
+            });
+        }
+        this.boardDone = true;
+      } catch {
+        // The run goes on without the board; an unread record is tried again.
+      }
+    });
+    return this.boardCheck;
+  }
+
   async supervise(): Promise<void> {
     const { root, run } = this.task;
     const pulse = setInterval(() => {
@@ -100,7 +134,10 @@ export class Supervisor {
             this.stopping.abort();
         })
         .catch(() => {});
+      // A turn can run for long after it recorded the first task.
+      void this.showBoard();
     }, stopPollMs);
+    void this.showBoard();
     try {
       while (await this.advance()) {
         // Each pass decides from the records on disk.
@@ -118,6 +155,7 @@ export class Supervisor {
   }
 
   private async block(reason: BlockReason, note: string): Promise<void> {
+    await this.showBoard();
     await this.update(async (host) => {
       host.resumed ||= host.turn !== null || reason === "turn-failed";
       host.state = "blocked";
@@ -391,6 +429,8 @@ export class Supervisor {
           );
         return true;
       case "ask":
+        // The question can be the first task, and this process ends here.
+        await this.showBoard();
         // An answer that arrived meanwhile keeps this supervisor at work.
         return !(await this.update(async (next) => {
           if (
@@ -410,6 +450,7 @@ export class Supervisor {
         await this.block(step.reason, step.note);
         return false;
       case "close":
+        await this.showBoard();
         await this.finish("closed", null);
         return false;
     }

@@ -26,7 +26,13 @@ import {
 } from "../run/store.js";
 import { readRoleConfig, usedModels } from "./config.js";
 import { GitHubTracker, type TrackerSnapshot } from "./github.js";
-import { boardBuild, boardRecordPath, removeBoardRecord } from "./identity.js";
+import {
+  boardBuild,
+  boardRecordPath,
+  pageRetryMs,
+  projectKey,
+  removeBoardRecord,
+} from "./identity.js";
 import { BoardIdle } from "./idle.js";
 import { readMessage } from "./message.js";
 import { buildRunDetail, replayLog, sortRunSummaries } from "./model.js";
@@ -444,7 +450,12 @@ export async function startBoardServer(
   const clients = new Set<Client>();
   let writeChain: Promise<void> = Promise.resolve();
   const writeToken = randomBytes(32).toString("hex");
-  const page = renderBoardPage({ writeToken });
+  const project = projectKey(root);
+  const page = renderBoardPage({
+    writeToken,
+    board: { id: identity.id, project },
+  });
+  let pageConnected = false;
   let port = 0;
 
   /** Every SSE write goes through here; a client that cannot be written to is dropped. */
@@ -512,7 +523,14 @@ export async function startBoardServer(
     if (url.pathname === "/api/board") {
       return send(res, 200, JSON.stringify(identity), head);
     }
+    if (url.pathname === "/api/pages") {
+      return send(res, 200, JSON.stringify({ connected: pageConnected }), head);
+    }
     if (url.pathname === "/api/events") {
+      const from = url.searchParams.get("project");
+      // A page of another project, whose board had this port before. A broken
+      // connection keeps it trying until that board is back; an error would not.
+      if (from !== null && from !== project) return void req.socket.destroy();
       return stream(
         req,
         res,
@@ -723,13 +741,15 @@ export async function startBoardServer(
     if (head) return res.end();
     const client: Client = { res, run: selected, spec: specSelected };
     clients.add(client);
+    pageConnected = true;
     idle.pageConnected();
     wakeTracker();
     const drop = () => clients.delete(client);
     req.on("close", drop);
     res.on("close", drop);
     res.on("error", drop);
-    write(client, "retry: 2000\n\n");
+    write(client, `retry: ${pageRetryMs}\n\n`);
+    event(client, "board", JSON.stringify(identity.id));
     event(client, "overview", JSON.stringify(state.overview));
     const json = selected ? state.json(selected) : null;
     if (json) event(client, "run", json);

@@ -16,7 +16,11 @@ import {
   vi,
 } from "vitest";
 import { stringify } from "yaml";
-import { ensureBoard, shouldStartBoard } from "../src/board/auto.js";
+import {
+  type BrowserOpener,
+  ensureBoard,
+  shouldStartBoard,
+} from "../src/board/auto.js";
 import {
   boardBuild,
   boardRecordPath,
@@ -91,6 +95,9 @@ afterEach(async () => {
 });
 afterAll(async () => template.dispose());
 const opener = () => vi.fn(async (_url: string) => {});
+/** No page waits to reconnect here, so a test need not give one the full time. */
+const ensure = (run: string, open: BrowserOpener) =>
+  ensureBoard(root, run, { opener: open, reconnectMs: within(0.005) });
 async function serve(
   options: {
     root?: string;
@@ -237,7 +244,7 @@ describe("project board lifecycle", () => {
       throw new Error("Expected an invalid config");
     expect(failure.message).toContain("\n");
     const open = opener();
-    const result = await ensureBoard(root, "one", open);
+    const result = await ensure("one", open);
     expect(result).toMatch(/^The board did not start: /);
     expect(result).not.toMatch(/[\r\n\u2028\u2029]/);
     for (const line of failure.message.split("\n"))
@@ -314,10 +321,7 @@ describe("project board lifecycle", () => {
 
   it("starts one detached board for concurrent callers and opens one browser", async () => {
     const open = opener();
-    const lines = await Promise.all([
-      ensureBoard(root, "one", open),
-      ensureBoard(root, "two", open),
-    ]);
+    const lines = await Promise.all([ensure("one", open), ensure("two", open)]);
     const running = await findBoard(root, commonDir);
     expect(running).toMatchObject({ started_by: "auto", root });
     expect(running?.pid).not.toBe(process.pid);
@@ -326,7 +330,7 @@ describe("project board lifecycle", () => {
       `Board: ${running?.url}#run=one`,
       `Board: ${running?.url}#run=two`,
     ]);
-    expect(await ensureBoard(root, "three", open)).toBe(
+    expect(await ensure("three", open)).toBe(
       `Board: ${running?.url}#run=three`,
     );
     expect(open).toHaveBeenCalledTimes(1);
@@ -339,17 +343,17 @@ describe("project board lifecycle", () => {
 
   it("reports opener failure but keeps the new board", async () => {
     expect(
-      await ensureBoard(root, "one", async () => {
+      await ensure("one", async () => {
         throw new Error("no opener");
       }),
-    ).toMatch(/\(the browser could not be opened\)$/);
+    ).toMatch(/\(the browser could not be opened: no opener\)$/);
     expect(await findBoard(root, commonDir)).not.toBeNull();
   });
 
   it("keeps a hand-started board from another build and warns", async () => {
     const server = await serve({ build: "old" });
     const open = opener();
-    expect(await ensureBoard(root, "one", open)).toBe(
+    expect(await ensure("one", open)).toBe(
       `Board: ${server.url}#run=one (runs another version of fenrir; restart it)`,
     );
     expect(open).not.toHaveBeenCalled();
@@ -365,14 +369,71 @@ describe("project board lifecycle", () => {
   it("replaces an automatic board from another build on the same port", async () => {
     const old = await oldBoard();
     const open = opener();
-    expect(await ensureBoard(root, "two", open)).toBe(
-      `Board: ${old.url}#run=two`,
-    );
+    expect(await ensure("two", open)).toBe(`Board: ${old.url}#run=two`);
     const next = await findBoard(root, commonDir);
     expect(next).toMatchObject({ port: old.port, build: await boardBuild() });
     expect(next?.id).not.toBe(old.id);
     expect(processExists(old.pid)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("opens one browser over several runs with an update of fenrir between them", async () => {
+    const open = opener();
+    await ensure("one", open);
     expect(open).toHaveBeenCalledTimes(1);
+    await board({ stop: true }, root);
+    // The same board as before, except that it runs the code before the update.
+    const old = await oldBoard();
+    await ensure("two", open);
+    await ensure("three", open);
+    expect((await findBoard(root, commonDir))?.id).not.toBe(old.id);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens no second page when one left open reconnects to a killed board's port", async () => {
+    const old = await oldBoard();
+    process.kill(old.pid, "SIGKILL");
+    const page = new AbortController();
+    const reconnect = async () => {
+      while (!page.signal.aborted) {
+        await fetch(`${old.url}api/events`, { signal: page.signal })
+          .then((response) => response.text())
+          .catch(() => sleep(within(0.001)));
+      }
+    };
+    const reconnecting = reconnect();
+    const open = opener();
+    try {
+      expect(
+        await ensureBoard(root, "one", {
+          opener: open,
+          reconnectMs: within(0.3),
+        }),
+      ).toBe(`Board: ${old.url}#run=one`);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      page.abort();
+      await reconnecting;
+    }
+  });
+
+  it("does not count or answer a page of another project", async () => {
+    const server = await serve();
+    const pages = async () =>
+      (await fetch(`${server.url}api/pages`)).json() as Promise<unknown>;
+    await expect(
+      fetch(`${server.url}api/events?project=0123456789abcdef`),
+    ).rejects.toThrow();
+    expect(await pages()).toEqual({ connected: false });
+    const html = await (await fetch(server.url)).text();
+    const project = /data-project="([0-9a-f]+)"/.exec(html)?.[1];
+    const page = new AbortController();
+    const response = await fetch(`${server.url}api/events?project=${project}`, {
+      signal: page.signal,
+    });
+    expect(response.status).toBe(200);
+    expect(await pages()).toEqual({ connected: true });
+    page.abort();
   });
 
   it("replaces an old automatic board with a foreground user board", async () => {
@@ -441,7 +502,7 @@ describe("project board lifecycle", () => {
         message: "No board is running for this project.",
       });
       expect(processExists(process.pid)).toBe(true);
-      expect(await ensureBoard(root, "one", opener())).toMatch(/^Board: /);
+      expect(await ensure("one", opener())).toMatch(/^Board: /);
     },
   );
 
@@ -484,7 +545,7 @@ describe("project board lifecycle", () => {
   it("refuses to duplicate a connected but unresponsive board", async () => {
     await hint(await http(() => {}));
     const open = opener();
-    expect(await ensureBoard(root, "one", open)).toMatch(
+    expect(await ensure("one", open)).toMatch(
       /^The board did not start: .*did not answer within 1 second/,
     );
     expect(open).not.toHaveBeenCalled();
@@ -594,7 +655,7 @@ describe("automatic board eligibility", () => {
   ];
   it.each(disabled)("starts nothing for %j", async (env) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-    expect(await ensureBoard(root, "one", opener())).toBeUndefined();
+    expect(await ensure("one", opener())).toBeUndefined();
     expect(await readBoardRecord(commonDir)).toBeNull();
   });
   it("starts nothing when the config disables it", async () => {
@@ -603,7 +664,7 @@ describe("automatic board eligibility", () => {
       path,
       `${await readFile(path, "utf8")}\nboard:\n  auto_start: false\n`,
     );
-    expect(await ensureBoard(root, "one", opener())).toBeUndefined();
+    expect(await ensure("one", opener())).toBeUndefined();
     expect(await readBoardRecord(commonDir)).toBeNull();
   });
   it("is a pure decision for config, environment and platform", () => {
@@ -625,7 +686,7 @@ describe("automatic board eligibility", () => {
     async () => {
       vi.stubEnv("DISPLAY", "");
       vi.stubEnv("WAYLAND_DISPLAY", "");
-      expect(await ensureBoard(root, "one", opener())).toBeUndefined();
+      expect(await ensure("one", opener())).toBeUndefined();
       expect(await readBoardRecord(commonDir)).toBeNull();
     },
   );

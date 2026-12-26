@@ -2,7 +2,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
-import { type BrowserOpener, ensureBoard } from "../board/auto.js";
+import { boardNotice } from "../board/auto.js";
 import { detectRepo, runGh } from "../board/github.js";
 import { type HostConfig, loadConfig } from "../config/index.js";
 import { appendEvent, readEvents } from "../events/log.js";
@@ -67,6 +67,8 @@ export interface HostEvent {
   /** The host's last words. */
   message: string;
   turns: number;
+  /** The board's address, or why it did not start; null before the first task. */
+  board: string | null;
   summary_file: string | null;
 }
 
@@ -139,7 +141,6 @@ async function commit(root: string, ref: string): Promise<string> {
 export async function hostStart(
   options: HostStartOptions,
   cwd = process.cwd(),
-  opener?: BrowserOpener,
 ): Promise<string> {
   const level =
     options.level === undefined ? undefined : parseLevel(options.level);
@@ -228,6 +229,7 @@ export async function hostStart(
       checks_reported: null,
       reminders: 0,
       denied: [],
+      board: null,
       message: "",
       reason: null,
       note: null,
@@ -246,7 +248,7 @@ export async function hostStart(
     await withRunLock(root, () => record(baseCommit, head));
   });
   await startSupervisor(root, run, id);
-  const board = await ensureBoard(root, run, opener);
+  const board = await boardNotice(root, run, false);
   return `Started the host of run ${run}. Follow it with fenrir host wait --run ${run}.${board ? `\n${board}` : ""}`;
 }
 
@@ -367,7 +369,6 @@ export async function hostAnswer(
 export async function hostResume(
   options: { run: string },
   cwd = process.cwd(),
-  opener?: BrowserOpener,
 ): Promise<string> {
   const root = await project(cwd);
   const run = selectRun(root, options.run);
@@ -376,7 +377,7 @@ export async function hostResume(
   const id = newSupervisor();
   const alive = await supervisorAlive(root, run);
   if (!alive) await recoverSupervisor(root, run);
-  await updateHost(root, run, async (host) => {
+  const hasTasks = await updateHost(root, run, async (host) => {
     if (isFinished(host.state))
       throw new Error(`The host of run "${run}" is ${host.state}.`);
     if (host.state === "waiting-user" && host.supervisor === null)
@@ -410,6 +411,7 @@ export async function hostResume(
     host.denied = [];
     host.reason = null;
     host.note = null;
+    host.board = null;
     await beat(root, run);
     await appendEvent(root, run, {
       source: "cli",
@@ -417,9 +419,10 @@ export async function hostResume(
       branch: host.branch,
       resumed: true,
     });
+    return reduceTasks(await readEvents(root, run)).length > 0;
   });
   await startSupervisor(root, run, id);
-  const board = await ensureBoard(root, run, opener);
+  const board = await boardNotice(root, run, hasTasks);
   return `Resumed the host of run ${run}.${board ? `\n${board}` : ""}`;
 }
 
@@ -528,6 +531,7 @@ export async function hostWait(
         denied: host.denied,
         message: host.message,
         turns: host.turns,
+        board: host.board,
         summary_file: state === "closed" ? summaryFile(run) : null,
       };
       return {

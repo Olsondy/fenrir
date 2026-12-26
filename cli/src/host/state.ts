@@ -102,6 +102,8 @@ const hostRecordSchema = z.object({
   reminders: z.number().int().nonnegative(),
   /** What the last turn was not allowed to do. */
   denied: z.array(z.string()),
+  /** The board's address, or why it did not start; null until the first task is recorded. */
+  board: z.string().nullable().default(null),
   /** The host's last words, for the front. */
   message: z.string(),
   reason: blockReasonSchema.nullable(),

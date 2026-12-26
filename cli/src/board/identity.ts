@@ -30,6 +30,11 @@ export const boardIdentitySchema = z.strictObject({
 });
 export type BoardIdentity = z.infer<typeof boardIdentitySchema>;
 export type RunningBoard = BoardIdentity & { port: number; url: string };
+/** How long a page waits before it connects again. */
+export const pageRetryMs = 2000;
+/** Names a project to its pages, so that one never shows another project's board. */
+export const projectKey = (root: string) =>
+  createHash("sha256").update(root).digest("hex").slice(0, 16);
 export const boardRecordPath = (commonDir: string) =>
   join(commonDir, "fenrir-board.json");
 

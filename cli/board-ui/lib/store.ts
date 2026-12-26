@@ -61,6 +61,15 @@ function isStaticPage(): boolean {
     document.getElementById("fenrir-snapshot") !== null
   );
 }
+/** The board that served this page; null for a static export. */
+function servedBy(): { id: string; project: string } | null {
+  const meta = document.querySelector<HTMLMetaElement>(
+    'meta[name="fenrir-board"]',
+  );
+  return meta
+    ? { id: meta.content, project: meta.dataset.project ?? "" }
+    : null;
+}
 /** The moment a static export was taken, in ms; null on the live board. */
 export function snapshotTime(): number | null {
   const at = readSnapshot()?.overview.generated_at;
@@ -138,13 +147,16 @@ export function useBoardData(route: BoardRoute): BoardDataState {
       return;
     }
     setState(empty);
-    const query =
-      route.kind === "run"
-        ? `?run=${encodeURIComponent(route.id)}`
-        : route.kind === "spec"
-          ? `?spec=${route.number}`
-          : "";
-    const source = new EventSource(`/api/events${query}`);
+    const board = servedBy();
+    const query = new URLSearchParams();
+    if (route.kind === "run") query.set("run", route.id);
+    else if (route.kind === "spec") query.set("spec", String(route.number));
+    if (board) query.set("project", board.project);
+    const source = new EventSource(`/api/events?${query}`);
+    // Another process answers: this page's code and write token are of the old one.
+    source.addEventListener("board", (e: MessageEvent<string>) => {
+      if (board && JSON.parse(e.data) !== board.id) location.reload();
+    });
     source.addEventListener("open", () =>
       setState((s) => reduceBoard(s, { type: "online" })),
     );

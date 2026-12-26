@@ -1,116 +1,16 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { boardRecordPath, findBoard } from "../src/board/identity.js";
-import { BoardIdle } from "../src/board/idle.js";
-import { board } from "../src/commands/board.js";
 import { dispatch } from "../src/commands/dispatch.js";
-import { hostAnswer, hostResume, hostStart } from "../src/commands/host.js";
+import { hostAnswer } from "../src/commands/host.js";
 import { eventsFile } from "../src/events/log.js";
-import { openHosts, readHost, updateHost } from "../src/host/state.js";
-import { projectPaths } from "../src/run/store.js";
+import { openHosts, readHost } from "../src/host/state.js";
 import { cli } from "./helpers/cli.js";
 import { setupHostProject } from "./helpers/host-project.js";
 import { holdWorktrees } from "./helpers/slow-worktree.js";
-import { within } from "./helpers/timing.js";
 
 describe("a managed host, from start to close", () => {
   const project = setupHostProject();
-
-  const enableBoard = () => {
-    vi.stubEnv("FENRIR_BOARD_AUTO_START", "1");
-    vi.stubEnv("CI", "");
-    vi.stubEnv("SSH_CONNECTION", undefined);
-    vi.stubEnv("SSH_TTY", undefined);
-    vi.stubEnv("DISPLAY", ":1");
-  };
-
-  it("starts a board after the supervisor, reuses it for another host, and keeps open hosts alive", async () => {
-    enableBoard();
-    project.maxOpen = 2;
-    await project.configure();
-    vi.stubEnv("FENRIR_FAKE_HOST", "repeat");
-    const opener = vi.fn(async (_url: string) => {});
-    try {
-      const start = await hostStart(
-        { run: "garden", branch: "feat/task", promptFile: "requirement.txt" },
-        project.root,
-        opener,
-      );
-      const paths = await projectPaths(project.root);
-      const running = await findBoard(project.root, paths.commonDir);
-      expect(start).toContain(`\nBoard: ${running?.url}#run=garden`);
-      expect(opener).toHaveBeenCalledExactlyOnceWith(
-        `${running?.url}#run=garden`,
-      );
-      const next = await hostStart(
-        {
-          run: "orchard",
-          branch: "feat/orchard",
-          promptFile: "requirement.txt",
-        },
-        project.root,
-        opener,
-      );
-      expect(next).toContain(`\nBoard: ${running?.url}#run=orchard`);
-      expect(opener).toHaveBeenCalledTimes(1);
-      expect((await findBoard(project.root, paths.commonDir))?.id).toBe(
-        running?.id,
-      );
-      await project.wait();
-      await project.waitOther("orchard");
-      const duration = within(0.01);
-      const idle = new BoardIdle(project.root, duration);
-      for (const state of ["running", "waiting-user", "blocked"] as const) {
-        await updateHost(project.root, "garden", (host) => {
-          host.state = state;
-        });
-        expect(await idle.expired(0, 0)).toBe(false);
-        expect(await idle.expired(0, duration * 4)).toBe(false);
-      }
-      await updateHost(project.root, "garden", (host) => {
-        host.state = "closed";
-      });
-      await updateHost(project.root, "orchard", (host) => {
-        host.state = "stopped";
-      });
-      expect(await idle.expired(0, duration * 5)).toBe(false);
-      expect(await idle.expired(0, duration * 6)).toBe(true);
-    } finally {
-      await board({ stop: true }, project.root);
-    }
-  });
-
-  it("leaves the host successful when the board cannot start, and resumes with an injectable opener", async () => {
-    enableBoard();
-    vi.stubEnv("FENRIR_FAKE_HOST", "repeat");
-    const paths = await projectPaths(project.root);
-    const record = boardRecordPath(paths.commonDir);
-    await mkdir(record);
-    const opener = vi.fn(async (_url: string) => {});
-    const result = await hostStart(
-      { run: "garden", branch: "feat/task", promptFile: "requirement.txt" },
-      project.root,
-      opener,
-    );
-    expect(result).toMatch(/^Started the host.*\nThe board did not start: /);
-    expect(opener).not.toHaveBeenCalled();
-    expect((await project.wait()).state).toBe("waiting-user");
-    await updateHost(project.root, "garden", (host) => {
-      host.state = "blocked";
-      host.supervisor = null;
-    });
-    const { rmdir } = await import("node:fs/promises");
-    await rmdir(record);
-    try {
-      expect(await hostResume({ run: "garden" }, project.root, opener)).toMatch(
-        /^Resumed the host of run garden\.\nBoard: /,
-      );
-      expect(opener).toHaveBeenCalledTimes(1);
-    } finally {
-      await board({ stop: true }, project.root);
-    }
-  });
 
   it.each([
     ["lite", "lite"],

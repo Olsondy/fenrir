@@ -28,7 +28,10 @@ process.once(
             void server.close().then(() => process.exit(0));
           });
         } else {
-          const line = await ensureBoard(task.root, "one", async () => {});
+          const line = await ensureBoard(task.root, "one", {
+            opener: async () => {},
+            reconnectMs: 1,
+          });
           if (!line?.startsWith("Board: "))
             throw new Error(line ?? "Board skipped");
         }
