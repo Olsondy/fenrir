@@ -1,39 +1,118 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fenrir-mark-dark.svg">
-    <img src="docs/assets/fenrir-mark.svg" width="72" alt="fenrir">
-  </picture>
-</p>
+<div align="center">
+
+<img src="docs/assets/fenrir-logo.svg" width="96" alt="fenrir logo">
 
 # fenrir
 
-让不同厂商的编程 Agent（Claude Code、Codex、Gemini/Antigravity）在同一个项目里分工、互相审查的协作流程：各家做自己擅长的部分，任何 Agent 都不审批自己的产出。
+**一个轻量的技能，让你手上的编程 Agent 分工做计划、写代码、互相审查。**
 
-> 状态：早期。不绑定平台的新版（`skills/fenrir` 与 `fenrir` CLI）负责把一个需求从计划做到合并，并提供 `fenrir board`（本地只读看板，展示运行过程和 GitHub 工单）。`skills/dev-sop-herdr` 是已冻结的第一版。
+[![CI](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](https://nodejs.org)
 
-## 目录
+[English](README.md) | 简体中文
 
-```text
-skills/dev-sop-herdr/   第一版：固定角色（prd/design/frontend/backend/review），在 Herdr 面板里运行 Agent，以 GitHub Issues 为工单
-skills/fenrir/          新版：配合 fenrir CLI 的技能和角色文件，见 skills/fenrir/SKILL.md
-cli/                   TypeScript CLI（@olsondy/fenrir），启动方式见 docs/cli.md
-docs/decisions/         架构决策记录
-install.sh              把技能复制到 ~/.agents/skills（供贡献者使用；`fenrir setup` 做同样的事）
+</div>
+
+fenrir 是一个技能，不是又一个客户端。你留在已经在用的 Agent（例如 Claude Code）里，把需求交给它；它会调用其他厂商的 Agent 来做计划、写代码和审查，需要你决定时再回来问你。
+
+- **不用装新应用**：没有桌面客户端、托管服务或数据库，只有技能和一个小巧的命令行工具，都在你的电脑上运行。
+- **用你自己的 Agent**：直接使用你已经登录的 Claude Code、Codex 和 Antigravity CLI。
+- **跨厂商审查**：谁做计划、谁写代码、谁审查，由你决定。任何 Agent 都不审批自己的产出，没有你的同意也不会合并。
+- **流程随改动大小而定**：`lite` 只用一个 worker，流程简短；`full` 增加独立计划、你的确认，以及可并行的子工单。
+- **都是普通文件**：规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。
+
+## 工作方式
+
+```mermaid
+flowchart LR
+  R([需求]) --> P[计划] --> B[构建] --> V[审查] --> C[CI] --> M([合并])
+  V -. 退回 .-> B
+  U((你)) -. 确认 .-> P
+  U -. 同意 .-> M
 ```
 
-## 安装
+- **技能**承载整个流程。你的 Agent 按它担任**主持者（host）**：做计划、写任务卡、检查结果。
+- **`fenrir` CLI** 是技能必需的辅助工具：在后台启动其他 Agent，完成时通知主持者，并记录过程。它由主持者替你调用。
+
+## 快速开始
+
+需要 Git、[Node.js](https://nodejs.org) 22+，以及至少一个已登录的 Agent CLI（`claude`、`codex` 或 `agy`）；跨厂商审查需要两个。GitHub 上的项目还需要 [GitHub CLI](https://cli.github.com)。
+
+**1. 安装 fenrir**
 
 ```bash
-git clone https://github.com/Olsondy/fenrir.git
-cd fenrir
-pnpm install --frozen-lockfile && pnpm build
-npm install -g ./cli    # 把 `fenrir` 放到 PATH
-fenrir setup            # 安装技能，并为 Claude Code 建立链接
+npm install -g @olsondy/fenrir
 ```
 
-在项目目录里再运行一次 `fenrir setup`，可以创建或迁移该项目的配置（`.fenrir/config.yaml`）；升级 fenrir 后也重新运行一次。修改技能的贡献者也可以用 `./install.sh`。
+**2. 配置你的项目**
 
-安装、配置与命令：[CLI guide](docs/cli.md)。
+```bash
+cd /path/to/your/project
+fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
+```
+
+**3. 把需求交给你的 Agent**
+
+例如在 Claude Code 中：
+
+```text
+用 fenrir 技能给订单页增加 CSV 导出。
+```
+
+之后只需要和你的 Agent 对话。升级时，重新执行第 1、2 步。
+
+## 看板
+
+想一眼看清所有运行的进度，可以用 `fenrir board` 打开本地看板。
+
+![fenrir 看板：四个示例需求分别处于计划、构建、审查和完成列](docs/assets/board.png)
+
+## 命令
+
+你会用到的：
+
+| 命令 | 作用 |
+| --- | --- |
+| `fenrir setup` | 安装或更新技能，并创建项目配置 |
+| `fenrir doctor` | 检查配置、Agent CLI 和登录状态 |
+| `fenrir status` | 查看当前运行：Agent、任务、token 用量和结果 |
+| `fenrir board` | 打开本地看板；`--out <file>` 存成一个 HTML 文件，`--stop` 关闭看板 |
+
+由技能替你调用的：
+
+| 命令 | 作用 |
+| --- | --- |
+| `fenrir dispatch` | 在独立的 worktree 里启动或继续一个 Agent |
+| `fenrir watch` | 等待 Agent 完成 |
+| `fenrir task add`、`set`、`batch` | 记录任务及其状态 |
+| `fenrir mark` | 记录当前阶段：计划、确认、构建、审查、CI 或合并 |
+| `fenrir ticket create` | 在 GitHub 上创建子工单 |
+| `fenrir host start`、`wait`、`answer`、`check`、`resume`、`stop` | 在单独的会话里运行主持者（需要在配置中开启） |
+
+用 `fenrir <command> --help` 查看各命令的选项。
+
+## 使用指南
+
+以下内容为英文。
+
+- [配置一个项目](docs/cli.md#setup)
+- [选择 Agent、模型和验证命令](docs/cli.md#configuration)
+- [给不同角色使用不同账号](docs/cli.md#homes-an-account-per-role)
+- [看懂看板](docs/cli.md#board)
+- [在 Windows 上使用](docs/cli.md#windows)
+
+## 参与贡献
+
+欢迎提交 [issue](https://github.com/Olsondy/fenrir/issues) 和 pull request。构建和测试方法见[开发文档](docs/development.md)，项目规则见 [AGENTS.md](AGENTS.md)。
+
+```text
+skills/fenrir/          技能：流程规则、角色文件、模板
+skills/dev-sop-herdr/   已冻结的第一版：在 Herdr 面板中运行的工单流程
+cli/                    技能使用的 CLI，以及看板（TypeScript）
+docs/                   使用指南、开发文档、架构决策
+install.sh              从克隆的仓库安装技能
+```
 
 ## 许可证
 

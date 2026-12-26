@@ -1,41 +1,116 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fenrir-mark-dark.svg">
-    <img src="docs/assets/fenrir-mark.svg" width="72" alt="fenrir">
-  </picture>
-</p>
+<div align="center">
+
+<img src="docs/assets/fenrir-logo.svg" width="96" alt="fenrir logo">
 
 # fenrir
 
-A workflow for coding agents from different vendors (Claude Code, Codex, Gemini/Antigravity) to plan, build and review each other's work on the same project. Each vendor does what it is best at, and no agent approves its own work.
+**A lightweight skill that lets your coding agents plan, build and review each other's work.**
 
-> Status: early. The vendor-neutral version (`skills/fenrir` + the `fenrir` CLI) runs a requirement from the plan to the merge and includes `fenrir board`, a local read-only view of runs and GitHub tickets. `skills/dev-sop-herdr` is the frozen first version.
+[![CI](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Olsondy/fenrir/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](https://nodejs.org)
 
-[中文说明](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
 
-## Layout
+</div>
 
-```text
-skills/dev-sop-herdr/   First version: fixed roles (prd/design/frontend/backend/review), runs agents in Herdr panes, GitHub Issues as tickets
-skills/fenrir/          New version: host skill and role packets for the fenrir CLI; see skills/fenrir/SKILL.md
-cli/                   TypeScript CLI (@olsondy/fenrir); see docs/cli.md for setup
-docs/decisions/         Architecture decision records
-install.sh              Copies the skills into ~/.agents/skills (for contributors; `fenrir setup` does the same)
+fenrir is a skill, not another client. You stay in the agent you already use, such as Claude Code, and ask it to run a requirement. It brings in agents from other vendors to plan, build and review, and comes back to you for the decisions.
+
+- **No new app.** No desktop client, hosted service or database. The skill and one small command line tool run on your machine.
+- **Your own agents.** fenrir uses the Claude Code, Codex and Antigravity CLIs you are already logged into.
+- **Cross-vendor review.** Choose who plans, builds and reviews. No agent approves its own work, and nothing is merged without your agreement.
+- **As much process as the change needs.** `lite` is one worker and a short path to the merge; `full` adds independent plans, your sign-off and parallel sub-tickets.
+- **Plain files.** Rules are Markdown, configuration is one YAML file, and agents work in Git worktrees.
+
+## How it works
+
+```mermaid
+flowchart LR
+  R([Requirement]) --> P[Plan] --> B[Build] --> V[Review] --> C[CI] --> M([Merge])
+  V -. send back .-> B
+  U((You)) -. sign off .-> P
+  U -. agree .-> M
 ```
 
-## Install
+- **The skill** holds the workflow. Your agent follows it as the **host**: it plans, writes the task cards and checks the results.
+- **The `fenrir` CLI** is the skill's required helper. It starts the other agents in the background, tells the host when they finish and records the run. The host calls it for you.
+
+## Getting started
+
+You need Git, [Node.js](https://nodejs.org) 22+ and at least one logged-in agent CLI (`claude`, `codex` or `agy`). Cross-vendor review needs two. Projects on GitHub also need the [GitHub CLI](https://cli.github.com).
+
+**1. Install fenrir**
 
 ```bash
-git clone https://github.com/Olsondy/fenrir.git
-cd fenrir
-pnpm install --frozen-lockfile && pnpm build
-npm install -g ./cli    # puts `fenrir` on PATH
-fenrir setup            # installs the skills and links them for Claude Code
+npm install -g @olsondy/fenrir
 ```
 
-Run `fenrir setup` again inside a project to create or migrate its configuration (`.fenrir/config.yaml`), and after upgrading fenrir. Contributors editing the skills can also use `./install.sh`.
+**2. Set up your project**
 
-Setup, configuration and commands: [CLI guide](docs/cli.md).
+```bash
+cd /path/to/your/project
+fenrir setup    # installs the skill and drafts .fenrir/config.yaml
+```
+
+**3. Ask your agent**
+
+For example, in Claude Code:
+
+```text
+Use the fenrir skill to add CSV export to the orders page.
+```
+
+From here on you talk to your agent. To upgrade, run steps 1 and 2 again.
+
+## Board
+
+To see your runs at a glance, open the local board with `fenrir board`.
+
+![The fenrir board with four example requirements in the Plan, Build, Review and Done columns](docs/assets/board.png)
+
+## Commands
+
+You need these:
+
+| Command | What it does |
+| --- | --- |
+| `fenrir setup` | Install or update the skill, and create the project's configuration |
+| `fenrir doctor` | Check the configuration, agent CLIs and logins |
+| `fenrir status` | Show the current run: agents, tasks, tokens and results |
+| `fenrir board` | Open the local board; `--out <file>` saves it as one HTML file, `--stop` ends it |
+
+The skill runs these for you:
+
+| Command | What it does |
+| --- | --- |
+| `fenrir dispatch` | Start or resume an agent in its own worktree |
+| `fenrir watch` | Wait until an agent finishes |
+| `fenrir task add`, `set`, `batch` | Record tasks and their status |
+| `fenrir mark` | Record the phase: plan, sign-off, build, review, CI or merge |
+| `fenrir ticket create` | Create sub-tickets on GitHub |
+| `fenrir host start`, `wait`, `answer`, `check`, `resume`, `stop` | Run the host in a separate session, when that is configured |
+
+`fenrir <command> --help` lists the options.
+
+## Guide
+
+- [Set up a project](docs/cli.md#setup)
+- [Choose agents, models and commands](docs/cli.md#configuration)
+- [Use a different account per role](docs/cli.md#homes-an-account-per-role)
+- [Read the board](docs/cli.md#board)
+- [Run on Windows](docs/cli.md#windows)
+
+## Contributing
+
+[Issues](https://github.com/Olsondy/fenrir/issues) and pull requests are welcome. See [Development](docs/development.md) to build and test fenrir, and [AGENTS.md](AGENTS.md) for the project rules.
+
+```text
+skills/fenrir/          The skill: workflow rules, role packets, templates
+skills/dev-sop-herdr/   The first version, frozen: ticket workflow in Herdr panes
+cli/                    The CLI the skill uses, and the board (TypeScript)
+docs/                   Guide, development docs, architecture decisions
+install.sh              Installs the skills from a clone
+```
 
 ## License
 
