@@ -59,6 +59,8 @@ export interface Adapter {
   readonly kind: AgentKind;
   readonly command: string;
   readonly testedVersionRange: string;
+  /** What the vendor denies an agent in headless mode; dispatch adds it to every prompt. */
+  readonly limits?: string;
   /** Full argv, including the executable; spawn with shell: false. */
   buildCommand(task: string, opts?: AdapterOptions): string[];
   buildResume(

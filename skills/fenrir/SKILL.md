@@ -86,6 +86,8 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 
 `.fenrir/` holds the project's fenrir configuration (`config.yaml`, optional `roles/`) and its run state (`runs/`). Do not add any of it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
+An agent of kind `agy` cannot read files outside its worktree, so nothing under `.fenrir/runs/`, and cannot run shell commands. Put the material it needs from there into its prompt as text: the plan, a prototype's source, earlier findings. A path is not enough. Do not ask it to look at screenshots; compare them yourself and give it the result.
+
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event with a shell copy, then read the copy; do not read it and write it out again. Never edit an agent's output in place; add your notes below it.
 
 ### 2.1 Tasks and phases
@@ -348,7 +350,7 @@ Prefer a reviewer whose vendor differs from the one that wrote most of the diff.
 Before every review dispatch, commit every intended change (host edits, worker changes, fixes from the previous cycle) on the feature branch in the feature worktree, and check `git -C <feature worktree> status --short` is empty. The reviewer only sees committed history.
 
 1. Give the reviewer the goal, acceptance criteria and out-of-scope items from the plan or card, the base branch, cycle, level, your verification results, and the format in `roles/reviewer.md`. Include the send-back rule in §4.4: the verdict depends on it. For another review, include previous findings and dispositions. Use a fresh reviewer each time.
-   - With a UI prototype: run the implemented UI, capture a screenshot of each view that the prototype named in `plan.md` shows, and compare them with it yourself. Put the prototype path, the screenshot paths and the recorded deviations in the review prompt.
+   - With a UI prototype: run the implemented UI, capture a screenshot of each view that the prototype named in `plan.md` shows, and compare them with it yourself. Put the prototype path, the screenshot paths and the recorded deviations in the review prompt; for an `agy` reviewer the prototype's source and your comparison instead of the paths (§2).
 2. Dispatch. At `lite`, open or update the PR and start CI without waiting for the reviewer. If you are the host in the user's conversation, wait for the reviewer with `fenrir watch`.
 
    ```bash

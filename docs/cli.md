@@ -273,7 +273,10 @@ Read-only git for headless reviewers, per vendor:
 
 - **codex:** `--sandbox read-only` in the role's `launch_args` lets it run git.
 - **agy:** headless mode denies shell commands, and no setting tried has granted
-  them, so use `--attach-diff`.
+  them, so use `--attach-diff`. It also denies reading files outside the worktree,
+  such as those under `.fenrir/runs/`: put what the agent needs from there into the
+  prompt as text. A denied call ends the attempt without a result, so dispatch adds
+  both limits to every prompt for agy, also on resume.
 - **claude:** grant tools in its `launch_args` as its documentation describes,
   or use `--attach-diff`.
 

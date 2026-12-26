@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { parse, stringify } from "yaml";
+import { createAgyAdapter } from "../src/adapters/agy.js";
 import { type DispatchOptions, dispatch } from "../src/commands/dispatch.js";
 import { hostAnswer } from "../src/commands/host.js";
 import { status } from "../src/commands/status.js";
@@ -774,7 +775,8 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const receipt = JSON.parse(
         await readFile(join(agent.worktree, "receipt.json"), "utf8"),
       );
-      const prompt = `Follow the worker instructions.\n\n${long}`;
+      const limits = kind === "agy" ? `${createAgyAdapter().limits}\n\n` : "";
+      const prompt = `Follow the worker instructions.\n\n${limits}${long}`;
       expect(prompt.length).toBeGreaterThan(50_000);
       expect(
         kind === "agy"
@@ -782,6 +784,47 @@ describe("dispatch, status and watch with a fake adapter", () => {
           : receipt.stdin,
       ).toBe(prompt);
       expect(receipt.args.join(" ")).not.toContain("filler");
+    },
+  );
+
+  it.each([
+    ["codex", false],
+    ["claude", false],
+    ["agy", true],
+  ] as const)(
+    "tells %s about denied commands and files on dispatch, resume and in a new session: %s",
+    async (kind, told) => {
+      await project.configure(kind);
+      let name: string | undefined;
+      for (const options of [{}, {}, { newSession: true }]) {
+        const agent = await project.completed(
+          "test",
+          await project.dispatch({
+            ...options,
+            ...(name ? { resume: name } : {}),
+          }),
+        );
+        name = agent.name;
+        const { stdin } = JSON.parse(
+          await readFile(join(agent.worktree, "receipt.json"), "utf8"),
+        ) as { stdin: string };
+        for (const limit of [
+          "You cannot run shell commands.",
+          "You cannot read files outside your worktree.",
+        ])
+          expect(stdin.split(limit)).toHaveLength(told ? 2 : 1);
+      }
+      // The board marks the task's own text, not what fenrir added before it.
+      const task = await readFile(join(root, "task.txt"), "utf8");
+      for (const event of await readEvents(root, "test")) {
+        if (event.type !== "agent.dispatched" || !event.sent) continue;
+        const { file, start, end } = event.sent;
+        const sent = await readFile(
+          join(root, ".fenrir/runs/test/messages", file),
+          "utf8",
+        );
+        expect(sent.slice(start, end)).toBe(task);
+      }
     },
   );
 
