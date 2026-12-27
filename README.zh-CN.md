@@ -21,7 +21,7 @@ fenrir 是一个技能，不是又一个客户端。你留在已经在用的 Age
 - **不用装新应用**：没有桌面客户端、托管服务或数据库，只有技能和一个小巧的命令行工具，都在你的电脑上运行。
 - **用你自己的 Agent**：直接使用你已经登录的 Claude Code、Codex 和 Antigravity CLI。
 - **跨厂商审查**：谁做计划、谁写代码、谁审查，由你决定。任何 Agent 都不审批自己的产出，没有你的同意也不会合并。
-- **权限由你选择**：Codex worker 默认拥有完整权限，无需额外设置；也可以[让它在沙箱里运行](docs/cli.md#run-the-worker-in-a-sandbox)，拦住对其他文件的改动。
+- **权限由你选择**：worker 默认拥有完整权限，无需额外设置；也可以[限制它的权限](docs/cli.md#choose-the-workers-access)，例如用 Codex 的沙箱，保护你的其他文件。
 - **流程随改动大小而定**：`lite` 只用一个 worker，流程简短；`full` 增加独立计划、你的确认，以及可并行的子工单。
 - **都是普通文件**：规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。
 
@@ -42,28 +42,40 @@ flowchart LR
 
 需要 Git、[Node.js](https://nodejs.org) 22+，以及至少一个已登录的 Agent CLI（`claude`、`codex` 或 `agy`）；跨厂商审查需要两个。GitHub 上的项目还需要 [GitHub CLI](https://cli.github.com)。
 
-**1. 安装 fenrir**
+**让你的 Agent 安装。** 在你的项目里打开 Agent，告诉它：
+
+```text
+帮我安装 fenrir：https://github.com/Olsondy/fenrir
+```
+
+它会问你由谁写代码、由谁审查，然后配置好项目。
+
+**或者自己安装：**
 
 ```bash
 npm install -g @olsondy/fenrir
-```
-
-**2. 配置你的项目**
-
-```bash
 cd /path/to/your/project
-fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
+fenrir setup    # 安装技能，问你几个问题，然后写入 .fenrir/config.yaml
 ```
 
-**3. 把需求交给你的 Agent**
-
-例如在 Claude Code 中：
+**然后把需求交给你的 Agent。** 例如在 Claude Code 中：
 
 ```text
 用 fenrir 技能给订单页增加 CSV 导出。
 ```
 
-之后只需要和你的 Agent 对话。升级时，重新执行第 1、2 步。
+之后只需要和你的 Agent 对话。升级时，重新执行安装命令。
+
+### 给 Agent 的安装步骤
+
+如果用户让你安装 fenrir，请完成以下全部步骤。只装 npm 包还不能使用。
+
+1. 运行 `npm install -g @olsondy/fenrir`。
+2. 在用户的项目里运行 `fenrir setup`，不加 `--yes`。它会安装技能、列出要问用户的问题，此时还不写配置。如果当前不在 Git 项目里，先问用户要配置哪个项目。
+3. 用用户的语言和通俗的说法提出这些问题，不要替用户回答。告诉用户：worker 对其文件和网络有完整权限。
+4. 按用户的回答加上对应选项，运行 `fenrir setup --yes`。
+5. 运行 `fenrir doctor`。修复每一条 `fail`，或告诉用户需要做什么。
+6. 告诉用户配置了什么，以及怎么开始：在新会话里说“用 fenrir 技能……”，加上需求。
 
 ## 看板
 
@@ -101,8 +113,9 @@ fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 
 - [配置一个项目](docs/cli.md#setup)
 - [首次使用 Codex worker 前的检查](docs/cli.md#before-the-first-run-with-a-codex-worker)
-- [选择 Agent、模型和验证命令](docs/cli.md#configuration)
-- [给角色单独的会话目录和账号](docs/cli.md#an-agents-own-directory)
+- [选择谁写代码、谁审查](docs/cli.md#choose-the-agents)
+- [选择模型和验证命令](docs/cli.md#configuration)
+- [把 worker 的对话和你自己的分开存放](docs/cli.md#an-agents-own-directory)
 - [看懂看板](docs/cli.md#board)
 - [在 Windows 上使用](docs/cli.md#windows)
 

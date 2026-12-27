@@ -29,7 +29,12 @@ fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
 
 - `fail` lines stop the run; fix them or ask the user. `warn` lines (version drift, auth `not checked`, skill fallback, a legacy config path, a role file that differs from its built-in packet, installed skills that differ from the CLI's) are reported in the plan and do not stop it.
 - Config is `<project>/.fenrir/config.yaml`.
-  - **Missing:** ask the user to run `fenrir setup` in the project. It drafts the config from the installed agent CLIs and writes it after the user confirms. Without the CLI's setup, draft it from [fenrir.example.yaml](fenrir.example.yaml), show it to the user, and write it only after approval.
+  - **Missing:** offer to run `fenrir setup` in the project, or let the user run it in a terminal, where it asks them. When you run it:
+    1. Run it without `--yes`. It writes no config, and prints the draft and the questions for the user.
+    2. Ask the user these questions, and tell them that the worker has full access. Do not answer for them.
+    3. Run it again with `--yes` and the options for their answers.
+
+    Without the CLI's setup, draft it from [fenrir.example.yaml](fenrir.example.yaml), show it to the user, and write it only after approval.
   - **Legacy:** if only `.agents/fenrir.yaml` exists, it still works; tell the user `fenrir setup` moves it.
   - **Role packets:** roles use built-in packets (`packet: worker`). Copy a packet from this skill's `roles/` into `<project>/.fenrir/roles/` only when the user wants to change it.
   - **Launch args** are always explicit in that file. Use them as they are; never add a flag that bypasses an agent's permissions yourself.
@@ -86,7 +91,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 
 `.fenrir/` holds the project's fenrir configuration (`config.yaml`, optional `roles/`) and its run state (`runs/`). Do not add any of it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
-An agent of kind `agy` cannot read files outside its worktree, so nothing under `.fenrir/runs/`, and cannot run shell commands. Put the material it needs from there into its prompt as text: the plan, a prototype's source, earlier findings. A path is not enough. Do not ask it to look at screenshots; compare them yourself and give it the result.
+An agent of kind `agy` whose `launch_args` lack `--dangerously-skip-permissions` cannot read files outside its worktree, so nothing under `.fenrir/runs/`, and cannot run shell commands. Put the material it needs from there into its prompt as text: the plan, a prototype's source, earlier findings. A path is not enough. Do not ask it to look at screenshots; compare them yourself and give it the result.
 
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event with a shell copy, then read the copy; do not read it and write it out again. Never edit an agent's output in place; add your notes below it.
 

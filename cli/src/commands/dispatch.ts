@@ -624,8 +624,8 @@ export async function dispatch(
       newSession && previous
         ? await buildHandover(directory, events, name, previous.attempt ?? 1)
         : "";
-    const limits = adapter.limits ? `${adapter.limits}\n\n` : "";
-    const head = `${instructions.trim()}\n\n${limits}${handover}`;
+    const limits = adapter.limits?.(role.launch_args);
+    const head = `${instructions.trim()}\n\n${limits ? `${limits}\n\n` : ""}${handover}`;
     const taskPrompt = `${head}${prompt}${attached}`;
     // Kept as sent: the prompt file may be rewritten or lie outside the project.
     const sent: Sent = {

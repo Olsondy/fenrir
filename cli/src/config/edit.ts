@@ -174,6 +174,23 @@ export function setConfigFields(
   return checkedSplice(spliced, rewritten);
 }
 
+/** Gives a role its own agent directory, preserving unrelated text when splicing is safe. */
+export function setRoleHome(
+  text: string,
+  role: string,
+  field: "codex_home" | "claude_config_dir",
+  path: string,
+): string {
+  const section = ["roles", role];
+  const document = parseDocument(text);
+  if (!document.hasIn(section)) throw missingTarget({ kind: "role", role });
+  document.setIn([...section, field], path);
+  return checkedSplice(
+    spliceConfigField(text, section, field, path),
+    document.toString({ lineWidth: 0 }),
+  );
+}
+
 /** The splice must mean exactly what the Document edit means; otherwise the latter is used. */
 function checkedSplice(spliced: string | null, rewritten: string): string {
   if (spliced !== null) {

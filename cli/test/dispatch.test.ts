@@ -755,7 +755,8 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const receipt = JSON.parse(
         await readFile(join(agent.worktree, "receipt.json"), "utf8"),
       );
-      const limits = kind === "agy" ? `${createAgyAdapter().limits}\n\n` : "";
+      const limits =
+        kind === "agy" ? `${createAgyAdapter().limits?.([])}\n\n` : "";
       const prompt = `Follow the worker instructions.\n\n${limits}${long}`;
       expect(prompt.length).toBeGreaterThan(50_000);
       expect(

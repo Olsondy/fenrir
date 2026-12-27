@@ -21,6 +21,8 @@ fenrir setup --yes        # apply without asking
 fenrir setup --skills-only
 fenrir setup --config-only
 fenrir setup --host       # also add a managed host section, see Managed host
+fenrir setup --worker claude --reviewer codex   # choose the agents, see Choose the agents
+fenrir setup --separate-sessions   # give the worker its own directory, see An agent's own directory
 ```
 
 `setup` is the install entry, on Windows, macOS and Linux, without bash. Each
@@ -57,28 +59,54 @@ created, `setup` copies the skill and warns that upgrades need another
 - With no configuration, for example in a fresh clone where `.fenrir/` was not
   committed, it detects which of `claude`, `codex` and `agy` run, drafts
   `.fenrir/config.yaml` and writes it after confirmation.
-  - **Roles.** The worker is the first of codex, claude and agy that is
-    installed. The planner and reviewer prefer a different vendor.
+  - **Roles.** In a terminal, `setup` asks [who writes and who reviews](#choose-the-agents).
+    Otherwise the worker is the first of codex, claude and agy that is
+    installed, and the planner and reviewer prefer a different vendor.
   - **Instructions.** Every role uses a built-in packet.
-  - **Launch args.** They are written out explicitly. A Codex worker gets
-    `--dangerously-bypass-approvals-and-sandbox`: it runs tests without any
-    setup, and [has full access](#before-the-first-run-with-a-codex-worker).
-    Codex as planner or reviewer gets `--sandbox read-only`, on Windows with
-    `windows.sandbox="unelevated"`. Claude and agy roles get none.
+  - **Launch args.** They are written out explicitly. The worker gets
+    [full access](#choose-the-workers-access), so it runs tests without any
+    setup: `--dangerously-bypass-approvals-and-sandbox` for Codex,
+    `--dangerously-skip-permissions` for Claude and agy. Codex as planner or
+    reviewer gets `--sandbox read-only`, on Windows with
+    `windows.sandbox="unelevated"`. Claude and agy get none in these roles.
+  - **Sessions.** In a terminal, `setup` asks whether to keep the worker's sessions
+    [apart from your own](#an-agents-own-directory); the default is no. With
+    `--yes` it does not ask, and prints how to do it later.
   - **Verification.** Commands come from the `lint`, `type-check`, `test` and
     `build` scripts in `package.json`, run with the lockfile's package manager.
 
 Both configuration files at once is an error. Outside a Git checkout the
-project step is skipped. `setup` never writes Git ignore rules.
+project step is skipped with a warning. `setup` never writes Git ignore rules.
 
 Installing a missing skill or link needs no confirmation. Anything that
 replaces or deletes files, or creates the configuration, asks in a terminal
 and is applied with `--yes`. Without a terminal and without `--yes`, `setup`
-prints the plan, applies none of those items and exits 1. `--dry-run` writes
-nothing and exits 0. No installed agent CLI is exit 1.
+prints the plan, applies none of those items and exits 1. For a new configuration
+it also prints the questions a terminal would have asked, with the option for each
+answer: an agent that installs fenrir for you can ask you and run `setup` again
+with `--yes`. `--dry-run` writes nothing, prints the same and exits 0. No installed agent CLI is exit 1.
 
 Run history is not carried between machines. A collaborator continues from
 branches, pull requests and issues.
+
+### Choose the agents
+
+```sh
+fenrir setup --worker claude --reviewer codex
+```
+
+- **Options.** `--worker`, `--reviewer` and `--planner` take `codex`, `claude` or
+  `agy`. In a new configuration, the planner is the reviewer's agent unless you
+  choose another one.
+- **In an existing configuration** the same command changes the roles you name and
+  leaves the others. It shows the change and asks first; `--yes` does not ask.
+- **What changes with the agent:** `kind`, and `launch_args`, which become the ones
+  `setup` drafts for that agent, with
+  [full access](#choose-the-workers-access) for the worker only. `model`, `effort`
+  and the agent's own directory are removed, because they belong to the previous
+  vendor. A role that already has the agent stays as it is.
+- **Same agent for both:** allowed, with a warning, since a second vendor finds
+  more.
 
 ### Before the first run with a Codex worker
 
@@ -87,20 +115,37 @@ further setup. Three defaults to know:
 
 | What | Without a setting | To change it |
 |---|---|---|
-| **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`codex_home`](#an-agents-own-directory) of the role |
+| **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`fenrir setup --separate-sessions`](#an-agents-own-directory) |
 | **Provider and model** | The ones in `~/.codex/config.toml`, also when that is a relay you did not mean for the worker. | `model` and [`launch_args`](#another-provider-for-one-role) of the role, or the `config.toml` in its [own directory](#an-agents-own-directory) |
-| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Run the worker in a sandbox](#run-the-worker-in-a-sandbox) |
+| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Choose the worker's access](#choose-the-workers-access) |
 
 `setup` does not change an existing configuration, so a project keeps the values
 it was drafted with. When `fenrir doctor` warns about the sandbox of a worker in
 an older project, replace its sandbox arguments in `.fenrir/config.yaml` with
 `--dangerously-bypass-approvals-and-sandbox`, or set up the sandbox.
 
-### Run the worker in a sandbox
+### Choose the worker's access
 
-Codex's sandbox refuses writes outside the worktree and the temporary
-directories. In the worker's `launch_args`, replace
-`--dangerously-bypass-approvals-and-sandbox`:
+A headless worker has nobody to approve its requests. `setup` therefore drafts it
+with full access, whatever its agent
+([ADR 0018](decisions/0018-worker-access-by-role.md)):
+
+| Worker | Full access in `launch_args` | With `launch_args: []` |
+|---|---|---|
+| **Codex** | `--dangerously-bypass-approvals-and-sandbox` | Its own configuration decides |
+| **Claude** | `--dangerously-skip-permissions` | It cannot write files or run tests, unless your Claude Code settings allow it |
+| **agy** | `--dangerously-skip-permissions` | It cannot run tests or read files outside its worktree |
+
+When you give the worker role to another agent, change `launch_args` with `kind`;
+[`fenrir setup --worker`](#choose-the-agents) does both.
+
+To limit a Claude worker, replace the flag with the permissions it needs, for
+example `--permission-mode acceptEdits` and
+`--allowedTools "Bash(pnpm test:*)"`. An agy worker without the flag leaves the
+tests to the host.
+
+**Codex can run in a sandbox.** It refuses writes outside the worktree and the temporary
+directories. Replace the flag:
 
 ```yaml
 worker:
@@ -159,6 +204,8 @@ Checks include:
   - the role uses `elevated` and Codex has not set that sandbox up for this
     user (no `.sandbox/setup_marker.json` in the role's `codex_home`, else in
     `CODEX_HOME`, by default `~/.codex`).
+- `access.<role>`, for a claude or agy worker: `warn` when its `launch_args` give
+  it no permissions. It does not see permissions in the vendor's own settings.
 - `role.<role>.codex_home` or `role.<role>.claude_config_dir`, for a role with a
   [directory of its own](#an-agents-own-directory): `fail` when the directory is missing or
   the path is not absolute on this system, `warn` when the CLI is not logged in
@@ -304,11 +351,12 @@ rules.
 Read-only git for headless reviewers, per vendor:
 
 - **codex:** `--sandbox read-only` in the role's `launch_args` lets it run git.
-- **agy:** headless mode denies shell commands, and no setting tried has granted
-  them, so use `--attach-diff`. It also denies reading files outside the worktree,
-  such as those under `.fenrir/runs/`: put what the agent needs from there into the
-  prompt as text. A denied call ends the attempt without a result, so dispatch adds
-  both limits to every prompt for agy, also on resume.
+- **agy:** without `--dangerously-skip-permissions`, headless mode denies shell
+  commands, so use `--attach-diff`. It also denies reading files outside the
+  worktree, such as those under `.fenrir/runs/`: put what the agent needs from
+  there into the prompt as text. A denied call ends the attempt without a result,
+  so dispatch adds both limits to every prompt of an agy role without that flag,
+  also on resume.
 - **claude:** grant tools in its `launch_args` as its documentation describes,
   or use `--attach-diff`.
 
@@ -1299,7 +1347,24 @@ roles:
 - **What is shown.** `status` and the board show the directory's name, not its
   path. fenrir opens no file in it.
 
-**Prepare a directory.** fenrir does not create it; do this once per computer:
+**For the worker, let `setup` do it.** Also in a project that has a configuration:
+
+```sh
+fenrir setup --separate-sessions
+```
+
+- It creates `~/.fenrir/codex-worker` or `~/.fenrir/claude-worker` and copies your
+  `config.toml` or `settings.json` into it, so the worker starts with your
+  provider and model. A directory that exists is used as it is.
+- It adds the field to the worker's role.
+- It does not copy your login, because two copies of one login can invalidate each
+  other. Log in there once with the command it prints. Until then the worker
+  cannot run, unless its provider needs no login.
+
+An agy worker has no such directory. On another computer, run the command again:
+the directory is not part of the project.
+
+**Prepare a directory yourself,** for another role or path, once per computer:
 
 1. Create it. Do not copy the whole of `~/.codex`: it holds old sessions, and
    settings with paths into it. Take only what the role needs, such as

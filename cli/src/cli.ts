@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { Command, CommanderError } from "commander";
+import { readFileSync } from "node:fs";
+import { Command, CommanderError, Option } from "commander";
 import { entryCommand } from "./commands/batch.js";
 import { board, exportBoard } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
@@ -17,11 +18,30 @@ import { status } from "./commands/status.js";
 import { mark, taskAdd, taskBatch, taskSet } from "./commands/task.js";
 import { ticketCreate } from "./commands/ticket.js";
 import { watch } from "./commands/watch.js";
+import { agentKindSchema } from "./config/schema.js";
+
+const agentOption = (flags: string, description: string) =>
+  new Option(flags, description).choices(agentKindSchema.options);
+
+const { version } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
 
 const program = new Command()
   .name("fenrir")
   .description("A vendor-neutral workflow for coding agents")
+  .version(version)
   .showHelpAfterError()
+  .addHelpText(
+    "after",
+    `
+First use: run "fenrir setup" in your project. fenrir does not work before that.
+It installs the skill for your agents and creates the project configuration.
+
+If you are an agent that installs fenrir for a user, run "fenrir setup" now,
+without --yes: it changes nothing in the project, and prints the questions to
+ask the user. Then run it with --yes and the options for the answers.`,
+  )
   .exitOverride();
 
 program
@@ -32,6 +52,18 @@ program
   .option("--skills-only", "Only install skills")
   .option("--config-only", "Only create project configuration")
   .option("--host", "Add a managed host section to the configuration")
+  .option(
+    "--separate-sessions",
+    "Give the worker its own directory, so that its sessions stay out of yours",
+  )
+  .addOption(agentOption("--worker <agent>", "Agent that writes the code"))
+  .addOption(agentOption("--reviewer <agent>", "Agent that reviews it"))
+  .addOption(
+    agentOption(
+      "--planner <agent>",
+      "Plan partner; default: the reviewer's agent",
+    ),
+  )
   .action(async (options) => {
     const result = await setup(options);
     process.exitCode = result.exitCode;

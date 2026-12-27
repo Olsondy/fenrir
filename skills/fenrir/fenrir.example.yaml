@@ -15,7 +15,7 @@ roles:
     # model: example-model     # optional; omit to use the vendor's default model
     # effort: high             # optional reasoning effort, in the vendor's words; the board can change both
     # codex_home: ~/.fenrir/codex-worker  # optional: its own login, settings and sessions; claude roles: claude_config_dir
-    launch_args: [--dangerously-bypass-approvals-and-sandbox]   # to limit it: [--sandbox, workspace-write]
+    launch_args: [--dangerously-bypass-approvals-and-sandbox]   # claude, agy: [--dangerously-skip-permissions]
   reviewer:                    # read-only; prefer a vendor other than the worker's
     packet: reviewer
     kind: codex

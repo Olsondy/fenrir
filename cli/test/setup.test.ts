@@ -50,10 +50,14 @@ function io(overrides: Partial<SetupIO> = {}): Partial<SetupIO> {
     confirm: async () => {
       throw new Error("Not asked in this test.");
     },
+    choose: async () => {
+      throw new Error("Not asked in this test.");
+    },
     out: (line) => lines.push(line),
     home,
     skillsDir: join(home, ".agents", "skills"),
     claudeSkillsDir: join(home, ".claude", "skills"),
+    env: {},
     probeAgents: async () => [probe("codex"), probe("agy", "unchecked")],
     ...overrides,
   };
@@ -313,6 +317,276 @@ describe("setup: project", () => {
     expect(await ignoreFiles()).toEqual(before);
   });
 
+  describe("separate sessions", () => {
+    const separate = { configOnly: true, yes: true, separateSessions: true };
+    const directory = () => join(home, ".fenrir", "codex-worker");
+
+    it("creates the directory with the user's settings, never the login", async () => {
+      await mkdir(join(home, ".codex"));
+      await writeFile(join(home, ".codex", "config.toml"), 'model = "m"\n');
+      await writeFile(join(home, ".codex", "auth.json"), "{}");
+      expect((await setup(separate, root, io())).exitCode).toBe(0);
+      expect((await loadConfig(root)).roles.worker).toMatchObject({
+        codex_home: "~/.fenrir/codex-worker",
+      });
+      expect(await readdir(directory())).toEqual(["config.toml"]);
+      expect(lines.join("\n")).toContain("codex login");
+    });
+
+    it("copies from the directory the user's own CLI is set to", async () => {
+      const own = join(home, "own");
+      await mkdir(own);
+      await writeFile(join(own, "config.toml"), "own");
+      await setup(separate, root, io({ env: { CODEX_HOME: own } }));
+      expect(await readFile(join(directory(), "config.toml"), "utf8")).toBe(
+        "own",
+      );
+    });
+
+    it("uses an existing directory as it is", async () => {
+      await mkdir(join(home, ".codex"));
+      await writeFile(join(home, ".codex", "config.toml"), "new");
+      await mkdir(directory(), { recursive: true });
+      await writeFile(join(directory(), "config.toml"), "old");
+      expect((await setup(separate, root, io())).exitCode).toBe(0);
+      expect(await readFile(join(directory(), "config.toml"), "utf8")).toBe(
+        "old",
+      );
+    });
+
+    it("adds the field to an existing configuration, keeping the rest", async () => {
+      await setup({ configOnly: true, yes: true }, root, io());
+      const config = join(root, ".fenrir/config.yaml");
+      const before = (await readFile(config, "utf8")).split("\n");
+      expect(lines.join("\n")).toContain("fenrir setup --separate-sessions");
+      await setup(separate, root, io());
+      const after = (await readFile(config, "utf8")).split("\n");
+      expect(after.filter((line) => !before.includes(line))).toEqual([
+        "    codex_home: ~/.fenrir/codex-worker",
+      ]);
+      expect(after).toHaveLength(before.length + 1);
+      // Again, for example on a second computer: nothing left to change.
+      await setup(separate, root, io());
+      expect((await readFile(config, "utf8")).split("\n")).toEqual(after);
+    });
+
+    it("asks in a terminal only, and writes nothing for a no or a dry run", async () => {
+      const asked: string[] = [];
+      const answers = [false, true];
+      const terminal = io({
+        isTTY: true,
+        choose: async (_question, _options, preset) => preset,
+        confirm: async (question) => {
+          asked.push(question);
+          return answers.shift() ?? false;
+        },
+      });
+      await setup({ ...separate, dryRun: true }, root, terminal);
+      expect(asked).toEqual([]);
+      await setup({ configOnly: true }, root, terminal);
+      expect(asked[0]).toContain("out of ~/.codex?");
+      expect((await loadConfig(root)).roles.worker).not.toHaveProperty(
+        "codex_home",
+      );
+      await expect(readdir(join(home, ".fenrir"))).rejects.toThrow();
+    });
+
+    it("supports a Claude Code worker, and says that agy has no directory", async () => {
+      const claude = io({ probeAgents: async () => [probe("claude")] });
+      await setup(separate, root, claude);
+      expect((await loadConfig(root)).roles.worker).toMatchObject({
+        claude_config_dir: "~/.fenrir/claude-worker",
+      });
+      await rm(join(root, ".fenrir"), { recursive: true });
+      const agy = io({ probeAgents: async () => [probe("agy", "unchecked")] });
+      expect((await setup(separate, root, agy)).exitCode).toBe(0);
+      expect(lines.join("\n")).toContain("agy has no setting");
+      expect((await loadConfig(root)).roles.worker?.kind).toBe("agy");
+    });
+  });
+
+  describe("choosing the agents", () => {
+    const all = async () => [
+      probe("codex"),
+      probe("claude"),
+      probe("agy", "unchecked"),
+    ];
+    const run = (
+      options: Parameters<typeof setup>[0],
+      platform: NodeJS.Platform = "linux",
+    ) =>
+      setup(
+        { configOnly: true, yes: true, ...options },
+        root,
+        io({ probeAgents: all, platform }),
+      );
+    const kinds = async () =>
+      Object.fromEntries(
+        Object.entries((await loadConfig(root)).roles).map(([name, role]) => [
+          name,
+          role.kind,
+        ]),
+      );
+
+    it("drafts the chosen agents with the launch args of their role", async () => {
+      await run({ worker: "agy", reviewer: "codex" });
+      const { roles } = await loadConfig(root);
+      expect(roles.worker).toMatchObject({
+        kind: "agy",
+        launch_args: ["--dangerously-skip-permissions"],
+      });
+      for (const role of [roles.reviewer, roles.planner])
+        expect(role).toMatchObject({
+          kind: "codex",
+          launch_args: ["--sandbox", "read-only"],
+        });
+    });
+
+    it("asks in a terminal and suggests another vendor for the review", async () => {
+      const asked: [string, string][] = [];
+      await setup(
+        { configOnly: true },
+        root,
+        io({
+          isTTY: true,
+          probeAgents: all,
+          confirm: async (question) => question.startsWith("Write"),
+          choose: async (question, _options, preset) => {
+            asked.push([question, preset]);
+            return question.includes("writes") ? "agy" : preset;
+          },
+        }),
+      );
+      expect(asked.map(([, preset]) => preset)).toEqual(["codex", "claude"]);
+      expect(await kinds()).toEqual({
+        planner: "claude",
+        worker: "agy",
+        reviewer: "claude",
+      });
+    });
+
+    it("swaps the agents of an existing configuration and drops vendor settings", async () => {
+      const config = join(root, ".fenrir/config.yaml");
+      await mkdir(join(root, ".fenrir"));
+      await writeFile(
+        config,
+        [
+          "# Our agents.",
+          "roles:",
+          "  planner: { packet: plan-partner, kind: claude }",
+          "  worker:",
+          "    packet: worker # keep this note",
+          "    kind: codex",
+          "    model: example-model",
+          "    effort: high",
+          "    codex_home: ~/.fenrir/codex-worker",
+          "    launch_args: [--sandbox, workspace-write]",
+          "  reviewer:",
+          "    packet: reviewer",
+          "    kind: agy",
+          "plan_partner: planner",
+          "review: { role: reviewer, max_cycles: 2 }",
+          "",
+        ].join("\r\n"),
+      );
+      const before = await readFile(config, "utf8");
+      const swap = { worker: "agy", reviewer: "codex" } as const;
+      await run({ ...swap, dryRun: true });
+      expect(await readFile(config, "utf8")).toBe(before);
+      await run(swap);
+      const { roles } = await loadConfig(root);
+      expect(roles.worker).toEqual({
+        packet: "worker",
+        kind: "agy",
+        launch_args: ["--dangerously-skip-permissions"],
+      });
+      expect(roles.reviewer).toMatchObject({
+        kind: "codex",
+        launch_args: ["--sandbox", "read-only"],
+      });
+      expect(roles.planner?.kind).toBe("claude");
+      const after = await readFile(config, "utf8");
+      expect(after).toContain("# Our agents.\r\n");
+      expect(after).toContain("# keep this note");
+      expect(after.replaceAll("\r\n", "")).not.toContain("\n");
+      await run(swap);
+      expect(await readFile(config, "utf8")).toBe(after);
+      expect(lines.at(-1)).toContain("already assigned");
+    });
+
+    it("gives the new worker its directory in the same call", async () => {
+      await run({});
+      // The directory's path is resolved for the system the test runs on.
+      await run({ worker: "claude", separateSessions: true }, process.platform);
+      const { worker } = (await loadConfig(root)).roles;
+      expect(worker).toMatchObject({
+        kind: "claude",
+        claude_config_dir: "~/.fenrir/claude-worker",
+      });
+    });
+
+    it("gives an agent without a terminal the questions for its user", async () => {
+      const ask = (options: Parameters<typeof setup>[0]) =>
+        setup({ configOnly: true, ...options }, root, io({ probeAgents: all }));
+      for (const [dryRun, exitCode] of [
+        [false, 1],
+        [true, 0],
+      ] as const) {
+        lines = [];
+        expect((await ask({ dryRun })).exitCode).toBe(exitCode);
+        const text = lines.join("\n");
+        for (const part of [
+          "ask them before you use --yes",
+          "codex, claude, agy? Default: codex. Option: --worker",
+          "--reviewer",
+          "--separate-sessions",
+          "full access",
+        ])
+          expect(text).toContain(part);
+      }
+      // What the options answer already is not asked again.
+      lines = [];
+      await ask({ worker: "codex", reviewer: "agy", separateSessions: true });
+      expect(lines.join("\n")).not.toMatch(/Option:/);
+      await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+    });
+
+    it("warns when the worker's agent also reviews", async () => {
+      await run({});
+      await run({ worker: "agy", reviewer: "agy" });
+      expect(lines.join("\n")).toContain(
+        "warn roles: reviewer uses the same agent as the worker",
+      );
+    });
+
+    it("refuses an agent that is not installed and one role with two agents", async () => {
+      const missing = await setup(
+        { configOnly: true, yes: true, worker: "claude" },
+        root,
+        io(),
+      );
+      expect(missing.exitCode).toBe(1);
+      expect(lines.join("\n")).toContain("claude was not found");
+      await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+
+      await mkdir(join(root, ".fenrir"));
+      const shared = [
+        "roles:",
+        "  worker: { packet: worker, kind: codex }",
+        "  other: { packet: reviewer, kind: agy }",
+        "plan_partner: other",
+        "review: { role: other, max_cycles: 1 }",
+        "",
+      ].join("\n");
+      const config = join(root, ".fenrir/config.yaml");
+      await writeFile(config, shared);
+      expect(
+        (await run({ reviewer: "claude", planner: "codex" })).exitCode,
+      ).toBe(1);
+      expect(await readFile(config, "utf8")).toBe(shared);
+    });
+  });
+
   it("fails without any agent CLI and writes nothing", async () => {
     const result = await setup(
       { configOnly: true, yes: true },
@@ -454,7 +728,9 @@ describe("setup: project", () => {
     const outside = join(home, "plain");
     await mkdir(outside);
     expect((await setup({ configOnly: true }, outside, io())).exitCode).toBe(0);
-    expect(lines).toEqual(["ok project: not in a Git checkout; skipped."]);
+    expect(lines).toEqual([
+      "warn project: not in a Git checkout, so no project was set up. Run fenrir setup again in your project.",
+    ]);
   });
 });
 
@@ -463,8 +739,13 @@ describe("draftConfig", () => {
     const text = draftConfig({ probes, platform });
     const config = configSchema.parse(parse(text));
     for (const [name, role] of Object.entries(config.roles))
-      if (name !== "worker" || role.kind !== "codex")
-        expect(role.launch_args.join(" ")).not.toMatch(BYPASS);
+      if (name === "worker")
+        expect(role.launch_args).toEqual([
+          role.kind === "codex"
+            ? "--dangerously-bypass-approvals-and-sandbox"
+            : "--dangerously-skip-permissions",
+        ]);
+      else expect(role.launch_args.join(" ")).not.toMatch(BYPASS);
     return Object.fromEntries(
       Object.entries(config.roles).map(([name, role]) => [name, role.kind]),
     );
@@ -491,7 +772,7 @@ describe("draftConfig", () => {
     });
   });
 
-  it("lets only the Codex worker run without a sandbox, and says so", () => {
+  it("gives only the worker full access, and says so", () => {
     const linux = configSchema.parse(
       parse(draftConfig({ probes: [probe("codex")], platform: "linux" })),
     );
@@ -503,7 +784,7 @@ describe("draftConfig", () => {
       "read-only",
     ]);
     const text = draftConfig({ probes: [probe("codex")], platform: "win32" });
-    expect(text).toContain("runs without a sandbox");
+    expect(text).toContain("The worker has full access");
     const win = configSchema.parse(parse(text));
     expect(win.roles.worker?.launch_args).toEqual([
       "--dangerously-bypass-approvals-and-sandbox",

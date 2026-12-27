@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { diagnoseWorkerAccess } from "../adapters/access.js";
 import {
   diagnoseCodexSandbox,
   elevatedSandboxPrepared,
@@ -198,6 +199,13 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
           `Create a readable instructions file inside the project and fix roles.${name}.instructions.`,
         );
       }
+    }
+
+    for (const [name, role] of Object.entries(config.roles)) {
+      if (role.kind === "codex") continue;
+      if (name !== "worker" && role.packet !== "worker") continue;
+      const diagnosis = diagnoseWorkerAccess(role.kind, role.launch_args);
+      if (diagnosis) add(`access.${name}`, diagnosis.status, diagnosis.message);
     }
 
     if (process.platform === "win32") {

@@ -14,15 +14,33 @@ import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { type AgentProbe, probeAgents } from "../adapters/probe.js";
 import {
+  type AgentKind,
   CONFIG_PATH,
   configExists,
+  HOME_FIELDS,
   LEGACY_CONFIG_PATH,
   loadConfigWithMeta,
+  resolveHomePath,
+  roleHome,
+  setRoleHome,
 } from "../config/index.js";
 import { samePath } from "../run/paths.js";
 import { atomicWrite, projectPaths, readReplaced } from "../run/store.js";
-import { draftConfig, draftHost } from "../setup/draft.js";
+import { type Assignment, assignRoles } from "../setup/assign.js";
+import {
+  draftConfig,
+  draftHost,
+  draftReviewer,
+  draftWorker,
+} from "../setup/draft.js";
 import { applyMigration, planMigration } from "../setup/migrate.js";
+import {
+  type HomeKind,
+  loginCommand,
+  ownDirectory,
+  prepareWorkerHome,
+  workerHome,
+} from "../setup/worker-home.js";
 import {
   checkInstalledSkills,
   copySkill,
@@ -31,23 +49,31 @@ import {
 } from "../skills/install.js";
 import { SKILL_ENTRIES } from "../skills/paths.js";
 
-export interface SetupOptions {
+export interface SetupOptions extends Assignment {
   yes?: boolean;
   dryRun?: boolean;
   skillsOnly?: boolean;
   configOnly?: boolean;
   /** Also draft a managed host section. */
   host?: boolean;
+  /** Give the worker its own directory for sessions, settings and login. */
+  separateSessions?: boolean;
 }
 
 export interface SetupIO {
   isTTY: boolean;
   confirm(question: string): Promise<boolean>;
+  choose(
+    question: string,
+    options: readonly AgentKind[],
+    preset: AgentKind,
+  ): Promise<AgentKind>;
   out(line: string): void;
   home: string;
   skillsDir: string;
   claudeSkillsDir: string;
   platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
   probeAgents(cwd: string): Promise<AgentProbe[]>;
 }
 
@@ -75,15 +101,39 @@ async function ask(question: string): Promise<boolean> {
   }
 }
 
+async function askAgent(
+  question: string,
+  options: readonly AgentKind[],
+  preset: AgentKind,
+): Promise<AgentKind> {
+  const prompt = createInterface({ input: stdin, output: stdout });
+  try {
+    for (;;) {
+      const answer = (
+        await prompt.question(`${question} ${options.join(" / ")} [${preset}] `)
+      )
+        .trim()
+        .toLowerCase();
+      if (answer === "") return preset;
+      const chosen = options.find((option) => option === answer);
+      if (chosen) return chosen;
+    }
+  } finally {
+    prompt.close();
+  }
+}
+
 function defaults(): SetupIO {
   const home = homedir();
   return {
     isTTY: Boolean(stdin.isTTY && stdout.isTTY),
     confirm: ask,
+    choose: askAgent,
     out: (line) => console.log(line),
     home,
     ...skillDirs(process.env, home),
     platform: process.platform,
+    env: process.env,
     probeAgents,
   };
 }
@@ -112,6 +162,12 @@ function indent(text: string, prefix = "    "): string {
     .split("\n")
     .map((line) => `${prefix}${line}`)
     .join("\n");
+}
+
+function installedKinds(probes: AgentProbe[]): AgentKind[] {
+  return (["codex", "claude", "agy"] as const).filter((kind) =>
+    probes.some((probe) => probe.kind === kind && probe.version),
+  );
 }
 
 class Setup {
@@ -278,7 +334,9 @@ class Setup {
     try {
       root = (await projectPaths(cwd)).root;
     } catch {
-      this.io.out("ok project: not in a Git checkout; skipped.");
+      this.io.out(
+        "warn project: not in a Git checkout, so no project was set up. Run fenrir setup again in your project.",
+      );
       return;
     }
     let current: boolean;
@@ -311,11 +369,160 @@ class Setup {
           "project",
           error instanceof Error ? error.message : String(error),
         );
+        return;
       }
+      await this.adjust(root);
       return;
     }
-    if (legacy) await this.migrate(root);
-    else await this.draft(root);
+    if (!legacy) {
+      await this.draft(root);
+      return;
+    }
+    await this.migrate(root);
+    if (await configExists(join(root, CONFIG_PATH))) await this.adjust(root);
+  }
+
+  private get assignment(): Assignment {
+    const { worker, reviewer, planner } = this.options;
+    return {
+      ...(worker ? { worker } : {}),
+      ...(reviewer ? { reviewer } : {}),
+      ...(planner ? { planner } : {}),
+    };
+  }
+
+  /** Fails when a chosen agent is not installed. */
+  private async installed(root: string): Promise<boolean> {
+    const probes = await this.agents(root);
+    const missing = [...new Set(Object.values(this.assignment))].filter(
+      (kind) => !probes.some((probe) => probe.kind === kind && probe.version),
+    );
+    for (const kind of missing)
+      this.fail("roles", `${kind} was not found. Install its CLI first.`);
+    return missing.length === 0;
+  }
+
+  /** What the options ask of an existing configuration. */
+  private async adjust(root: string): Promise<void> {
+    if (Object.keys(this.assignment).length > 0)
+      if (!(await this.assign(root))) return;
+    if (this.options.separateSessions)
+      await this.separate(await loadConfigWithMeta(root));
+  }
+
+  /** False when the roles could not be changed as asked. */
+  private async assign(root: string): Promise<boolean> {
+    if (!(await this.installed(root))) return false;
+    const path = join(root, CONFIG_PATH);
+    let next: ReturnType<typeof assignRoles>;
+    try {
+      next = assignRoles(
+        await readReplaced(path),
+        this.assignment,
+        this.io.platform,
+      );
+    } catch (error) {
+      this.fail(
+        "roles",
+        error instanceof Error ? error.message : String(error),
+      );
+      return false;
+    }
+    for (const role of next.sameVendor)
+      this.io.out(
+        `warn roles: ${role} uses the same agent as the worker. Another vendor finds more.`,
+      );
+    if (next.changes.length === 0) {
+      this.io.out("ok roles: already assigned like this.");
+      return true;
+    }
+    for (const change of next.changes) {
+      this.io.out(
+        `plan roles: ${change.role} changes from ${change.from} to ${change.to}`,
+      );
+      this.io.out(`  launch_args: ${JSON.stringify(change.launchArgs)}`);
+      if (change.removed.length)
+        this.io.out(`  remove: ${change.removed.join(", ")}`);
+    }
+    const decision = await this.decide("Change these roles?");
+    this.report("roles", decision);
+    if (decision === "preview" && this.options.separateSessions)
+      this.io.out("plan sessions: give the worker its own directory");
+    if (decision !== "apply") return false;
+    await atomicWrite(path, next.text);
+    this.io.out(`ok roles: changed in ${CONFIG_PATH}.`);
+    return true;
+  }
+
+  /** Gives the worker of an existing configuration its own directory. */
+  async separate(
+    loaded: Awaited<ReturnType<typeof loadConfigWithMeta>>,
+  ): Promise<void> {
+    const workers = Object.entries(loaded.config.roles).filter(
+      ([name, role]) => name === "worker" || role.packet === "worker",
+    );
+    if (workers.length === 0)
+      this.io.out(`warn sessions: ${CONFIG_PATH} has no worker role.`);
+    for (const [name, role] of workers) {
+      if (!this.canSeparate(role.kind)) continue;
+      const present = roleHome(role);
+      const path = present ?? workerHome(role.kind);
+      const field = HOME_FIELDS[role.kind];
+      if (present === undefined)
+        this.io.out(`plan sessions: set roles.${name}.${field} to ${path}`);
+      const decision = await this.decide(
+        `Give the role ${name} its own directory ${path}?`,
+      );
+      this.report("sessions", decision);
+      if (decision !== "apply") continue;
+      if (!(await this.prepareHome(role.kind, path))) continue;
+      if (present !== undefined) continue;
+      const text = await readReplaced(loaded.path);
+      await atomicWrite(loaded.path, setRoleHome(text, name, field, path));
+      this.io.out(`ok sessions: roles.${name}.${field} is ${path}.`);
+    }
+  }
+
+  private canSeparate(kind: AgentKind): kind is HomeKind {
+    if (kind !== "agy") return true;
+    this.io.out(
+      "warn sessions: agy has no setting for its directory, so its sessions stay with your own.",
+    );
+    return false;
+  }
+
+  /** False when the directory cannot be used; the configuration must not name it then. */
+  private async prepareHome(kind: HomeKind, path: string): Promise<boolean> {
+    const { io } = this;
+    const directory = resolveHomePath(path, io.home, io.platform);
+    if (directory === null) {
+      this.fail("sessions", `${path} is not a path on this system.`);
+      return false;
+    }
+    let prepared: Awaited<ReturnType<typeof prepareWorkerHome>>;
+    try {
+      prepared = await prepareWorkerHome(kind, directory, io.home, io.env);
+    } catch (error) {
+      this.fail(
+        "sessions",
+        `Cannot prepare ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    if (!prepared.created) {
+      io.out(
+        `ok sessions: ${path} exists and is used as it is. fenrir doctor shows whether it is logged in.`,
+      );
+      return true;
+    }
+    io.out(
+      `ok sessions: created ${path}${prepared.copied ? ` with a copy of your ${prepared.copied}` : ""}.`,
+    );
+    io.out(
+      "warn sessions: the worker cannot run until you log in there, unless its provider needs no login:",
+    );
+    io.out(`  ${loginCommand(kind, path, io.platform)}`);
+    return true;
   }
 
   /** Appends a managed host section; the rest of the file stays as written. */
@@ -397,10 +604,17 @@ class Setup {
         packageManager = manager;
         break;
       }
+    if (!(await this.installed(root))) return;
+    const { worker, reviewer } = await this.chooseRoles(probes);
+    const separateSessions = await this.wantsSeparateSessions(worker);
     let draft: string;
     try {
       draft = draftConfig({
         probes,
+        separateSessions,
+        ...this.assignment,
+        ...(worker ? { worker } : {}),
+        ...(reviewer ? { reviewer } : {}),
         platform: this.io.platform,
         packageManager,
         ...(packageJson ? { packageJson } : {}),
@@ -416,10 +630,88 @@ class Setup {
     this.io.out(indent(draft));
     const decision = await this.decide(`Write ${CONFIG_PATH}?`);
     this.report("project", decision);
+    const unasked =
+      decision === "blocked" || (decision === "preview" && !this.io.isTTY);
+    if (unasked && worker && reviewer) this.questions(probes, worker, reviewer);
     if (decision !== "apply") return;
+    if (separateSessions && worker && worker !== "agy")
+      if (!(await this.prepareHome(worker, workerHome(worker)))) return;
     await mkdir(join(root, ".fenrir"), { recursive: true });
     await atomicWrite(join(root, CONFIG_PATH), draft);
     this.io.out(`ok project: wrote ${CONFIG_PATH}.`);
+    this.io.out(
+      `ok roles: ${worker} writes the code with full access to your files and the network, ${reviewer} reviews it. To change them, run fenrir setup --worker <agent> --reviewer <agent>.`,
+    );
+    if (!separateSessions && worker && worker !== "agy")
+      this.io.out(
+        `ok sessions: the worker's sessions are stored in ${ownDirectory(worker)}, with your own. To keep them apart, run fenrir setup --separate-sessions.`,
+      );
+    this.io.out(
+      'ok next: run fenrir doctor. Then open a new agent session in this project and ask: "Use the fenrir skill to <your requirement>".',
+    );
+  }
+
+  /**
+   * Without a terminal it is usually an agent that runs setup for the user. It
+   * gets the questions a terminal would have asked, to pass them on.
+   */
+  private questions(
+    probes: AgentProbe[],
+    worker: AgentKind,
+    reviewer: AgentKind,
+  ): void {
+    const { options, io } = this;
+    const kinds = installedKinds(probes);
+    const asks: string[] = [];
+    if (kinds.length > 1 && !options.worker)
+      asks.push(
+        `Who writes the code: ${kinds.join(", ")}? Default: ${worker}. Option: --worker <agent>`,
+      );
+    if (kinds.length > 1 && !options.reviewer)
+      asks.push(
+        `Who reviews it: ${kinds.join(", ")}? Default: ${reviewer}, or another agent than the worker. Option: --reviewer <agent>`,
+      );
+    if (!options.separateSessions && kinds.some((kind) => kind !== "agy"))
+      asks.push(
+        "Keep the worker's sessions apart from the user's own? Default: no. It needs another login; agy cannot do it. Option: --separate-sessions",
+      );
+    io.out("If you run this for a user, ask them before you use --yes:");
+    for (const [index, ask] of asks.entries()) io.out(`  ${index + 1}. ${ask}`);
+    io.out(
+      "  Also tell them that the worker has full access: it can change any of their files and use the network.",
+    );
+  }
+
+  /** The options decide, then the user in a terminal, then the defaults. */
+  private async chooseRoles(probes: AgentProbe[]): Promise<Assignment> {
+    const { options, io } = this;
+    const kinds = installedKinds(probes);
+    const preset = draftWorker(probes);
+    if (preset === undefined) return {};
+    const asks =
+      io.isTTY && !options.yes && !options.dryRun && kinds.length > 1;
+    const choose = (question: string, value: AgentKind) =>
+      asks ? io.choose(question, kinds, value) : value;
+    const worker =
+      options.worker ?? (await choose("Who writes the code?", preset));
+    const other = draftReviewer(probes, worker);
+    const reviewer =
+      options.reviewer ?? (await choose("Who reviews it?", other));
+    return { worker, reviewer };
+  }
+
+  /** Asked only in a terminal: the answer yes costs the user another login. */
+  private async wantsSeparateSessions(
+    worker: AgentKind | undefined,
+  ): Promise<boolean> {
+    const { options, io } = this;
+    if (worker === undefined) return false;
+    if (options.separateSessions) return this.canSeparate(worker);
+    if (worker === "agy" || options.yes || options.dryRun || !io.isTTY)
+      return false;
+    return io.confirm(
+      `Keep the worker's sessions out of ${ownDirectory(worker)}? It then has its own directory ${workerHome(worker)} and needs its own login.`,
+    );
   }
 }
 
@@ -431,6 +723,15 @@ export async function setup(
   const io: SetupIO = { ...defaults(), ...injected };
   if (options.skillsOnly && options.configOnly) {
     io.out("fail setup: use --skills-only or --config-only, not both.");
+    return { exitCode: 1 };
+  }
+  const projectOption = (
+    ["separateSessions", "worker", "reviewer", "planner"] as const
+  ).find((name) => options[name]);
+  if (options.skillsOnly && projectOption) {
+    io.out(
+      `fail setup: --${projectOption === "separateSessions" ? "separate-sessions" : projectOption} changes the project; do not use it with --skills-only.`,
+    );
     return { exitCode: 1 };
   }
   const run = new Setup(options, io);

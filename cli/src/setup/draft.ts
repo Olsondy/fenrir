@@ -1,15 +1,27 @@
 import { stringify } from "yaml";
+import { FULL_ACCESS_FLAG } from "../adapters/access.js";
 import type { AgentProbe } from "../adapters/probe.js";
-import type { AgentKind } from "../config/index.js";
+import { type AgentKind, HOME_FIELDS } from "../config/index.js";
+import { workerHome } from "./worker-home.js";
 
 export interface DraftInput {
   probes: AgentProbe[];
   platform: NodeJS.Platform;
   packageJson?: { scripts?: Record<string, string> };
   packageManager?: "pnpm" | "npm" | "yarn" | "bun";
+  /** Give the worker its own directory; agy has none. */
+  separateSessions?: boolean;
+  /** Chosen by the user; the defaults are draftWorker and draftReviewer. */
+  worker?: AgentKind;
+  reviewer?: AgentKind;
+  planner?: AgentKind;
 }
 
-function chooseKind(probes: AgentProbe[], worker: AgentKind): AgentKind {
+/** Another vendor than the worker's when there is one. */
+export function draftReviewer(
+  probes: AgentProbe[],
+  worker: AgentKind,
+): AgentKind {
   const order: AgentKind[] = ["agy", "claude", "codex"];
   const candidates = order
     .map((kind) => probes.find((probe) => probe.kind === kind))
@@ -77,44 +89,56 @@ export function draftHost(
   ].join("\n");
 }
 
+/** The worker's agent: the first of codex, claude and agy that is installed. */
+export function draftWorker(probes: AgentProbe[]): AgentKind | undefined {
+  return (["codex", "claude", "agy"] as AgentKind[]).find((kind) =>
+    probes.some((probe) => probe.version && probe.kind === kind),
+  );
+}
+
+/** The launch args setup writes for a role; only the worker gets full access. */
+export function roleArgs(
+  kind: AgentKind,
+  worker: boolean,
+  platform: NodeJS.Platform,
+): string[] {
+  // ADR 0018: nobody can approve a headless worker's requests.
+  if (worker) return [FULL_ACCESS_FLAG[kind]];
+  if (kind !== "codex") return [];
+  const result = ["--sandbox", "read-only"];
+  if (platform === "win32") result.push("-c", 'windows.sandbox="unelevated"');
+  return result;
+}
+
 /** Render a safe starter configuration from detected agent CLIs. */
 export function draftConfig(input: DraftInput): string {
   const installed = input.probes.filter((probe) => probe.version);
-  if (installed.length === 0) {
+  const worker = input.worker ?? draftWorker(input.probes);
+  if (worker === undefined) {
     throw new Error(
       "No supported agent CLI found (claude, codex or agy). Install one and rerun fenrir setup.",
     );
   }
-  const worker = (["codex", "claude", "agy"] as AgentKind[]).find((kind) =>
-    installed.some((probe) => probe.kind === kind),
-  ) as AgentKind;
-  const planner = chooseKind(installed, worker);
-  const reviewer = chooseKind(installed, worker);
-  const args = (kind: AgentKind, role: "worker" | "readonly"): string[] => {
-    if (kind !== "codex") return [];
-    // ADR 0016: the worker needs no sandbox setup before it can run tests.
-    if (role === "worker")
-      return ["--dangerously-bypass-approvals-and-sandbox"];
-    const result = ["--sandbox", "read-only"];
-    if (input.platform === "win32")
-      result.push("-c", 'windows.sandbox="unelevated"');
-    return result;
-  };
+  const reviewer = input.reviewer ?? draftReviewer(installed, worker);
+  const planner = input.planner ?? reviewer;
   const roles = {
     planner: {
       packet: "plan-partner",
       kind: planner,
-      launch_args: args(planner, "readonly"),
+      launch_args: roleArgs(planner, false, input.platform),
     },
     worker: {
       packet: "worker",
       kind: worker,
-      launch_args: args(worker, "worker"),
+      ...(input.separateSessions && worker !== "agy"
+        ? { [HOME_FIELDS[worker]]: workerHome(worker) }
+        : {}),
+      launch_args: roleArgs(worker, true, input.platform),
     },
     reviewer: {
       packet: "reviewer",
       kind: reviewer,
-      launch_args: args(reviewer, "readonly"),
+      launch_args: roleArgs(reviewer, false, input.platform),
     },
   };
   const verification: Record<string, string | string[]> = {};
@@ -154,12 +178,9 @@ export function draftConfig(input: DraftInput): string {
     "# .fenrir/config.yaml drafted by fenrir setup.",
     "# Built-in packets update with fenrir; copy one into .fenrir/roles/ to customize it.",
     "# Launch args are explicit; fenrir passes them on unchanged.",
+    "# The worker has full access: it can change any file you can, and use the network.",
+    "# To limit it, see docs/cli.md#choose-the-workers-access.",
   ];
-  if (worker === "codex")
-    comments.push(
-      "# The Codex worker runs without a sandbox: it can change any file you can, and use the network.",
-      "# To limit it, use --sandbox workspace-write instead; on Windows see docs/cli.md#windows.",
-    );
   if (!scripts)
     comments.push(
       "# Add verification commands under package.json scripts to populate verification.",
