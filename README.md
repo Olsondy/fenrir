@@ -55,6 +55,12 @@ cd /path/to/your/project
 fenrir setup    # installs the skill and drafts .fenrir/config.yaml
 ```
 
+Or let your agent do both steps:
+
+```text
+Install the npm package @olsondy/fenrir and run `fenrir setup` in this project. Ask me the questions it prints.
+```
+
 **3. Ask your agent**
 
 For example, in Claude Code:

@@ -164,6 +164,12 @@ function indent(text: string, prefix = "    "): string {
     .join("\n");
 }
 
+function installedKinds(probes: AgentProbe[]): AgentKind[] {
+  return (["codex", "claude", "agy"] as const).filter((kind) =>
+    probes.some((probe) => probe.kind === kind && probe.version),
+  );
+}
+
 class Setup {
   /** Set when a check failed or a change needed consent that could not be asked for. */
   private blocked = false;
@@ -622,24 +628,59 @@ class Setup {
     this.io.out(indent(draft));
     const decision = await this.decide(`Write ${CONFIG_PATH}?`);
     this.report("project", decision);
+    const unasked =
+      decision === "blocked" || (decision === "preview" && !this.io.isTTY);
+    if (unasked && worker && reviewer) this.questions(probes, worker, reviewer);
     if (decision !== "apply") return;
     if (separateSessions && worker && worker !== "agy")
       if (!(await this.prepareHome(worker, workerHome(worker)))) return;
     await mkdir(join(root, ".fenrir"), { recursive: true });
     await atomicWrite(join(root, CONFIG_PATH), draft);
     this.io.out(`ok project: wrote ${CONFIG_PATH}.`);
+    this.io.out(
+      `ok roles: ${worker} writes the code with full access to your files and the network, ${reviewer} reviews it. To change them, run fenrir setup --worker <agent> --reviewer <agent>.`,
+    );
     if (!separateSessions && worker && worker !== "agy")
       this.io.out(
         `ok sessions: the worker's sessions are stored in ${ownDirectory(worker)}, with your own. To keep them apart, run fenrir setup --separate-sessions.`,
       );
   }
 
+  /**
+   * Without a terminal it is usually an agent that runs setup for the user. It
+   * gets the questions a terminal would have asked, to pass them on.
+   */
+  private questions(
+    probes: AgentProbe[],
+    worker: AgentKind,
+    reviewer: AgentKind,
+  ): void {
+    const { options, io } = this;
+    const kinds = installedKinds(probes);
+    const asks: string[] = [];
+    if (kinds.length > 1 && !options.worker)
+      asks.push(
+        `Who writes the code: ${kinds.join(", ")}? Default: ${worker}. Option: --worker <agent>`,
+      );
+    if (kinds.length > 1 && !options.reviewer)
+      asks.push(
+        `Who reviews it: ${kinds.join(", ")}? Default: ${reviewer}, or another agent than the worker. Option: --reviewer <agent>`,
+      );
+    if (!options.separateSessions && kinds.some((kind) => kind !== "agy"))
+      asks.push(
+        "Keep the worker's sessions apart from the user's own? Default: no. It needs another login; agy cannot do it. Option: --separate-sessions",
+      );
+    io.out("If you run this for a user, ask them before you use --yes:");
+    for (const [index, ask] of asks.entries()) io.out(`  ${index + 1}. ${ask}`);
+    io.out(
+      "  Also tell them that the worker has full access: it can change any of their files and use the network.",
+    );
+  }
+
   /** The options decide, then the user in a terminal, then the defaults. */
   private async chooseRoles(probes: AgentProbe[]): Promise<Assignment> {
     const { options, io } = this;
-    const kinds = (["codex", "claude", "agy"] as const).filter((kind) =>
-      probes.some((probe) => probe.kind === kind && probe.version),
-    );
+    const kinds = installedKinds(probes);
     const preset = draftWorker(probes);
     if (preset === undefined) return {};
     const asks =

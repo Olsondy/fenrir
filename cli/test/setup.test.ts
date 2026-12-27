@@ -525,6 +525,32 @@ describe("setup: project", () => {
       });
     });
 
+    it("gives an agent without a terminal the questions for its user", async () => {
+      const ask = (options: Parameters<typeof setup>[0]) =>
+        setup({ configOnly: true, ...options }, root, io({ probeAgents: all }));
+      for (const [dryRun, exitCode] of [
+        [false, 1],
+        [true, 0],
+      ] as const) {
+        lines = [];
+        expect((await ask({ dryRun })).exitCode).toBe(exitCode);
+        const text = lines.join("\n");
+        for (const part of [
+          "ask them before you use --yes",
+          "codex, claude, agy? Default: codex. Option: --worker",
+          "--reviewer",
+          "--separate-sessions",
+          "full access",
+        ])
+          expect(text).toContain(part);
+      }
+      // What the options answer already is not asked again.
+      lines = [];
+      await ask({ worker: "codex", reviewer: "agy", separateSessions: true });
+      expect(lines.join("\n")).not.toMatch(/Option:/);
+      await expect(readdir(join(root, ".fenrir"))).rejects.toThrow();
+    });
+
     it("warns when the worker's agent also reviews", async () => {
       await run({});
       await run({ worker: "agy", reviewer: "agy" });

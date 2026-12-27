@@ -55,6 +55,12 @@ cd /path/to/your/project
 fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 ```
 
+也可以让你的 Agent 完成这两步：
+
+```text
+安装 npm 包 @olsondy/fenrir，在这个项目里运行 fenrir setup，把它列出的问题拿来问我。
+```
+
 **3. 把需求交给你的 Agent**
 
 例如在 Claude Code 中：

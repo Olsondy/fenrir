@@ -81,8 +81,10 @@ project step is skipped. `setup` never writes Git ignore rules.
 Installing a missing skill or link needs no confirmation. Anything that
 replaces or deletes files, or creates the configuration, asks in a terminal
 and is applied with `--yes`. Without a terminal and without `--yes`, `setup`
-prints the plan, applies none of those items and exits 1. `--dry-run` writes
-nothing and exits 0. No installed agent CLI is exit 1.
+prints the plan, applies none of those items and exits 1. For a new configuration
+it also prints the questions a terminal would have asked, with the option for each
+answer: an agent that installs fenrir for you can ask you and run `setup` again
+with `--yes`. `--dry-run` writes nothing, prints the same and exits 0. No installed agent CLI is exit 1.
 
 Run history is not carried between machines. A collaborator continues from
 branches, pull requests and issues.
