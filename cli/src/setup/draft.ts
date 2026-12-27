@@ -1,13 +1,16 @@
 import { stringify } from "yaml";
 import { FULL_ACCESS_FLAG } from "../adapters/access.js";
 import type { AgentProbe } from "../adapters/probe.js";
-import type { AgentKind } from "../config/index.js";
+import { type AgentKind, HOME_FIELDS } from "../config/index.js";
+import { workerHome } from "./worker-home.js";
 
 export interface DraftInput {
   probes: AgentProbe[];
   platform: NodeJS.Platform;
   packageJson?: { scripts?: Record<string, string> };
   packageManager?: "pnpm" | "npm" | "yarn" | "bun";
+  /** Give the worker its own directory; agy has none. */
+  separateSessions?: boolean;
 }
 
 function chooseKind(probes: AgentProbe[], worker: AgentKind): AgentKind {
@@ -78,17 +81,22 @@ export function draftHost(
   ].join("\n");
 }
 
+/** The worker's agent: the first of codex, claude and agy that is installed. */
+export function draftWorker(probes: AgentProbe[]): AgentKind | undefined {
+  return (["codex", "claude", "agy"] as AgentKind[]).find((kind) =>
+    probes.some((probe) => probe.version && probe.kind === kind),
+  );
+}
+
 /** Render a safe starter configuration from detected agent CLIs. */
 export function draftConfig(input: DraftInput): string {
   const installed = input.probes.filter((probe) => probe.version);
-  if (installed.length === 0) {
+  const worker = draftWorker(input.probes);
+  if (worker === undefined) {
     throw new Error(
       "No supported agent CLI found (claude, codex or agy). Install one and rerun fenrir setup.",
     );
   }
-  const worker = (["codex", "claude", "agy"] as AgentKind[]).find((kind) =>
-    installed.some((probe) => probe.kind === kind),
-  ) as AgentKind;
   const planner = chooseKind(installed, worker);
   const reviewer = chooseKind(installed, worker);
   const args = (kind: AgentKind, role: "worker" | "readonly"): string[] => {
@@ -109,6 +117,9 @@ export function draftConfig(input: DraftInput): string {
     worker: {
       packet: "worker",
       kind: worker,
+      ...(input.separateSessions && worker !== "agy"
+        ? { [HOME_FIELDS[worker]]: workerHome(worker) }
+        : {}),
       launch_args: args(worker, "worker"),
     },
     reviewer: {

@@ -54,6 +54,7 @@ function io(overrides: Partial<SetupIO> = {}): Partial<SetupIO> {
     home,
     skillsDir: join(home, ".agents", "skills"),
     claudeSkillsDir: join(home, ".claude", "skills"),
+    env: {},
     probeAgents: async () => [probe("codex"), probe("agy", "unchecked")],
     ...overrides,
   };
@@ -311,6 +312,93 @@ describe("setup: project", () => {
       full: ["pnpm lint", "pnpm test"],
     });
     expect(await ignoreFiles()).toEqual(before);
+  });
+
+  describe("separate sessions", () => {
+    const separate = { configOnly: true, yes: true, separateSessions: true };
+    const directory = () => join(home, ".fenrir", "codex-worker");
+
+    it("creates the directory with the user's settings, never the login", async () => {
+      await mkdir(join(home, ".codex"));
+      await writeFile(join(home, ".codex", "config.toml"), 'model = "m"\n');
+      await writeFile(join(home, ".codex", "auth.json"), "{}");
+      expect((await setup(separate, root, io())).exitCode).toBe(0);
+      expect((await loadConfig(root)).roles.worker).toMatchObject({
+        codex_home: "~/.fenrir/codex-worker",
+      });
+      expect(await readdir(directory())).toEqual(["config.toml"]);
+      expect(lines.join("\n")).toContain("codex login");
+    });
+
+    it("copies from the directory the user's own CLI is set to", async () => {
+      const own = join(home, "own");
+      await mkdir(own);
+      await writeFile(join(own, "config.toml"), "own");
+      await setup(separate, root, io({ env: { CODEX_HOME: own } }));
+      expect(await readFile(join(directory(), "config.toml"), "utf8")).toBe(
+        "own",
+      );
+    });
+
+    it("uses an existing directory as it is", async () => {
+      await mkdir(join(home, ".codex"));
+      await writeFile(join(home, ".codex", "config.toml"), "new");
+      await mkdir(directory(), { recursive: true });
+      await writeFile(join(directory(), "config.toml"), "old");
+      expect((await setup(separate, root, io())).exitCode).toBe(0);
+      expect(await readFile(join(directory(), "config.toml"), "utf8")).toBe(
+        "old",
+      );
+    });
+
+    it("adds the field to an existing configuration, keeping the rest", async () => {
+      await setup({ configOnly: true, yes: true }, root, io());
+      const config = join(root, ".fenrir/config.yaml");
+      const before = (await readFile(config, "utf8")).split("\n");
+      expect(lines.join("\n")).toContain("fenrir setup --separate-sessions");
+      await setup(separate, root, io());
+      const after = (await readFile(config, "utf8")).split("\n");
+      expect(after.filter((line) => !before.includes(line))).toEqual([
+        "    codex_home: ~/.fenrir/codex-worker",
+      ]);
+      expect(after).toHaveLength(before.length + 1);
+      // Again, for example on a second computer: nothing left to change.
+      await setup(separate, root, io());
+      expect((await readFile(config, "utf8")).split("\n")).toEqual(after);
+    });
+
+    it("asks in a terminal only, and writes nothing for a no or a dry run", async () => {
+      const asked: string[] = [];
+      const answers = [false, true];
+      const terminal = io({
+        isTTY: true,
+        confirm: async (question) => {
+          asked.push(question);
+          return answers.shift() ?? false;
+        },
+      });
+      await setup({ ...separate, dryRun: true }, root, terminal);
+      expect(asked).toEqual([]);
+      await setup({ configOnly: true }, root, terminal);
+      expect(asked[0]).toContain("out of ~/.codex?");
+      expect((await loadConfig(root)).roles.worker).not.toHaveProperty(
+        "codex_home",
+      );
+      await expect(readdir(join(home, ".fenrir"))).rejects.toThrow();
+    });
+
+    it("supports a Claude Code worker, and says that agy has no directory", async () => {
+      const claude = io({ probeAgents: async () => [probe("claude")] });
+      await setup(separate, root, claude);
+      expect((await loadConfig(root)).roles.worker).toMatchObject({
+        claude_config_dir: "~/.fenrir/claude-worker",
+      });
+      await rm(join(root, ".fenrir"), { recursive: true });
+      const agy = io({ probeAgents: async () => [probe("agy", "unchecked")] });
+      expect((await setup(separate, root, agy)).exitCode).toBe(0);
+      expect(lines.join("\n")).toContain("agy has no setting");
+      expect((await loadConfig(root)).roles.worker?.kind).toBe("agy");
+    });
   });
 
   it("fails without any agent CLI and writes nothing", async () => {

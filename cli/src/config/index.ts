@@ -12,6 +12,7 @@ export {
   editConfig,
   editSettings,
   setConfigFields,
+  setRoleHome,
   setSettings,
 } from "./edit.js";
 export {

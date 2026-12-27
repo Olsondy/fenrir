@@ -14,15 +14,27 @@ import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { type AgentProbe, probeAgents } from "../adapters/probe.js";
 import {
+  type AgentKind,
   CONFIG_PATH,
   configExists,
+  HOME_FIELDS,
   LEGACY_CONFIG_PATH,
   loadConfigWithMeta,
+  resolveHomePath,
+  roleHome,
+  setRoleHome,
 } from "../config/index.js";
 import { samePath } from "../run/paths.js";
 import { atomicWrite, projectPaths, readReplaced } from "../run/store.js";
-import { draftConfig, draftHost } from "../setup/draft.js";
+import { draftConfig, draftHost, draftWorker } from "../setup/draft.js";
 import { applyMigration, planMigration } from "../setup/migrate.js";
+import {
+  type HomeKind,
+  loginCommand,
+  ownDirectory,
+  prepareWorkerHome,
+  workerHome,
+} from "../setup/worker-home.js";
 import {
   checkInstalledSkills,
   copySkill,
@@ -38,6 +50,8 @@ export interface SetupOptions {
   configOnly?: boolean;
   /** Also draft a managed host section. */
   host?: boolean;
+  /** Give the worker its own directory for sessions, settings and login. */
+  separateSessions?: boolean;
 }
 
 export interface SetupIO {
@@ -48,6 +62,7 @@ export interface SetupIO {
   skillsDir: string;
   claudeSkillsDir: string;
   platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
   probeAgents(cwd: string): Promise<AgentProbe[]>;
 }
 
@@ -84,6 +99,7 @@ function defaults(): SetupIO {
     home,
     ...skillDirs(process.env, home),
     platform: process.platform,
+    env: process.env,
     probeAgents,
   };
 }
@@ -303,19 +319,93 @@ class Setup {
       return;
     }
     if (current) {
+      let loaded: Awaited<ReturnType<typeof loadConfigWithMeta>>;
       try {
-        await loadConfigWithMeta(root);
+        loaded = await loadConfigWithMeta(root);
         this.io.out(`ok project: ${CONFIG_PATH} is valid.`);
       } catch (error) {
         this.fail(
           "project",
           error instanceof Error ? error.message : String(error),
         );
+        return;
       }
+      if (this.options.separateSessions) await this.separate(loaded);
       return;
     }
     if (legacy) await this.migrate(root);
     else await this.draft(root);
+  }
+
+  /** Gives the worker of an existing configuration its own directory. */
+  async separate(
+    loaded: Awaited<ReturnType<typeof loadConfigWithMeta>>,
+  ): Promise<void> {
+    const workers = Object.entries(loaded.config.roles).filter(
+      ([name, role]) => name === "worker" || role.packet === "worker",
+    );
+    if (workers.length === 0)
+      this.io.out(`warn sessions: ${CONFIG_PATH} has no worker role.`);
+    for (const [name, role] of workers) {
+      if (!this.canSeparate(role.kind)) continue;
+      const present = roleHome(role);
+      const path = present ?? workerHome(role.kind);
+      const field = HOME_FIELDS[role.kind];
+      if (present === undefined)
+        this.io.out(`plan sessions: set roles.${name}.${field} to ${path}`);
+      const decision = await this.decide(
+        `Give the role ${name} its own directory ${path}?`,
+      );
+      this.report("sessions", decision);
+      if (decision !== "apply") continue;
+      if (!(await this.prepareHome(role.kind, path))) continue;
+      if (present !== undefined) continue;
+      const text = await readReplaced(loaded.path);
+      await atomicWrite(loaded.path, setRoleHome(text, name, field, path));
+      this.io.out(`ok sessions: roles.${name}.${field} is ${path}.`);
+    }
+  }
+
+  private canSeparate(kind: AgentKind): kind is HomeKind {
+    if (kind !== "agy") return true;
+    this.io.out(
+      "warn sessions: agy has no setting for its directory, so its sessions stay with your own.",
+    );
+    return false;
+  }
+
+  /** False when the directory cannot be used; the configuration must not name it then. */
+  private async prepareHome(kind: HomeKind, path: string): Promise<boolean> {
+    const { io } = this;
+    const directory = resolveHomePath(path, io.home, io.platform);
+    if (directory === null) {
+      this.fail("sessions", `${path} is not a path on this system.`);
+      return false;
+    }
+    let prepared: Awaited<ReturnType<typeof prepareWorkerHome>>;
+    try {
+      prepared = await prepareWorkerHome(kind, directory, io.home, io.env);
+    } catch (error) {
+      this.fail(
+        "sessions",
+        `Cannot prepare ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    if (!prepared.created) {
+      io.out(
+        `ok sessions: ${path} exists and is used as it is. fenrir doctor shows whether it is logged in.`,
+      );
+      return true;
+    }
+    io.out(
+      `ok sessions: created ${path}${prepared.copied ? ` with a copy of your ${prepared.copied}` : ""}.`,
+    );
+    io.out(
+      "warn sessions: the worker cannot run until you log in there, unless its provider needs no login:",
+    );
+    io.out(`  ${loginCommand(kind, path, io.platform)}`);
+    return true;
   }
 
   /** Appends a managed host section; the rest of the file stays as written. */
@@ -397,10 +487,13 @@ class Setup {
         packageManager = manager;
         break;
       }
+    const worker = draftWorker(probes);
+    const separateSessions = await this.wantsSeparateSessions(worker);
     let draft: string;
     try {
       draft = draftConfig({
         probes,
+        separateSessions,
         platform: this.io.platform,
         packageManager,
         ...(packageJson ? { packageJson } : {}),
@@ -417,9 +510,29 @@ class Setup {
     const decision = await this.decide(`Write ${CONFIG_PATH}?`);
     this.report("project", decision);
     if (decision !== "apply") return;
+    if (separateSessions && worker && worker !== "agy")
+      if (!(await this.prepareHome(worker, workerHome(worker)))) return;
     await mkdir(join(root, ".fenrir"), { recursive: true });
     await atomicWrite(join(root, CONFIG_PATH), draft);
     this.io.out(`ok project: wrote ${CONFIG_PATH}.`);
+    if (!separateSessions && worker && worker !== "agy")
+      this.io.out(
+        `ok sessions: the worker's sessions are stored in ${ownDirectory(worker)}, with your own. To keep them apart, run fenrir setup --separate-sessions.`,
+      );
+  }
+
+  /** Asked only in a terminal: the answer yes costs the user another login. */
+  private async wantsSeparateSessions(
+    worker: AgentKind | undefined,
+  ): Promise<boolean> {
+    const { options, io } = this;
+    if (worker === undefined) return false;
+    if (options.separateSessions) return this.canSeparate(worker);
+    if (worker === "agy" || options.yes || options.dryRun || !io.isTTY)
+      return false;
+    return io.confirm(
+      `Keep the worker's sessions out of ${ownDirectory(worker)}? It then has its own directory ${workerHome(worker)} and needs its own login.`,
+    );
   }
 }
 
@@ -431,6 +544,12 @@ export async function setup(
   const io: SetupIO = { ...defaults(), ...injected };
   if (options.skillsOnly && options.configOnly) {
     io.out("fail setup: use --skills-only or --config-only, not both.");
+    return { exitCode: 1 };
+  }
+  if (options.skillsOnly && options.separateSessions) {
+    io.out(
+      "fail setup: --separate-sessions changes the project; do not use it with --skills-only.",
+    );
     return { exitCode: 1 };
   }
   const run = new Setup(options, io);

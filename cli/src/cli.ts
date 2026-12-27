@@ -32,6 +32,10 @@ program
   .option("--skills-only", "Only install skills")
   .option("--config-only", "Only create project configuration")
   .option("--host", "Add a managed host section to the configuration")
+  .option(
+    "--separate-sessions",
+    "Give the worker its own directory, so that its sessions stay out of yours",
+  )
   .action(async (options) => {
     const result = await setup(options);
     process.exitCode = result.exitCode;

@@ -102,7 +102,7 @@ fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 - [配置一个项目](docs/cli.md#setup)
 - [首次使用 Codex worker 前的检查](docs/cli.md#before-the-first-run-with-a-codex-worker)
 - [选择 Agent、模型和验证命令](docs/cli.md#configuration)
-- [给角色单独的会话目录和账号](docs/cli.md#an-agents-own-directory)
+- [把 worker 的对话和你自己的分开存放](docs/cli.md#an-agents-own-directory)
 - [看懂看板](docs/cli.md#board)
 - [在 Windows 上使用](docs/cli.md#windows)
 

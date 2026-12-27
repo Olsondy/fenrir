@@ -21,6 +21,7 @@ fenrir setup --yes        # apply without asking
 fenrir setup --skills-only
 fenrir setup --config-only
 fenrir setup --host       # also add a managed host section, see Managed host
+fenrir setup --separate-sessions   # give the worker its own directory, see An agent's own directory
 ```
 
 `setup` is the install entry, on Windows, macOS and Linux, without bash. Each
@@ -66,6 +67,9 @@ created, `setup` copies the skill and warns that upgrades need another
     `--dangerously-skip-permissions` for Claude and agy. Codex as planner or
     reviewer gets `--sandbox read-only`, on Windows with
     `windows.sandbox="unelevated"`. Claude and agy get none in these roles.
+  - **Sessions.** In a terminal, `setup` asks whether to keep the worker's sessions
+    [apart from your own](#an-agents-own-directory); the default is no. With
+    `--yes` it does not ask, and prints how to do it later.
   - **Verification.** Commands come from the `lint`, `type-check`, `test` and
     `build` scripts in `package.json`, run with the lockfile's package manager.
 
@@ -88,7 +92,7 @@ further setup. Three defaults to know:
 
 | What | Without a setting | To change it |
 |---|---|---|
-| **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`codex_home`](#an-agents-own-directory) of the role |
+| **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`fenrir setup --separate-sessions`](#an-agents-own-directory) |
 | **Provider and model** | The ones in `~/.codex/config.toml`, also when that is a relay you did not mean for the worker. | `model` and [`launch_args`](#another-provider-for-one-role) of the role, or the `config.toml` in its [own directory](#an-agents-own-directory) |
 | **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Choose the worker's access](#choose-the-workers-access) |
 
@@ -1319,7 +1323,24 @@ roles:
 - **What is shown.** `status` and the board show the directory's name, not its
   path. fenrir opens no file in it.
 
-**Prepare a directory.** fenrir does not create it; do this once per computer:
+**For the worker, let `setup` do it.** Also in a project that has a configuration:
+
+```sh
+fenrir setup --separate-sessions
+```
+
+- It creates `~/.fenrir/codex-worker` or `~/.fenrir/claude-worker` and copies your
+  `config.toml` or `settings.json` into it, so the worker starts with your
+  provider and model. A directory that exists is used as it is.
+- It adds the field to the worker's role.
+- It does not copy your login, because two copies of one login can invalidate each
+  other. Log in there once with the command it prints. Until then the worker
+  cannot run, unless its provider needs no login.
+
+An agy worker has no such directory. On another computer, run the command again:
+the directory is not part of the project.
+
+**Prepare a directory yourself,** for another role or path, once per computer:
 
 1. Create it. Do not copy the whole of `~/.codex`: it holds old sessions, and
    settings with paths into it. Take only what the role needs, such as
