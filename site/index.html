@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fenrir: agents that review each other</title>
+<meta name="description" content="A skill for the coding agent you already use. It brings in agents from other vendors to plan, build and review, and asks you for the decisions.">
+<link rel="canonical" href="https://olsondy.github.io/fenrir/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://olsondy.github.io/fenrir/">
+<meta property="og:title" content="fenrir: agents that review each other">
+<meta property="og:description" content="A skill for the coding agent you already use. It brings in agents from other vendors to plan, build and review, and asks you for the decisions.">
+<meta property="og:image" content="https://olsondy.github.io/fenrir/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="logo.svg">
+<script>
+// Before the first paint: ?lang=, then the last choice, then the browser's language.
+(() => {
+  let saved = null;
+  try { saved = localStorage.getItem("fenrir-lang"); } catch { /* storage is blocked */ }
+  const lang = new URLSearchParams(location.search).get("lang") || saved || navigator.language;
+  if (lang.startsWith("zh")) document.documentElement.lang = "zh-CN";
+})();
+</script>
+<link rel="preload" href="fonts/shantell-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="brand" href="#"><svg viewBox="3 1 19 21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5l-2.500 9M12.500 3.500L9.500 15M18 4.500l-3.400 12.200c-.4 1.600.6 3.300 2.400 3.300h1.500"/></svg>fenrir</a>
+  <a href="https://github.com/Olsondy/fenrir">GitHub</a>
+  <button data-lang-toggle><span class="l-en">中文</span><span class="l-zh">English</span></button>
+</header>
+<main>
+<div class="hero">
+  <h1><span class="l-en">Agents that review each other</span><span class="l-zh">让 Agent 互相审查</span></h1>
+  <div>
+    <p><span class="l-en">fenrir is a skill for the coding agent you already use. It brings in agents from other vendors to plan, build and review, and asks you for the decisions.</span><span class="l-zh">fenrir 是一个技能，装进你正在用的编程 Agent。它会叫来其他厂商的 Agent 做计划、写代码和审查，需要决定时再来问你。</span></p>
+    <button class="cmd pen" data-copy="npm install -g @olsondy/fenrir"><code>npm install -g @olsondy/fenrir</code><span><span class="todo"><span class="l-en">Copy</span><span class="l-zh">复制</span></span><span class="done"><span class="l-en">Copied</span><span class="l-zh">已复制</span></span></span></button>
+  </div>
+</div>
+
+<div class="map">
+  <div class="pick">
+    <button class="rule" data-line="lite" style="--c: var(--lite)" aria-pressed="true"><b class="pen">lite</b><span><span class="l-en">One worker, one review</span><span class="l-zh">一个 worker，一次审查</span></span></button>
+    <button class="rule" data-line="full" style="--c: var(--full)" aria-pressed="false"><b class="pen">full</b><span><span class="l-en">For risky, unclear or large changes</span><span class="l-zh">用于有风险、不明确或较大的改动</span></span></button>
+  </div>
+  <svg id="map" class="fresh" role="group"></svg>
+  <div class="now pen" id="now"><div><div class="no">#42</div><div><span class="l-en">Export orders as CSV</span><span class="l-zh">订单导出 CSV</span></div></div><p id="what"></p><div class="do" id="do"></div></div>
+</div>
+
+<section class="facts">
+  <div><h3><span class="l-en">No new app</span><span class="l-zh">不用装新应用</span></h3><p><span class="l-en">No desktop client, hosted service or database. A skill and one small command line tool run on your machine.</span><span class="l-zh">没有桌面客户端、托管服务或数据库。只有技能和一个小巧的命令行工具，在你的电脑上运行。</span></p></div>
+  <div><h3><span class="l-en">Your own agents</span><span class="l-zh">用你自己的 Agent</span></h3><p><span class="l-en">It uses the Claude Code, Codex and Antigravity CLIs you are already logged into. You choose who plans, builds and reviews.</span><span class="l-zh">直接用你已经登录的 Claude Code、Codex 和 Antigravity CLI。谁做计划、谁写代码、谁审查，由你决定。</span></p></div>
+  <div><h3><span class="l-en">You agree to every merge</span><span class="l-zh">每次合并都要你同意</span></h3><p><span class="l-en">No agent approves its own work.</span><span class="l-zh">任何 Agent 都不审批自己的产出。</span></p></div>
+  <div><h3><span class="l-en">Plain files</span><span class="l-zh">都是普通文件</span></h3><p><span class="l-en">Rules are Markdown, configuration is one YAML file, and agents work in Git worktrees.</span><span class="l-zh">规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。</span></p></div>
+</section>
+
+<section>
+  <h2><span class="l-en">Getting started</span><span class="l-zh">快速开始</span></h2>
+  <ol class="start" id="start">
+    <li><h3><span class="l-en">Install</span><span class="l-zh">安装</span></h3><code>npm install -g @olsondy/fenrir</code></li>
+    <li><h3><span class="l-en">Set up your project</span><span class="l-zh">配置项目</span></h3><code>cd acme-shop</code><code>fenrir setup</code></li>
+    <li><h3><span class="l-en">Ask your agent</span><span class="l-zh">告诉你的 Agent</span></h3><p><span class="l-en">Use the fenrir skill to add CSV export to the orders page.</span><span class="l-zh">用 fenrir 技能给订单页增加 CSV 导出。</span></p></li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="l-en">Commands</span><span class="l-zh">命令</span></h2>
+  <ul class="cmds">
+    <li class="rule"><code>fenrir setup</code><span><span class="l-en">Install or update the skill, and create the configuration</span><span class="l-zh">安装或更新技能，并创建项目配置</span></span></li>
+    <li class="rule"><code>fenrir doctor</code><span><span class="l-en">Check the configuration, agent CLIs and logins</span><span class="l-zh">检查配置、Agent CLI 和登录状态</span></span></li>
+    <li class="rule"><code>fenrir status</code><span><span class="l-en">Show the current run: agents, tasks, tokens and results</span><span class="l-zh">查看当前运行：Agent、任务、token 用量和结果</span></span></li>
+    <li class="rule"><code>fenrir board</code><span><span class="l-en">Open the local board</span><span class="l-zh">打开本地看板</span></span></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="l-en">See every run on the local board</span><span class="l-zh">在本地看板上看所有运行</span></h2>
+  <figure class="shot pen"><div>
+    <img class="l-en" src="board-en.webp" width="2560" height="800" loading="lazy" alt="The fenrir board with four example requirements in the Plan, Build, Review and Done columns">
+    <img class="l-zh" src="board-zh.webp" width="2560" height="800" loading="lazy" alt="fenrir 看板：四个示例需求分别处于计划、构建、审查和完成列">
+  </div></figure>
+</section>
+</main>
+<footer><span>MIT</span><a href="https://github.com/Olsondy/fenrir">GitHub</a><a href="https://www.npmjs.com/package/@olsondy/fenrir">npm</a><a href="https://github.com/Olsondy/fenrir/blob/main/docs/cli.md"><span class="l-en">Guide</span><span class="l-zh">使用指南</span></a></footer>
+</div>
+<script src="main.js"></script>
+</body>
+</html>

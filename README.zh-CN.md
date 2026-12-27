@@ -10,6 +10,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](https://nodejs.org)
 
+[官网](https://olsondy.github.io/fenrir/?lang=zh)
+
 [English](README.md) | 简体中文
 
 </div>
@@ -111,6 +113,7 @@ fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
 skills/fenrir/          技能：流程规则、角色文件、模板
 skills/dev-sop-herdr/   已冻结的第一版：在 Herdr 面板中运行的工单流程
 cli/                    技能使用的 CLI，以及看板（TypeScript）
+site/                   官网，通过 GitHub Pages 发布
 docs/                   使用指南、开发文档、架构决策
 install.sh              从克隆的仓库安装技能
 ```
