@@ -64,6 +64,28 @@ main and matches the version, publishes `@olsondy/fenrir` to npm and creates the
 GitHub release. It has no npm token: the package's settings on npmjs.com name
 `release.yml` in this repository as trusted publisher, with `npm publish` allowed.
 
+## Website
+
+`site/` is <https://olsondy.github.io/fenrir/>: static files without a build step.
+Open `site/index.html` in a browser to see a change. The
+[website workflow](../.github/workflows/pages.yml) publishes the directory when a
+change to it reaches main. It needs the repository's Pages source to be "GitHub
+Actions".
+
+Every text is in the page twice, in English (`l-en`) and Chinese (`l-zh`).
+
+The Chinese font contains only the characters the page uses; others show in a
+system font. After changing Chinese text, build it again from
+`LXGWWenKai-Medium.ttf` of the [LXGW WenKai release](https://github.com/lxgw/LxgwWenKai/releases),
+with `pip install fonttools brotli`:
+
+```sh
+cat site/index.html site/main.js > page.txt
+pyftsubset LXGWWenKai-Medium.ttf --text-file=page.txt --flavor=woff2 \
+  --output-file=site/fonts/lxgw-wenkai.woff2
+rm page.txt
+```
+
 ## Run state and locks
 
 State writers serialize through `.fenrir/runs/.state.lock` and replace JSON files

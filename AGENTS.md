@@ -7,6 +7,7 @@ fenrir is an open-source workflow for multi-vendor coding agents. It ships skill
 - `skills/dev-sop-herdr/` — first version, **frozen**. Only bug fixes that its users hit; no new features. Installed as `dev-sop`.
 - `skills/fenrir/` — new version skill (host + role packets).
 - `cli/` — the `fenrir` CLI (TypeScript, Node 22).
+- `site/` — the website: static files without a build step ([how to change it](docs/development.md#website)).
 - `docs/decisions/` — ADRs, numbered `NNNN-kebab-title.md`. Decisions that are expensive to reverse get an ADR.
 - `install.sh` — copies skills into `~/.agents/skills`; `fenrir setup` does the same from the CLI. Every new skill directory must be registered in `install.sh`'s `SKILLS` list and in `SKILL_ENTRIES` (`cli/src/skills/paths.ts`); a test keeps the two equal.
 

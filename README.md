@@ -10,6 +10,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](https://nodejs.org)
 
+[Website](https://olsondy.github.io/fenrir/)
+
 English | [简体中文](README.zh-CN.md)
 
 </div>
@@ -109,6 +111,7 @@ The skill runs these for you:
 skills/fenrir/          The skill: workflow rules, role packets, templates
 skills/dev-sop-herdr/   The first version, frozen: ticket workflow in Herdr panes
 cli/                    The CLI the skill uses, and the board (TypeScript)
+site/                   The website, published with GitHub Pages
 docs/                   Guide, development docs, architecture decisions
 install.sh              Installs the skills from a clone
 ```
