@@ -4,13 +4,6 @@ import { type NumberSetting, SETTING_RANGES } from "./settings.js";
 const rangeOf = (key: NumberSetting) =>
   z.number().int().min(SETTING_RANGES[key].min).max(SETTING_RANGES[key].max);
 
-export const homeNameSchema = z
-  .string()
-  .refine(
-    (name) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.exec(name)?.[0] === name,
-    "Use 1–64 letters, digits, underscores or hyphens, starting with a letter or digit.",
-  );
-
 const nonEmptyString = z.string().trim().min(1, "Provide a non-empty string.");
 /** True for C0 control characters and DEL, which a model name never contains. */
 export function hasControlCharacter(text: string): boolean {
@@ -173,6 +166,19 @@ export function effortInModel(
     : null;
 }
 
+/**
+ * An agent CLI's own directory. Checked for any system here, since a shared
+ * file may name another system's path; resolveHomePath decides for this one.
+ */
+const homePathSchema = z
+  .string()
+  .refine(
+    (path) =>
+      !path.includes("\0") &&
+      /^(?:~[\\/][^\\/]|\/|[A-Za-z]:[\\/]|\\\\[^\\])/.test(path),
+    "Use a path that starts with ~/ or an absolute path.",
+  );
+
 /** Launch args that already choose a model; `model` must not be set twice. */
 export function setsModel(kind: AgentKind, args: readonly string[]): boolean {
   return args.some((arg, index) => {
@@ -190,21 +196,31 @@ const roleSchema = z
     packet: z.enum(BUILTIN_ROLE_PACKETS).optional(),
     instructions: nonEmptyString.optional(),
     kind: agentKindSchema,
-    home: homeNameSchema.optional(),
+    /** The directory the vendor's CLI runs with; without it the CLI's default. */
+    codex_home: homePathSchema.optional(),
+    claude_config_dir: homePathSchema.optional(),
+    home: z
+      .undefined({
+        error:
+          "home and ~/.fenrir/homes.yaml are no longer used. Write the directory here: codex_home (codex) or claude_config_dir (claude).",
+      })
+      .optional(),
     /** Passed as the vendor's model flag; without it the vendor default applies. */
     model: modelNameSchema.optional(),
     effort: effortSchema.optional(),
     launch_args: z.array(z.string()).default([]),
   })
   .superRefine((role, context) => {
-    if (role.kind === "agy" && role.home !== undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["home"],
-        message:
-          "agy does not support homes. Remove home or choose codex or claude.",
-      });
-    }
+    for (const [kind, field] of [
+      ["codex", "codex_home"],
+      ["claude", "claude_config_dir"],
+    ] as const)
+      if (role.kind !== kind && role[field] !== undefined)
+        context.addIssue({
+          code: "custom",
+          path: [field],
+          message: `${field} is for ${kind} roles; this role is ${role.kind}. Remove it.`,
+        });
     if ((role.packet === undefined) === (role.instructions === undefined)) {
       context.addIssue({
         code: "custom",
@@ -384,7 +400,9 @@ export type RoleConfig =
       packet: BuiltinRolePacket;
       instructions?: never;
       kind: AgentKind;
-      home?: string;
+      codex_home?: string;
+      claude_config_dir?: string;
+      home?: never;
       model?: string;
       effort?: string;
       launch_args: string[];
@@ -393,7 +411,9 @@ export type RoleConfig =
       instructions: string;
       packet?: never;
       kind: AgentKind;
-      home?: string;
+      codex_home?: string;
+      claude_config_dir?: string;
+      home?: never;
       model?: string;
       effort?: string;
       launch_args: string[];

@@ -598,38 +598,37 @@ describe("loadConfig", () => {
     await writeFile(configFile, stringify(config));
   }
 
-  it("accepts machine-independent home names and rejects unsupported kinds or invalid names", async () => {
+  it("takes a vendor's directory from the role and refuses relative, misplaced and old settings", async () => {
     const base = validConfig();
-    for (const kind of ["codex", "claude"]) {
+    const load = async (worker: Record<string, unknown>) => {
       await writeConfig({
         ...base,
-        roles: {
-          ...base.roles,
-          worker: { ...base.roles.worker, kind, home: "not-defined-here" },
-        },
+        roles: { ...base.roles, worker: { ...base.roles.worker, ...worker } },
       });
-      expect((await loadConfig(projectRoot)).roles.worker?.home).toBe(
-        "not-defined-here",
-      );
+      return (await loadConfig(projectRoot)).roles.worker;
+    };
+    // A shared file may name another system's path; it stays valid here.
+    for (const path of ["~/work", "/accounts/work", "C:\\accounts\\work"]) {
+      expect(
+        (await load({ kind: "codex", codex_home: path }))?.codex_home,
+      ).toBe(path);
+      expect(
+        (await load({ kind: "claude", claude_config_dir: path }))
+          ?.claude_config_dir,
+      ).toBe(path);
     }
-    for (const home of ["", " space", "a/b", "x".repeat(65)]) {
-      await writeConfig({
-        ...base,
-        roles: { ...base.roles, worker: { ...base.roles.worker, home } },
-      });
-      await expect(loadConfig(projectRoot)).rejects.toThrow(
-        "roles.worker.home",
+    for (const path of ["", "work", "./work", "../work", "~", "~/", "~other/x"])
+      await expect(load({ kind: "codex", codex_home: path })).rejects.toThrow(
+        "roles.worker.codex_home",
       );
-    }
-    await writeConfig({
-      ...base,
-      roles: {
-        ...base.roles,
-        worker: { ...base.roles.worker, kind: "agy", home: "work" },
-      },
-    });
-    await expect(loadConfig(projectRoot)).rejects.toThrow(
-      "agy does not support homes",
+    await expect(load({ kind: "claude", codex_home: "~/x" })).rejects.toThrow(
+      "codex_home is for codex roles",
+    );
+    await expect(
+      load({ kind: "agy", claude_config_dir: "~/x" }),
+    ).rejects.toThrow("claude_config_dir is for claude roles");
+    await expect(load({ kind: "codex", home: "work" })).rejects.toThrow(
+      "roles.worker.home: home and ~/.fenrir/homes.yaml are no longer used",
     );
   });
 

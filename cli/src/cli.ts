@@ -46,7 +46,7 @@ program
   .requiredOption("--run <id>", "Run id")
   .option(
     "--resume <agent>",
-    "Continue a finished agent; start a new session with context if its home or provider changed",
+    "Continue a finished agent; start a new session with context if its directory or provider changed",
   )
   .option(
     "--new-session",

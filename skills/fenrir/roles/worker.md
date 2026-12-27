@@ -17,7 +17,7 @@ You implement one task card in its worktree. The card is the whole task: interfa
 - Edit files outside the worktree, or files the card marks as not yours.
 - Change the interface. If it cannot work as written, stop and explain why in your receipt.
 - Install dependencies, write the Git index (`git add`, `git rm`; delete files directly), commit, push, open PRs, or run deployment or production commands. The host does those.
-- Try to get around your sandbox. If something is blocked, report it.
+- Try to get around a sandbox or a refused permission. If something is blocked, report it.
 
 ## Output
 

@@ -16,7 +16,7 @@ fenrir is an open-source workflow for multi-vendor coding agents. It ships skill
 - Skill and role files state rules only (do / don't). Incident history, dates and reasons go in `docs/notes/` or the ADR, not in role packets.
 - Core flows must not depend on third-party skills. Optional skills are declared in config, checked by `fenrir doctor`, and fall back to built-in instructions.
 - Nothing in this repo may name a private project, person, path or credential. Examples use fictitious projects.
-- No default that bypasses an agent's permission sandbox; launch args are always explicit in user config.
+- Launch args are always explicit in user config. `fenrir setup` drafts the Codex worker without a sandbox ([ADR 0016](docs/decisions/0016-codex-worker-full-access.md)); no other default bypasses an agent's permissions.
 - Branches: `feat/`, `fix/`, `docs/`, `chore/`; worktrees under `.worktree/<branch>`. Never switch the main checkout's branch.
 - Commit messages, issues, PRs and code comments in English. No AI attribution trailers in commits or PRs.
 - README stays an introduction (what, layout, install). Feature docs go elsewhere and README links to them.

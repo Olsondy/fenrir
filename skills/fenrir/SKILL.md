@@ -32,7 +32,7 @@ fenrir doctor            # config, agent CLIs, versions, auth, gh, worktree root
   - **Missing:** ask the user to run `fenrir setup` in the project. It drafts the config from the installed agent CLIs and writes it after the user confirms. Without the CLI's setup, draft it from [fenrir.example.yaml](fenrir.example.yaml), show it to the user, and write it only after approval.
   - **Legacy:** if only `.agents/fenrir.yaml` exists, it still works; tell the user `fenrir setup` moves it.
   - **Role packets:** roles use built-in packets (`packet: worker`). Copy a packet from this skill's `roles/` into `<project>/.fenrir/roles/` only when the user wants to change it.
-  - **Launch args** are always explicit in that file; never add a flag that bypasses an agent's permission sandbox.
+  - **Launch args** are always explicit in that file. Use them as they are; never add a flag that bypasses an agent's permissions yourself.
 - Read the project's agent rules (`AGENTS.md` / `CLAUDE.md`), verification commands and ADRs. They override defaults here.
 - For each optional skill `doctor` reports as `using built-in fallback`, use the fallback text and say so in the plan.
 
@@ -229,7 +229,7 @@ Whoever writes the code tests it and fixes it.
 - **The host** keeps:
   - the visible user interface: layout, styling, interaction. Follow the prototype named in `plan.md` and record deliberate deviations in the card or plan;
   - text for the user and rule texts;
-  - what the worker's sandbox cannot do: installing dependencies, commits, merges, pushes, checks that need the network.
+  - what the worker must not or cannot do: installing dependencies, commits, merges, pushes, and checks that its sandbox blocks, if it has one.
 - **One ticket, one worker.** Work that one worker can finish gets one card on the feature branch.
 - **Sub-tickets** (`full` only, never at `lite`): split the work when its parts change different files, have a fixed interface between them, and are each large enough to be worth a worker of its own. Otherwise do not split. Each sub-ticket has one worker, a card, and a branch and worktree of its own. Build them as §4.5 says.
   - At most `sub_tickets.max_count` in the config (default 4).
@@ -255,7 +255,7 @@ Check the card once after handover. Check sub-tickets per batch, with the differ
 2. Read the worktree diff and check it against each card's acceptance criteria and sibling list.
 3. Run your own verification round in the worktree (§2.3). The worker's claims are not evidence.
 4. Decide by the rule in §4.4 what goes back to the worker.
-5. Install dependencies, commit and push yourself. Workers stay inside their sandbox: they edit files in the worktree and run its checks.
+5. Install dependencies, commit and push yourself. Workers only edit files in the worktree and run its checks.
 
 ### 4.4 Findings go back to the worker
 
@@ -398,7 +398,7 @@ Existing violations a new check finds are recorded as debt that may only shrink;
 
 ## 8. Hard limits
 
-- Never bypass an agent's permission sandbox, and never add launch flags the user did not put in config.
+- Never add launch flags the user did not put in config, least of all one that bypasses an agent's permissions.
 - An agent session never reviews its own work: every review is a fresh session. Cross-vendor review is the default, not a requirement (§5).
 - Ask the user before outward-facing, destructive or irreversible actions the project rules list. Plan sign-off does not cover them.
 - Report outcomes as verified: commands actually run and their results (§2.3).

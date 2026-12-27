@@ -92,17 +92,12 @@ export function draftConfig(input: DraftInput): string {
   const reviewer = chooseKind(installed, worker);
   const args = (kind: AgentKind, role: "worker" | "readonly"): string[] => {
     if (kind !== "codex") return [];
-    const result =
-      role === "worker"
-        ? ["--sandbox", "workspace-write"]
-        : ["--sandbox", "read-only"];
-    // A worker runs tests, which start processes; only the elevated sandbox lets
-    // Node read their output.
+    // ADR 0016: the worker needs no sandbox setup before it can run tests.
+    if (role === "worker")
+      return ["--dangerously-bypass-approvals-and-sandbox"];
+    const result = ["--sandbox", "read-only"];
     if (input.platform === "win32")
-      result.push(
-        "-c",
-        `windows.sandbox="${role === "worker" ? "elevated" : "unelevated"}"`,
-      );
+      result.push("-c", 'windows.sandbox="unelevated"');
     return result;
   };
   const roles = {
@@ -158,12 +153,12 @@ export function draftConfig(input: DraftInput): string {
   const comments = [
     "# .fenrir/config.yaml drafted by fenrir setup.",
     "# Built-in packets update with fenrir; copy one into .fenrir/roles/ to customize it.",
-    "# Launch args are explicit and keep each agent inside its configured sandbox.",
+    "# Launch args are explicit; fenrir passes them on unchanged.",
   ];
-  if (input.platform === "win32" && worker === "codex")
+  if (worker === "codex")
     comments.push(
-      "# Codex's elevated Windows sandbox needs one setup with administrator approval: start codex once and accept it.",
-      "# fenrir doctor reports whether that has happened.",
+      "# The Codex worker runs without a sandbox: it can change any file you can, and use the network.",
+      "# To limit it, use --sandbox workspace-write instead; on Windows see docs/cli.md#windows.",
     );
   if (!scripts)
     comments.push(

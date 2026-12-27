@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { stringify } from "yaml";
 import { dispatch } from "../src/commands/dispatch.js";
 import { status } from "../src/commands/status.js";
 import { appendEvent, readEvents } from "../src/events/log.js";
@@ -28,16 +27,10 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
     async (reason) => {
       const oldHome = join(project.root, "old-home");
       const presentHome = join(project.root, "present-home");
-      const homes = join(project.root, "homes.yaml");
       await mkdir(oldHome);
       await mkdir(presentHome);
-      await writeFile(
-        homes,
-        stringify({ codex: { old: oldHome, present: presentHome } }),
-      );
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       vi.stubEnv("CODEX_HOME", "inherited-home");
-      project.roleHome = "old";
+      project.roleHome = oldHome;
       await gated();
       await project.start("queue");
       await ready();
@@ -90,7 +83,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
       ).toBe(1);
       // Only changes made after queueing make automatic resume impossible.
       if (reason !== "provider") await rm(oldHome, { recursive: true });
-      project.roleHome = reason === "home" ? "present" : undefined;
+      project.roleHome = reason === "home" ? presentHome : undefined;
       project.launchArgs.push("-cmodel_provider=present");
       await project.configure();
       await release(1, 2, 3);
@@ -107,7 +100,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
       });
       if (reason === "home")
         expect(agent).toMatchObject({
-          home: "present",
+          home: "present-home",
           home_path: presentHome,
         });
       else {
@@ -138,13 +131,10 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
     },
   );
 
-  it("sets the named home for every queued card and omits its path from host snapshots", async () => {
+  it("sets the role's directory for every queued card and omits its path from host snapshots", async () => {
     const home = join(project.root, "account");
-    const homes = join(project.root, "homes.yaml");
     await mkdir(home);
-    await writeFile(homes, stringify({ codex: { account: home } }));
-    vi.stubEnv("FENRIR_HOMES_FILE", homes);
-    project.roleHome = "account";
+    project.roleHome = home;
     await gated();
     await project.start("queue");
     await ready();
@@ -195,9 +185,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
   });
 
   it("refuses bad homes before adding an --after entry or changing run state", async () => {
-    const homes = join(project.root, "homes.yaml");
     const path = join(project.root, "private-account");
-    vi.stubEnv("FENRIR_HOMES_FILE", homes);
     await gated();
     await project.start("queue");
     await ready();
@@ -210,7 +198,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
       owner: "worker",
       after: [],
     });
-    project.roleHome = "account";
+    project.roleHome = path;
     await project.configure();
     const snapshot = async () =>
       Promise.all(
@@ -219,16 +207,8 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
         ),
       );
     const before = await snapshot();
-    for (const failure of ["undefined", "missing", "file", "invalid"]) {
+    for (const failure of ["missing", "file"]) {
       if (failure === "file") await writeFile(path, "");
-      await writeFile(
-        homes,
-        failure === "invalid"
-          ? "codex: ["
-          : stringify({
-              codex: failure === "undefined" ? {} : { account: path },
-            }),
-      );
       const error = await dispatch(
         {
           run: "garden",
@@ -241,9 +221,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
         project.root,
       ).catch((failure: Error) => failure);
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain('Home "account"');
-      expect((error as Error).message).toContain('role "worker"');
-      expect((error as Error).message).toContain(homes);
+      expect((error as Error).message).toContain("roles.worker.codex_home:");
       expect((error as Error).message).not.toContain(path);
       expect(await snapshot()).toEqual(before);
     }
@@ -254,10 +232,8 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
   });
 
   it("refuses unusable present homes before queueing a requested new session", async () => {
-    const homes = join(project.root, "homes.yaml");
     const missingHome = join(project.root, "missing-home");
     const worktree = join(project.root, ".worktree/feat/chain");
-    vi.stubEnv("FENRIR_HOMES_FILE", homes);
     await gated();
     await project.start("queue");
     await ready();
@@ -289,7 +265,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
       await writeRun(project.root, record);
       await writeHost(project.root, host);
     });
-    project.roleHome = "present";
+    project.roleHome = missingHome;
     await project.configure();
     const snapshot = async () => ({
       files: await Promise.all(
@@ -309,12 +285,8 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
       task: "old",
       after: "card3",
     };
-    for (const content of [
-      "codex: {}",
-      stringify({ codex: { present: missingHome } }),
-      "codex: [",
-    ]) {
-      await writeFile(homes, content);
+    for (const kind of ["missing", "file"]) {
+      if (kind === "file") await writeFile(missingHome, "");
       const before = await snapshot();
       const expected = await dispatch(options, project.root).catch(
         (error: Error) => error,
@@ -324,7 +296,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
         project.root,
       ).catch((error: Error) => error);
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain('Home "present"');
+      expect((error as Error).message).toContain('"missing-home"');
       expect((error as Error).message).toBe((expected as Error).message);
       expect(await snapshot()).toEqual(before);
     }

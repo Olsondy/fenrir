@@ -363,8 +363,8 @@ export interface BoardOverview {
 }
 
 export interface BoardRoleEntry {
+  /** The name of the directory the role's CLI runs with; null for the default. */
   home: string | null;
-  homes: string[];
   name: string;
   kind: AgentKind;
   model: string | null;
@@ -391,7 +391,7 @@ export interface BoardRoleConfig {
   settings: BoardSettings | null;
   error: string | null;
 }
-/** The configuration besides models, efforts and homes, with defaults filled in. */
+/** The configuration besides models, efforts and directories, with defaults filled in. */
 export interface BoardSettings {
   /** What the board may change. `host.*` is absent without a `host` section. */
   values: SettingsChange;

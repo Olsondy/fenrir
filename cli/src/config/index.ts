@@ -15,15 +15,13 @@ export {
   setSettings,
 } from "./edit.js";
 export {
+  HOME_FIELDS,
   HOME_VARIABLES,
-  type Homes,
   homeEnvironment,
-  homeNameSchema,
-  homeNames,
-  homesFile,
-  loadHomes,
+  homeLabel,
   providerInArgs,
-  resolveHome,
+  resolveHomePath,
+  roleHome,
 } from "./homes.js";
 export {
   type AgentKind,

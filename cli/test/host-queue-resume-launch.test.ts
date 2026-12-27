@@ -2,7 +2,6 @@ import { fork } from "node:child_process";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { stringify } from "yaml";
 import { getAdapter } from "../src/adapters/index.js";
 import { dispatch } from "../src/commands/dispatch.js";
 import { hostResume } from "../src/commands/host.js";
@@ -27,11 +26,8 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
     "recovers a committed queued launch (disconnected: $disconnected, claimed before resume: $claimed)",
     async ({ disconnected, claimed }) => {
       const recordedHome = join(project.root, "recorded-home");
-      const homes = join(project.root, "homes.yaml");
       const homeLog = join(project.root, "home-log.jsonl");
       await mkdir(recordedHome);
-      await writeFile(homes, "invalid: [");
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       await gated();
       project.launchArgs.push(`--fake-home-log=${homeLog}`);
       await project.configure();
@@ -246,11 +242,8 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
     async (hasHome) => {
       const recordedHome = join(project.root, "recorded-home");
       const changedHome = join(project.root, "changed-home");
-      const homes = join(project.root, "homes.yaml");
       await mkdir(recordedHome);
       await mkdir(changedHome);
-      await writeFile(homes, stringify({ codex: { changed: changedHome } }));
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       vi.stubEnv("CODEX_HOME", "inherited-home");
       await gated();
       await project.start("queue");
@@ -293,7 +286,7 @@ describe("a managed queue of cards", { timeout: longTestTimeoutMs }, () => {
         after: "card3",
         attachDiff: "HEAD",
       };
-      project.roleHome = "changed";
+      project.roleHome = changedHome;
       if (!hasHome) project.launchArgs.push("-cmodel_provider=present");
       await project.configure();
       expect(await dispatch(options, project.root)).toBe(

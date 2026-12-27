@@ -11,7 +11,7 @@ export type NumberSetting = keyof typeof SETTING_RANGES;
 export type SettingKey = NumberSetting | "board.auto_start";
 export type SettingsChange = Partial<Record<SettingKey, number | boolean>>;
 
-/** Everything outside roles and homes that the board may write (ADR 0007). */
+/** Everything outside roles that the board may write (ADR 0007). */
 export const SETTING_KEYS: readonly SettingKey[] = [
   ...(Object.keys(SETTING_RANGES) as NumberSetting[]),
   "board.auto_start",

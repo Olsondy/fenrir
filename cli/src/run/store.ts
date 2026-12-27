@@ -15,7 +15,6 @@ import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { homeNameSchema } from "../config/homes.js";
 import { agentKindSchema } from "../config/schema.js";
 import { tokenUsageSchema } from "../events/schema.js";
 import { isInside, nativePath } from "./paths.js";
@@ -62,7 +61,8 @@ export const agentSchema = z.object({
   model: z.string().nullable().optional(),
   /** The configured effort; null when unknown, absent in older records. */
   effort: z.string().nullable().optional(),
-  home: homeNameSchema.nullable().optional(),
+  /** Shown for home_path: the directory's own name. */
+  home: z.string().nullable().optional(),
   home_path: z.string().refine(isAbsolute).nullable().optional(),
   provider: z.string().nullable().optional(),
   /** Durable queue identity and launch data for a supervisor interrupted before monitor startup. */

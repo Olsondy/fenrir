@@ -3,7 +3,6 @@ import { chmod, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, stringify } from "yaml";
 import { readReplaced, retryTransient } from "../run/store.js";
-import { homeNameSchema, loadHomes, resolveHome } from "./homes.js";
 import { findConfig } from "./index.js";
 import {
   configSchema,
@@ -22,7 +21,6 @@ export type ConfigTarget = { kind: "role"; role: string } | { kind: "host" };
 export interface ConfigChange {
   model?: string | null;
   effort?: string | null;
-  home?: string | null;
 }
 
 function targetPath(target: ConfigTarget): string[] {
@@ -49,7 +47,6 @@ export class ConfigEditError extends Error {
       | "hostMissing"
       | "invalidModel"
       | "invalidEffort"
-      | "unknownHome"
       | "modelInLaunchArgs"
       | "effortInLaunchArgs"
       | "effortInModel"
@@ -69,7 +66,7 @@ function rewriteConfigFields(
   change: ConfigChange,
 ): string {
   const document = parseDocument(text);
-  for (const key of ["model", "effort", "home"] as const) {
+  for (const key of ["model", "effort"] as const) {
     const value = change[key];
     const path = [...targetPath(target), key];
     if (value === null) document.deleteIn(path);
@@ -162,15 +159,10 @@ export function setConfigFields(
 ): string {
   const document = parseDocument(text);
   if (!document.hasIn(targetPath(target))) throw missingTarget(target);
-  if (
-    change.model === undefined &&
-    change.effort === undefined &&
-    change.home === undefined
-  )
-    return text;
+  if (change.model === undefined && change.effort === undefined) return text;
   const rewritten = rewriteConfigFields(text, target, change);
   let spliced: string | null = text;
-  for (const key of ["model", "effort", "home"] as const) {
+  for (const key of ["model", "effort"] as const) {
     if (spliced !== null && change[key] !== undefined)
       spliced = spliceConfigField(
         spliced,
@@ -301,11 +293,7 @@ export async function editConfig(
         ? valid.roles[target.role]
         : undefined;
   if (!current) throw missingTarget(target);
-  if (
-    change.model === undefined &&
-    change.effort === undefined &&
-    change.home === undefined
-  )
+  if (change.model === undefined && change.effort === undefined)
     return { ...found, revision: configRevision(text), text };
   // Each field owned by launch_args is locked, including removal of that field.
   if (
@@ -327,29 +315,6 @@ export async function editConfig(
       `This ${target.kind} sets its effort in launch_args.`,
     );
   const checkedChange: ConfigChange = { ...change };
-  if (change.home !== undefined) {
-    const name = change.home?.trim() || null;
-    if (target.kind === "host")
-      throw new ConfigEditError(
-        "unknownHome",
-        422,
-        "The host does not support home.",
-      );
-    if (name !== null) {
-      try {
-        if (!homeNameSchema.safeParse(name).success)
-          throw new Error("Invalid home name.");
-        resolveHome(await loadHomes(), current.kind, name);
-      } catch {
-        throw new ConfigEditError(
-          "unknownHome",
-          422,
-          "Home is not defined for this vendor in the homes file.",
-        );
-      }
-    }
-    checkedChange.home = name;
-  }
   if (change.model !== undefined && change.model !== null) {
     const checked = modelNameSchema.safeParse(change.model);
     if (!checked.success)
@@ -397,7 +362,7 @@ export async function editConfig(
   return writeConfig(found, next);
 }
 
-/** Changes settings outside roles and homes; the schema decides which values are valid. */
+/** Changes settings outside roles; the schema decides which values are valid. */
 export async function editSettings(
   root: string,
   change: SettingsChange,
