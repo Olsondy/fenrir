@@ -21,6 +21,7 @@ fenrir is a skill, not another client. You stay in the agent you already use, su
 - **No new app.** No desktop client, hosted service or database. The skill and one small command line tool run on your machine.
 - **Your own agents.** fenrir uses the Claude Code, Codex and Antigravity CLIs you are already logged into.
 - **Cross-vendor review.** Choose who plans, builds and reviews. No agent approves its own work, and nothing is merged without your agreement.
+- **You choose the access.** A Codex worker has full access by default and needs no setup. [Run it in a sandbox](docs/cli.md#run-the-worker-in-a-sandbox) to refuse changes to the rest of your files.
 - **As much process as the change needs.** `lite` is one worker and a short path to the merge; `full` adds independent plans, your sign-off and parallel sub-tickets.
 - **Plain files.** Rules are Markdown, configuration is one YAML file, and agents work in Git worktrees.
 

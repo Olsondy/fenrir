@@ -31,8 +31,17 @@ it("accepts the elevated sandbox only once Codex has set it up", () => {
   );
   expect(diagnoseCodexSandbox([...write, ...elevated], false)).toMatchObject({
     status: "warn",
-    message: expect.stringContaining("administrator approval"),
+    message: expect.stringContaining(
+      "codex sandbox setup --elevated --current-user",
+    ),
   });
+  const ownHome = diagnoseCodexSandbox(
+    [...write, ...elevated],
+    false,
+    "roles.worker.codex_home",
+  )?.message;
+  expect(ownHome).toContain("Remove roles.worker.codex_home");
+  expect(ownHome).not.toContain("codex sandbox setup");
 });
 
 it("warns a role that writes in the unelevated sandbox, not a read-only one", () => {
