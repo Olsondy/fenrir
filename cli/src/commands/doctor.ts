@@ -11,12 +11,13 @@ import { detectRepo } from "../board/github.js";
 import {
   CONFIG_PATH,
   type FenrirConfig,
+  HOME_FIELDS,
   HOME_VARIABLES,
-  type Homes,
   homeEnvironment,
-  homesFile,
+  homeLabel,
   loadConfigWithMeta,
-  loadHomes,
+  resolveHomePath,
+  roleHome,
 } from "../config/index.js";
 import { resolveRoleFile, shadowedPacket } from "../config/roles.js";
 import { isRelativeCommandPath } from "../run/paths.js";
@@ -152,34 +153,6 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
   }
 
   if (config) {
-    let homes: Homes | undefined;
-    try {
-      homes = await loadHomes();
-    } catch (error) {
-      add(
-        "homes",
-        Object.values(config.roles).some((role) => role.home !== undefined)
-          ? "fail"
-          : "warn",
-        error instanceof Error
-          ? error.message
-          : `Cannot read a valid homes file. Fix ${homesFile()} and rerun doctor.`,
-      );
-    }
-    if (homes) {
-      for (const [name, role] of Object.entries(config.roles)) {
-        if (role.home === undefined) continue;
-        if (
-          role.kind === "agy" ||
-          !Object.hasOwn(homes[role.kind] ?? {}, role.home)
-        )
-          add(
-            `role.${name}.home`,
-            "fail",
-            `Home "${role.home}" is not defined for ${role.kind}. Define it in ${homesFile()}.`,
-          );
-      }
-    }
     for (const [name, role] of Object.entries(config.roles)) {
       try {
         const resolved = resolveRoleFile(root, role);
@@ -231,19 +204,25 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       for (const [name, role] of Object.entries(config.roles)) {
         if (role.kind !== "codex") continue;
         const path =
-          role.home === undefined ? undefined : homes?.codex?.[role.home];
+          role.codex_home === undefined
+            ? undefined
+            : resolveHomePath(role.codex_home);
         const prepared =
-          role.home !== undefined && path === undefined
-            ? false
-            : await elevatedSandboxPrepared(path);
-        const diagnosis = diagnoseCodexSandbox(role.launch_args, prepared);
+          path === null ? false : await elevatedSandboxPrepared(path);
+        const diagnosis = diagnoseCodexSandbox(
+          role.launch_args,
+          prepared,
+          role.codex_home === undefined
+            ? undefined
+            : `roles.${name}.codex_home`,
+        );
         if (diagnosis)
           add(
             `sandbox.${name}`,
             diagnosis.status,
-            role.home === undefined
+            role.codex_home === undefined
               ? diagnosis.message
-              : `Home "${role.home}": ${diagnosis.message}`,
+              : `${homeLabel(role.codex_home)}: ${diagnosis.message}`,
           );
       }
     }
@@ -262,9 +241,8 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       const defaultAuth =
         config.host?.kind === kind ||
         Object.values(config.roles).some(
-          (role) => role.kind === kind && role.home === undefined,
+          (role) => role.kind === kind && roleHome(role) === undefined,
         );
-      const entries = kind === "agy" ? [] : Object.entries(homes?.[kind] ?? {});
       let runnable = true;
       try {
         const version = await adapter.version();
@@ -301,30 +279,37 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
       }
 
       if (kind !== "agy") {
-        for (const [name, path] of entries) {
-          const check = `${kind}.home.${name}`;
-          const severity = Object.values(config.roles).some(
-            (role) => role.kind === kind && role.home === name,
-          )
-            ? "fail"
-            : "warn";
-          const login = `Run ${configured} ${kind === "claude" ? "auth login" : "login"} with ${HOME_VARIABLES[kind]} set to the directory of home "${name}".`;
-          if (!runnable) {
+        for (const [name, role] of Object.entries(config.roles)) {
+          const setting = roleHome(role);
+          if (role.kind !== kind || setting === undefined) continue;
+          const check = `role.${name}.${HOME_FIELDS[kind]}`;
+          const path = resolveHomePath(setting);
+          if (path === null) {
             add(
               check,
-              "warn",
-              `not checked: binary unavailable. Fix the binary check and rerun doctor. ${login}`,
+              "fail",
+              "Not an absolute path on this system. Use a path that starts with ~/ or an absolute path.",
             );
             continue;
           }
+          const label = homeLabel(path);
+          const login = `Unless its provider needs no login, run ${configured} ${kind === "claude" ? "auth login" : "login"} with ${HOME_VARIABLES[kind]} set to this directory.`;
           try {
             if (!(await stat(path)).isDirectory())
               throw new Error("Expected a directory.");
           } catch {
             add(
               check,
-              severity,
-              `Home directory is missing or unusable. Create the directory or fix entry ${kind}.${name} in ${homesFile()}.`,
+              "fail",
+              `Directory ${label} is missing or unusable. Create it, or remove ${HOME_FIELDS[kind]} from the role.`,
+            );
+            continue;
+          }
+          if (!runnable) {
+            add(
+              check,
+              "warn",
+              `${label}: login not checked: binary unavailable.`,
             );
             continue;
           }
@@ -335,16 +320,13 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
               root,
               homeEnvironment(kind, path),
             );
-            add(
-              check,
-              "ok",
-              "Home directory exists and authentication status probe succeeded.",
-            );
+            add(check, "ok", `Directory ${label} exists and is logged in.`);
           } catch (error) {
+            // Not a failure: a provider in the directory's own settings may need no login.
             add(
               check,
-              severity,
-              `Authentication status probe failed (${failure(error)}). ${login}`,
+              "warn",
+              `Directory ${label} is not logged in (${failure(error)}). ${login}`,
             );
           }
         }

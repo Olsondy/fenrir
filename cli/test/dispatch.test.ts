@@ -3,7 +3,6 @@ import {
   mkdir,
   readdir,
   readFile,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,7 +14,7 @@ import { hostAnswer } from "../src/commands/host.js";
 import { status } from "../src/commands/status.js";
 import { mark, taskAdd, taskSet } from "../src/commands/task.js";
 import { watch } from "../src/commands/watch.js";
-import { HOME_VARIABLES } from "../src/config/homes.js";
+import { HOME_FIELDS, HOME_VARIABLES } from "../src/config/homes.js";
 import {
   appendEvent,
   appendEvents,
@@ -52,9 +51,10 @@ describe("dispatch, status and watch with a fake adapter", () => {
   async function setHomes(worker?: string, reviewer?: string) {
     const file = join(root, ".fenrir/config.yaml");
     const config = parse(await readFile(file, "utf8"));
-    if (worker === undefined) delete config.roles.worker.home;
-    else config.roles.worker.home = worker;
-    if (reviewer !== undefined) config.roles.reviewer.home = reviewer;
+    const field = HOME_FIELDS[config.roles.worker.kind as "codex" | "claude"];
+    if (worker === undefined) delete config.roles.worker[field];
+    else config.roles.worker[field] = worker;
+    if (reviewer !== undefined) config.roles.reviewer[field] = reviewer;
     await writeFile(file, stringify(config));
   }
 
@@ -392,20 +392,14 @@ describe("dispatch, status and watch with a fake adapter", () => {
   it.each(["codex", "claude"] as const)(
     "isolates two %s roles and resumes from recorded homes despite changed or removed settings",
     async (kind) => {
-      const file = join(root, "homes.yaml");
       const firstPath = join(root, "first-home");
       const secondPath = join(root, "second-home");
       await mkdir(firstPath);
       await mkdir(secondPath);
-      await writeFile(
-        file,
-        stringify({ [kind]: { first: firstPath, second: secondPath } }),
-      );
-      vi.stubEnv("FENRIR_HOMES_FILE", file);
       vi.stubEnv(HOME_VARIABLES[kind], "inherited-home");
       project.launchArgs = kind === "codex" ? ["-cmodel_provider=relay"] : [];
       await project.configure(kind, kind);
-      await setHomes("first", "second");
+      await setHomes(firstPath, secondPath);
       const first = await project.completed("test", await project.dispatch());
       const second = await project.completed(
         "test",
@@ -416,7 +410,7 @@ describe("dispatch, status and watch with a fake adapter", () => {
       expect((await receipt(first.worktree)).home).toBe(firstPath);
       expect((await receipt(second.worktree)).home).toBe(secondPath);
       expect(first).toMatchObject({
-        home: "first",
+        home: "first-home",
         home_path: firstPath,
         provider: kind === "codex" ? "relay" : null,
       });
@@ -427,38 +421,34 @@ describe("dispatch, status and watch with a fake adapter", () => {
       const events = await readEvents(root, "test");
       expect(
         events.filter((event) => event.type === "agent.dispatched"),
-      ).toMatchObject([{ home: "first" }, { home: "second" }]);
+      ).toMatchObject([{ home: "first-home" }, { home: "second-home" }]);
       expect(JSON.stringify(events)).not.toContain(firstPath);
       const summary = await status({ run: "test", json: true }, root);
       expect(summary).not.toContain(firstPath);
       expect(summary).not.toContain("home_path");
       expect(summary).not.toContain('"provider"');
 
-      for (const change of ["remap", "remove", "invalid"] as const) {
-        await setHomes(change === "remap" ? "second" : undefined);
-        if (change === "remap")
-          await writeFile(file, stringify({ [kind]: { first: secondPath } }));
-        if (change === "remove") await rm(file);
-        if (change === "invalid") await writeFile(file, "codex: [");
+      for (const present of [secondPath, undefined]) {
+        await setHomes(present);
         const resumed = await project.completed(
           "test",
           await project.dispatch({ resume: first.name }),
         );
-        expect(resumed).toMatchObject({ home: "first", home_path: firstPath });
+        expect(resumed).toMatchObject({
+          home: "first-home",
+          home_path: firstPath,
+        });
         expect((await receipt(first.worktree)).home).toBe(firstPath);
       }
     },
   );
 
-  it("does not read homes or adopt a newly configured home when resuming an older record", async () => {
-    const file = join(root, "homes.yaml");
-    vi.stubEnv("FENRIR_HOMES_FILE", file);
+  it("does not adopt a newly configured directory when resuming an older record", async () => {
     vi.stubEnv("CODEX_HOME", "inherited-home");
-    await writeFile(file, "invalid: [");
     const first = await project.completed("test", await project.dispatch());
     expect(first).not.toHaveProperty("home");
     expect(first).not.toHaveProperty("home_path");
-    await setHomes("new-home");
+    await setHomes(join(root, "new-home"));
     const resumed = await project.completed(
       "test",
       await project.dispatch({ resume: first.name }),
@@ -473,27 +463,17 @@ describe("dispatch, status and watch with a fake adapter", () => {
       expect(event).not.toHaveProperty("home");
   });
 
-  it.each(["undefined", "missing", "file", "invalid"])(
-    "refuses a %s home before writing any dispatch state",
+  it.each(["foreign", "missing", "file"])(
+    "refuses a %s directory before writing any dispatch state",
     async (failure) => {
-      const file = join(root, "homes.yaml");
-      const privatePath = join(root, "private-account");
-      vi.stubEnv("FENRIR_HOMES_FILE", file);
+      const foreign = process.platform === "win32" ? "/x/work" : "C:\\x\\work";
+      const privatePath =
+        failure === "foreign" ? foreign : join(root, "private-account");
       if (failure === "file") await writeFile(privatePath, "");
-      await writeFile(
-        file,
-        failure === "invalid"
-          ? "codex: ["
-          : stringify({
-              codex: failure === "undefined" ? {} : { account: privatePath },
-            }),
-      );
-      await setHomes("account");
+      await setHomes(privatePath);
       const error = await project.dispatch().catch((failure: Error) => failure);
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain('Home "account"');
-      expect((error as Error).message).toContain('role "worker"');
-      expect((error as Error).message).toContain(file);
+      expect((error as Error).message).toContain("roles.worker.codex_home:");
       expect((error as Error).message).not.toContain(privatePath);
       await expect(
         readdir(join(root, ".fenrir/runs/test")),

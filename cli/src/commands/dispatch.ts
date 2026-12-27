@@ -11,11 +11,12 @@ import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import {
   configuredEffort,
-  homesFile,
+  HOME_FIELDS,
+  homeLabel,
   loadConfig,
-  loadHomes,
   providerInArgs,
-  resolveHome,
+  resolveHomePath,
+  roleHome,
 } from "../config/index.js";
 import { readRoleInstructions } from "../config/roles.js";
 import { excerptOf } from "../events/excerpt.js";
@@ -103,7 +104,7 @@ async function newSessionReason(
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") return "home";
       throw new Error(
-        `Cannot check home "${previous.home ?? "unknown"}" (${code ?? "unknown error"}).`,
+        `Cannot check directory "${previous.home ?? "unknown"}" (${code ?? "unknown error"}).`,
       );
     }
   }
@@ -118,7 +119,7 @@ function reportNewSession(prepared: Prepared): void {
     prepared.newSession === "requested"
       ? "requested with --new-session"
       : prepared.newSession === "home"
-        ? `home "${prepared.previousHome ?? "unknown"}" is no longer available`
+        ? `directory "${prepared.previousHome ?? "unknown"}" is no longer available`
         : "the provider changed";
   process.stderr.write(
     `Started a new session for ${prepared.agent.name}: ${reason}.\n`,
@@ -494,29 +495,28 @@ export async function dispatch(
       `Unknown role "${options.role}". Choose a role from .fenrir/config.yaml.`,
     );
   const resolveRoleHome = async () => {
-    if (role.home === undefined) return undefined;
-    const label = `Home "${role.home}" for role "${options.role}" in ${homesFile()}`;
-    let path: string;
-    try {
-      path = resolveHome(await loadHomes(), role.kind, role.home);
-    } catch (error) {
+    const setting = roleHome(role);
+    if (setting === undefined || role.kind === "agy") return undefined;
+    const field = `roles.${options.role}.${HOME_FIELDS[role.kind]}`;
+    const path = resolveHomePath(setting);
+    if (path === null)
       throw new Error(
-        `${label}: ${error instanceof Error ? error.message : "Cannot load homes. Fix the homes file."}`,
+        `${field}: Not an absolute path on this system. Use a path that starts with ~/ or an absolute path.`,
       );
-    }
+    const label = homeLabel(path);
     let directory = false;
     try {
       directory = (await stat(path)).isDirectory();
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
       throw new Error(
-        `${label}: Cannot access the directory (${(error as NodeJS.ErrnoException).code ?? "unknown error"}). Create a readable directory or fix the homes file.`,
+        code === "ENOENT"
+          ? `${field}: Directory "${label}" does not exist. Create it and log in there, or remove the field; see docs/cli.md.`
+          : `${field}: Cannot access directory "${label}" (${code ?? "unknown error"}).`,
       );
     }
-    if (!directory)
-      throw new Error(
-        `${label}: Not a directory. Create a directory or fix the homes file.`,
-      );
-    return { home: role.home, home_path: path };
+    if (!directory) throw new Error(`${field}: "${label}" is not a directory.`);
+    return { home: label, home_path: path };
   };
   // First dispatches and requested new sessions validate before queue writes.
   const firstHome =

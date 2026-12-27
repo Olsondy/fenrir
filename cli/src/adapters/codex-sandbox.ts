@@ -44,11 +44,13 @@ function sandboxMode(args: readonly string[]): string | undefined {
 
 /**
  * What a codex role can run on Windows, judged from its launch args.
- * Undefined when the role chose to run without a sandbox.
+ * Undefined when the role chose to run without a sandbox. `homeField` is the
+ * setting that gives the role its own directory, which needs its own setup.
  */
 export function diagnoseCodexSandbox(
   args: readonly string[],
   prepared: boolean,
+  homeField?: string,
 ): SandboxDiagnosis | undefined {
   const sandbox = sandboxMode(args);
   if (sandbox === "danger-full-access") return undefined;
@@ -59,8 +61,7 @@ export function diagnoseCodexSandbox(
       ? { status: "ok", message: "Codex's elevated Windows sandbox is set up." }
       : {
           status: "warn",
-          message:
-            "Codex's elevated Windows sandbox is not set up for this user, so the role may be unable to run commands. Start codex once in a terminal and accept its sandbox setup (administrator approval). See docs/cli.md#windows.",
+          message: `Codex's elevated Windows sandbox is not set up ${homeField ? "in this directory" : "for this user"}, so the role may be unable to run commands. ${homeField ? `Set CODEX_HOME to the path in ${homeField}, then start` : "Start"} codex once in a terminal with ${setting("elevated")} and accept its sandbox setup (administrator approval), or run the role without a sandbox. See docs/cli.md#codexs-sandbox-on-windows.`,
         };
   if (mode === "unelevated")
     return readOnly

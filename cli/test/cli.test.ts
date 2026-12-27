@@ -8,7 +8,7 @@ describe("fenrir CLI", () => {
     const help = result.stdout.replace(/\s+/g, " ");
     expect(help).toContain("--new-session");
     expect(help).toContain("requires --resume");
-    expect(help).toContain("home or provider changed");
+    expect(help).toContain("directory or provider changed");
   });
   it("lists every command and exits successfully for --help", async () => {
     const result = await cli(["--help"], process.cwd());

@@ -124,7 +124,6 @@ describe("doctor with non-billing fake executables", () => {
     return withPath(bin, {
       FENRIR_SKILLS_DIR: join(root, ".skills-home"),
       CODEX_HOME: join(root, ".codex-home"),
-      FENRIR_HOMES_FILE: join(root, "homes.yaml"),
       FENRIR_DOCTOR_CALLS: calls,
       FENRIR_DOCTOR_SCENARIO: JSON.stringify(scenario),
     });
@@ -258,114 +257,62 @@ describe("doctor with non-billing fake executables", () => {
     ).toBe(false);
   });
 
-  it("checks every used vendor home with its environment, and checks defaults only when needed", async () => {
+  const codexWorker = (path: string) => ({
+    roles: { worker: { kind: "codex", packet: "worker", codex_home: path } },
+    plan_partner: "worker",
+    review: { role: "worker", max_cycles: 1 },
+  });
+
+  it("checks a role's directory with its environment, and defaults only when needed", async () => {
     const work = join(root, "work-account");
-    const other = join(root, "other-account");
     await mkdir(work);
-    await mkdir(other);
-    await writeFile(
-      join(root, "homes.yaml"),
-      stringify({
-        codex: { work, other, absent: join(root, "absent") },
-        claude: { work },
-      }),
-    );
-    await configure({
-      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
-    });
+    await configure(codexWorker(work));
     const data = await doctorDirect({ recordHomes: true });
     expect(
       data.checks.find((item) => item.name === "codex.auth"),
     ).toBeUndefined();
-    expect(data.checks.some((item) => item.name.startsWith("claude."))).toBe(
-      false,
-    );
-    expect(check(data, "codex.home.work").status).toBe("ok");
-    expect(check(data, "codex.home.other").status).toBe("ok");
-    expect(check(data, "codex.home.absent").status).toBe("warn");
-    const calls = await recordedCalls();
+    expect(check(data, "role.worker.codex_home").status).toBe("ok");
     expect(
-      calls.filter((call) => call.kind === "codex" && call.args[0] === "login"),
-    ).toMatchObject([
-      { home: work, prompt: "1" },
-      { home: other, prompt: "1" },
-    ]);
-    const failed = await doctorDirect({ failedAuth: "codex" });
-    expect(check(failed, "codex.home.work").status).toBe("fail");
-    expect(check(failed, "codex.home.other").status).toBe("warn");
+      (await recordedCalls()).filter(
+        (call) => call.kind === "codex" && call.args[0] === "login",
+      ),
+    ).toMatchObject([{ home: work, prompt: "1" }]);
     await configure({
-      host: { kind: "claude", launch_args: [] },
-      roles: { worker: { kind: "codex", packet: "worker", home: "missing" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
+      ...codexWorker(work),
+      roles: {
+        worker: { kind: "codex", packet: "worker", codex_home: work },
+        reviewer: {
+          kind: "claude",
+          packet: "reviewer",
+          claude_config_dir: work,
+        },
+        planner: { kind: "claude", packet: "plan-partner" },
+      },
     });
-    const missing = await doctorDirect();
-    expect(check(missing, "role.worker.home")).toMatchObject({
-      status: "fail",
-      message: expect.stringContaining("missing"),
-    });
-    expect(check(missing, "role.worker.home").message).toContain(
-      join(root, "homes.yaml"),
-    );
-    expect(check(missing, "claude.auth").status).toBe("ok");
-    expect(check(missing, "claude.home.work").status).toBe("ok");
+    const both = await doctorDirect();
+    expect(check(both, "role.reviewer.claude_config_dir").status).toBe("ok");
+    expect(check(both, "claude.auth").status).toBe("ok");
   });
 
-  it("reports invalid homes once with severity based on configured roles", async () => {
-    await writeFile(join(root, "homes.yaml"), "codex: [");
-    expect(check(await doctorDirect(), "homes").status).toBe("warn");
-    await configure({
-      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
-    });
-    const data = await doctorDirect();
-    expect(check(data, "homes").status).toBe("fail");
-    expect(data.checks.filter((item) => item.name === "homes")).toHaveLength(1);
-  });
-
-  it("identifies an invalid homes entry without showing its path value", async () => {
-    const invalidPath = "recognizable-invalid-home-value";
-    await writeFile(
-      join(root, "homes.yaml"),
-      stringify({ codex: { broken: invalidPath } }),
-    );
-    const data = await doctorDirect();
-    expect(check(data, "homes")).toMatchObject({
-      status: "warn",
-      message: expect.stringContaining("codex.broken"),
-    });
-    expect(check(data, "homes").message).toContain(join(root, "homes.yaml"));
-    for (const json of [false, true])
-      expect(formatDoctor(data, json)).not.toContain(invalidPath);
-  });
-
-  it.each(["missing", "file"])(
-    "reports a %s home directory with a directory repair and skips login",
+  it.each(["missing", "file", "foreign"])(
+    "fails for a %s directory without showing its path or checking the login",
     async (mode) => {
-      const path = join(root, "recognizable-home-directory");
+      const path =
+        mode !== "foreign"
+          ? join(root, "work-account")
+          : windows
+            ? "/x/work-account"
+            : "C:\\x\\work-account";
       if (mode === "file") await writeFile(path, "not a directory");
-      await writeFile(
-        join(root, "homes.yaml"),
-        stringify({ codex: { work: path } }),
-      );
-      await configure({
-        roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
-        plan_partner: "worker",
-        review: { role: "worker", max_cycles: 1 },
-      });
+      await configure(codexWorker(path));
       const data = await doctorDirect();
-      const home = check(data, "codex.home.work");
+      const home = check(data, "role.worker.codex_home");
       expect(home.status).toBe("fail");
-      expect(home.message).toContain("Home directory is missing or unusable");
       expect(home.message).toContain(
-        "Create the directory or fix entry codex.work",
+        mode === "foreign" ? "Not an absolute path" : "missing or unusable",
       );
-      expect(home.message).toContain(join(root, "homes.yaml"));
       expect(home.message).not.toContain("login");
-      expect(home.message).not.toContain("recognizable-home-directory");
+      expect(home.message).not.toContain(path);
       expect(
         (await recordedCalls()).filter(
           (call) => call.kind === "codex" && call.args[0] === "login",
@@ -374,38 +321,28 @@ describe("doctor with non-billing fake executables", () => {
     },
   );
 
-  it("reports a home's failed auth probe with a bounded reason and login repair", async () => {
-    const path = join(root, "recognizable-home-directory");
+  it("only warns when a directory is not logged in, since its provider may need no login", async () => {
+    const path = join(root, "work-account");
     await mkdir(path);
-    await writeFile(
-      join(root, "homes.yaml"),
-      stringify({ codex: { work: path } }),
-    );
-    const home = check(
-      await doctorDirect({ failedAuth: "codex" }),
-      "codex.home.work",
-    );
+    await configure(codexWorker(path));
+    const data = await doctorDirect({ failedAuth: "codex" });
+    const home = check(data, "role.worker.codex_home");
     expect(home.status).toBe("warn");
-    expect(home.message).toContain(
-      "Authentication status probe failed (error 1)",
-    );
-    expect(home.message).toContain(
-      "login with CODEX_HOME set to the directory of home",
-    );
-    expect(home.message).not.toContain("Create the directory");
-    expect(home.message).not.toContain("recognizable-home-directory");
+    expect(home.message).toContain("work-account is not logged in (error 1)");
+    expect(home.message).toContain("login with CODEX_HOME set");
+    expect(home.message).not.toContain(path);
     expect(home.message).not.toContain("private-auth-diagnostic");
+    expect(data.checks.some((item) => item.name === "codex.auth")).toBe(false);
   });
 
-  it("marks home probes unchecked when the binary cannot run", async () => {
-    await writeFile(
-      join(root, "homes.yaml"),
-      stringify({ codex: { work: join(root, "work") } }),
-    );
+  it("marks the login unchecked when the binary cannot run", async () => {
+    const path = join(root, "work-account");
+    await mkdir(path);
+    await configure(codexWorker(path));
     await rm(join(bin, scriptName("codex wrapper; literal")));
-    expect(check(await doctorDirect(), "codex.home.work").message).toContain(
-      "not checked",
-    );
+    expect(
+      check(await doctorDirect(), "role.worker.codex_home").message,
+    ).toContain("not checked");
   });
 
   it.skipIf(!windows)(
@@ -417,10 +354,6 @@ describe("doctor with non-billing fake executables", () => {
       // Marker contents are deliberately invalid: only existence matters.
       await writeFile(join(prepared, ".sandbox/setup_marker.json"), "not JSON");
       await mkdir(unprepared);
-      await writeFile(
-        join(root, "homes.yaml"),
-        stringify({ codex: { prepared, unprepared } }),
-      );
       const role = {
         kind: "codex",
         packet: "worker",
@@ -428,8 +361,8 @@ describe("doctor with non-billing fake executables", () => {
       };
       await configure({
         roles: {
-          worker: { ...role, home: "prepared" },
-          reviewer: { ...role, home: "unprepared" },
+          worker: { ...role, codex_home: prepared },
+          reviewer: { ...role, codex_home: unprepared },
         },
         plan_partner: "worker",
         review: { role: "reviewer", max_cycles: 1 },
@@ -437,11 +370,13 @@ describe("doctor with non-billing fake executables", () => {
       const data = await doctorDirect();
       expect(check(data, "sandbox.worker")).toMatchObject({
         status: "ok",
-        message: expect.stringContaining('Home "prepared"'),
+        message: expect.stringMatching(/^prepared: /),
       });
       expect(check(data, "sandbox.reviewer")).toMatchObject({
         status: "warn",
-        message: expect.stringContaining('Home "unprepared"'),
+        message: expect.stringMatching(
+          /^unprepared: .*Set CODEX_HOME to the path in roles\.reviewer\.codex_home/,
+        ),
       });
     },
   );
@@ -462,17 +397,13 @@ describe("doctor with non-billing fake executables", () => {
   });
 
   it("never exposes a recognizable home path in status, doctor, board APIs or static export", async () => {
-    const privatePath = join(root, "recognizable-private-account-directory");
-    await mkdir(privatePath);
-    await writeFile(
-      join(root, "homes.yaml"),
-      stringify({ codex: { work: privatePath } }),
+    const privatePath = join(
+      root,
+      "recognizable-private-account-directory",
+      "work",
     );
-    await configure({
-      roles: { worker: { kind: "codex", packet: "worker", home: "work" } },
-      plan_partner: "worker",
-      review: { role: "worker", max_cycles: 1 },
-    });
+    await mkdir(privatePath, { recursive: true });
+    await configure(codexWorker(privatePath));
     await writeRun(root, {
       id: "privacy",
       agents: [
@@ -513,7 +444,6 @@ describe("doctor with non-billing fake executables", () => {
       });
       expect(JSON.parse(overview).roles_config.roles[0]).toMatchObject({
         home: "work",
-        homes: ["work"],
       });
       const snapshot = await collectBoardSnapshot({ root, tracker: null });
       const outputs = [

@@ -60,7 +60,7 @@ export function setupHostProject(budget = testTimeoutMs) {
               launch_args: project.launchArgs,
               ...(project.roleHome === undefined
                 ? {}
-                : { home: project.roleHome }),
+                : { codex_home: project.roleHome }),
             },
             builder: {
               kind: "codex",

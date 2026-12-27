@@ -24,25 +24,19 @@ describe("a new session for a finished agent", () => {
     await project.configure();
     const file = join(project.root, ".fenrir/config.yaml");
     const config = parse(await readFile(file, "utf8"));
-    if (home) config.roles.worker.home = home;
+    if (home) config.roles.worker.codex_home = home;
     await writeFile(file, stringify(config));
   };
 
   it.each(["requested", "home", "provider"] as const)(
     "starts the next attempt in the present home for %s, preserving task and identity",
     async (reason) => {
-      const homes = join(project.root, "homes.yaml");
       const oldHome = join(project.root, "old-home");
       const presentHome = join(project.root, "present-home");
       await mkdir(oldHome);
       await mkdir(presentHome);
-      await writeFile(
-        homes,
-        stringify({ codex: { old: oldHome, present: presentHome } }),
-      );
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       project.launchArgs = ["-cmodel_provider=old"];
-      await configure("old");
+      await configure(oldHome);
       await taskAdd(
         "card",
         { run: "test", title: "Work", owner: "worker" },
@@ -54,7 +48,7 @@ describe("a new session for a finished agent", () => {
       );
       if (reason !== "provider") await rm(oldHome, { recursive: true });
       project.launchArgs = ["-cmodel_provider=present"];
-      await configure("present");
+      await configure(presentHome);
       await writeFile(
         project.command,
         (await readFile(project.command, "utf8")).replace(
@@ -74,7 +68,7 @@ describe("a new session for a finished agent", () => {
         task: "card",
         attempt: 2,
         session_id: "new-session",
-        home: "present",
+        home: "present-home",
         home_path: presentHome,
         provider: "present",
         status: "succeeded",
@@ -125,12 +119,9 @@ describe("a new session for a finished agent", () => {
     "clears the recorded home when the role names none (%s)",
     async (reason) => {
       const oldHome = join(project.root, "old-home");
-      const homes = join(project.root, "homes.yaml");
       await mkdir(oldHome);
-      await writeFile(homes, stringify({ codex: { old: oldHome } }));
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
       vi.stubEnv("CODEX_HOME", "inherited-home");
-      await configure("old");
+      await configure(oldHome);
       const first = await project.completed("test", await project.dispatch());
       if (reason === "home") await rm(oldHome, { recursive: true });
       if (reason === "provider")
@@ -317,19 +308,16 @@ describe("a new session for a finished agent", () => {
   it.each(["requested", "home", "provider"] as const)(
     "refuses unusable present homes before recreating a worktree (%s)",
     async (reason) => {
-      const homes = join(project.root, "homes.yaml");
       const oldHome = join(project.root, "old-home");
       const missingHome = join(project.root, "missing-home");
       await mkdir(oldHome);
-      await writeFile(homes, stringify({ codex: { old: oldHome } }));
-      vi.stubEnv("FENRIR_HOMES_FILE", homes);
-      await configure("old");
+      await configure(oldHome);
       const first = await project.completed("test", await project.dispatch());
       await project.git("worktree", "remove", "--force", first.worktree);
       if (reason === "home") await rm(oldHome, { recursive: true });
       if (reason === "provider")
         project.launchArgs = ["-cmodel_provider=present"];
-      await configure("present");
+      await configure(missingHome);
       const absent = (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
         throw error;
@@ -344,12 +332,8 @@ describe("a new session for a finished agent", () => {
         registered: (await project.git("worktree", "list", "--porcelain", "-z"))
           .stdout,
       });
-      for (const content of [
-        "codex: {}",
-        stringify({ codex: { present: missingHome } }),
-        "codex: [",
-      ]) {
-        await writeFile(homes, content);
+      for (const kind of ["missing", "file"]) {
+        if (kind === "file") await writeFile(missingHome, "");
         const before = await snapshot();
         expect(before.worktree).toBeNull();
         const expected = await project
@@ -362,7 +346,7 @@ describe("a new session for a finished agent", () => {
           })
           .catch((error: Error) => error);
         expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).toContain('Home "present"');
+        expect((error as Error).message).toContain('"missing-home"');
         expect((error as Error).message).toBe((expected as Error).message);
         expect(await snapshot()).toEqual(before);
       }

@@ -1,6 +1,6 @@
 # ADR 0011: A role names the account it runs with; the paths stay on the computer
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0017](0017-agent-directory-in-the-role.md) (the role holds the path; no named homes, no `~/.fenrir/homes.yaml`)
 - Date: 2026-12-25
 - Issue: [#80](https://github.com/Olsondy/fenrir/issues/80)
 - Amends: [ADR 0006](0006-project-config-in-fenrir-dir.md) (one more configuration file, outside the project), [ADR 0007](0007-board-role-model-config.md) (the board may also set a role's `home`)

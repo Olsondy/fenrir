@@ -461,8 +461,10 @@ describe("setup: project", () => {
 describe("draftConfig", () => {
   const roles = (probes: AgentProbe[], platform: NodeJS.Platform = "linux") => {
     const text = draftConfig({ probes, platform });
-    expect(text).not.toMatch(BYPASS);
     const config = configSchema.parse(parse(text));
+    for (const [name, role] of Object.entries(config.roles))
+      if (name !== "worker" || role.kind !== "codex")
+        expect(role.launch_args.join(" ")).not.toMatch(BYPASS);
     return Object.fromEntries(
       Object.entries(config.roles).map(([name, role]) => [name, role.kind]),
     );
@@ -489,27 +491,22 @@ describe("draftConfig", () => {
     });
   });
 
-  it("writes explicit sandbox args, with a sandbox the worker can test in on Windows", () => {
+  it("lets only the Codex worker run without a sandbox, and says so", () => {
     const linux = configSchema.parse(
       parse(draftConfig({ probes: [probe("codex")], platform: "linux" })),
     );
     expect(linux.roles.worker?.launch_args).toEqual([
-      "--sandbox",
-      "workspace-write",
+      "--dangerously-bypass-approvals-and-sandbox",
     ]);
     expect(linux.roles.reviewer?.launch_args).toEqual([
       "--sandbox",
       "read-only",
     ]);
     const text = draftConfig({ probes: [probe("codex")], platform: "win32" });
-    expect(text).not.toMatch(BYPASS);
-    expect(text).toContain("administrator approval");
+    expect(text).toContain("runs without a sandbox");
     const win = configSchema.parse(parse(text));
     expect(win.roles.worker?.launch_args).toEqual([
-      "--sandbox",
-      "workspace-write",
-      "-c",
-      'windows.sandbox="elevated"',
+      "--dangerously-bypass-approvals-and-sandbox",
     ]);
     expect(win.roles.reviewer?.launch_args).toEqual([
       "--sandbox",

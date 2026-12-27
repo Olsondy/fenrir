@@ -1,7 +1,7 @@
 import { relative } from "node:path";
 import { parseDocument } from "yaml";
 import type { z } from "zod";
-import { type Homes, homeNames, loadHomes } from "../config/homes.js";
+import { homeLabel, roleHome } from "../config/homes.js";
 import {
   type AgentKind,
   configRevision,
@@ -199,23 +199,16 @@ export async function readRoleConfig(
       settings: null,
       error: issueText(parsed.error.issues[0]),
     };
-  // Invalid local homes must never prevent the project board from loading.
-  let homes: Homes;
-  try {
-    homes = await loadHomes();
-  } catch {
-    homes = {};
-  }
   const entry = (
     name: string,
     role: {
       kind: AgentKind;
       model?: string | undefined;
       effort?: string | undefined;
-      home?: string | undefined;
+      codex_home?: string | undefined;
+      claude_config_dir?: string | undefined;
       launch_args: string[];
     },
-    host = false,
   ): BoardRoleEntry => {
     const candidates = [...new Set(parsed.data.agents[role.kind].models)];
     const listed = [
@@ -235,11 +228,11 @@ export async function readRoleConfig(
       ...(role.model === undefined ? {} : { model: role.model }),
       ...(role.effort === undefined ? {} : { effort: role.effort }),
     };
+    const home = roleHome(role);
     return {
       name,
       kind: role.kind,
-      home: host ? null : (role.home ?? null),
-      homes: host ? [] : homeNames(homes, role.kind),
+      home: home === undefined ? null : homeLabel(home),
       model: configuredModel(role.kind, settings) ?? null,
       effort:
         configuredEffort(role.kind, settings) ?? modelEffort?.effort ?? null,
@@ -260,7 +253,7 @@ export async function readRoleConfig(
     roles: Object.entries(parsed.data.roles).map(([name, role]) =>
       entry(name, role),
     ),
-    host: parsed.data.host ? entry("host", parsed.data.host, true) : null,
+    host: parsed.data.host ? entry("host", parsed.data.host) : null,
     settings: withSettings ? settingsOf(parsed.data, input) : null,
     error: null,
   };
