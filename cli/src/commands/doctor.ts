@@ -209,7 +209,13 @@ export async function doctor(cwd = process.cwd()): Promise<DoctorReport> {
             : resolveHomePath(role.codex_home);
         const prepared =
           path === null ? false : await elevatedSandboxPrepared(path);
-        const diagnosis = diagnoseCodexSandbox(role.launch_args, prepared);
+        const diagnosis = diagnoseCodexSandbox(
+          role.launch_args,
+          prepared,
+          role.codex_home === undefined
+            ? undefined
+            : `roles.${name}.codex_home`,
+        );
         if (diagnosis)
           add(
             `sandbox.${name}`,

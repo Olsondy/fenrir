@@ -374,7 +374,9 @@ describe("doctor with non-billing fake executables", () => {
       });
       expect(check(data, "sandbox.reviewer")).toMatchObject({
         status: "warn",
-        message: expect.stringMatching(/^unprepared: /),
+        message: expect.stringMatching(
+          /^unprepared: .*Set CODEX_HOME to the path in roles\.reviewer\.codex_home/,
+        ),
       });
     },
   );

@@ -1393,8 +1393,15 @@ and tests that start processes work.
 
 - It needs one setup with administrator approval. Start `codex` once in a
   terminal and accept its sandbox setup; `fenrir doctor` warns until then. Each
-  [directory](#an-agents-own-directory) needs its own setup: start `codex` with
-  `CODEX_HOME` set to it.
+  [directory](#an-agents-own-directory) needs its own setup, also when a role
+  changes from full access to a sandbox later. In PowerShell:
+
+  ```powershell
+  $env:CODEX_HOME = "$HOME/.fenrir/codex-worker"   # leave out for ~/.codex
+  codex --sandbox workspace-write -c 'windows.sandbox="elevated"'
+  Remove-Item Env:CODEX_HOME
+  ```
+
 - Codex can need the setup again, for example when a proxy port in the
   environment changes and the role has no network access. `codex exec` cannot
   ask for the approval: every command then fails with
