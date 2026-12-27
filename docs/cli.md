@@ -21,6 +21,7 @@ fenrir setup --yes        # apply without asking
 fenrir setup --skills-only
 fenrir setup --config-only
 fenrir setup --host       # also add a managed host section, see Managed host
+fenrir setup --worker claude --reviewer codex   # choose the agents, see Choose the agents
 fenrir setup --separate-sessions   # give the worker its own directory, see An agent's own directory
 ```
 
@@ -58,8 +59,9 @@ created, `setup` copies the skill and warns that upgrades need another
 - With no configuration, for example in a fresh clone where `.fenrir/` was not
   committed, it detects which of `claude`, `codex` and `agy` run, drafts
   `.fenrir/config.yaml` and writes it after confirmation.
-  - **Roles.** The worker is the first of codex, claude and agy that is
-    installed. The planner and reviewer prefer a different vendor.
+  - **Roles.** In a terminal, `setup` asks [who writes and who reviews](#choose-the-agents).
+    Otherwise the worker is the first of codex, claude and agy that is
+    installed, and the planner and reviewer prefer a different vendor.
   - **Instructions.** Every role uses a built-in packet.
   - **Launch args.** They are written out explicitly. The worker gets
     [full access](#choose-the-workers-access), so it runs tests without any
@@ -84,6 +86,25 @@ nothing and exits 0. No installed agent CLI is exit 1.
 
 Run history is not carried between machines. A collaborator continues from
 branches, pull requests and issues.
+
+### Choose the agents
+
+```sh
+fenrir setup --worker claude --reviewer codex
+```
+
+- **Options.** `--worker`, `--reviewer` and `--planner` take `codex`, `claude` or
+  `agy`. In a new configuration, the planner is the reviewer's agent unless you
+  choose another one.
+- **In an existing configuration** the same command changes the roles you name and
+  leaves the others. It shows the change and asks first; `--yes` does not ask.
+- **What changes with the agent:** `kind`, and `launch_args`, which become the ones
+  `setup` drafts for that agent, with
+  [full access](#choose-the-workers-access) for the worker only. `model`, `effort`
+  and the agent's own directory are removed, because they belong to the previous
+  vendor. A role that already has the agent stays as it is.
+- **Same agent for both:** allowed, with a warning, since a second vendor finds
+  more.
 
 ### Before the first run with a Codex worker
 
@@ -113,7 +134,8 @@ with full access, whatever its agent
 | **Claude** | `--dangerously-skip-permissions` | It cannot write files or run tests, unless your Claude Code settings allow it |
 | **agy** | `--dangerously-skip-permissions` | It cannot run tests or read files outside its worktree |
 
-When you give the worker role to another agent, change `launch_args` with `kind`.
+When you give the worker role to another agent, change `launch_args` with `kind`;
+[`fenrir setup --worker`](#choose-the-agents) does both.
 
 To limit a Claude worker, replace the flag with the permissions it needs, for
 example `--permission-mode acceptEdits` and

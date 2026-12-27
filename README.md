@@ -99,7 +99,8 @@ The skill runs these for you:
 
 - [Set up a project](docs/cli.md#setup)
 - [Check a Codex worker before the first run](docs/cli.md#before-the-first-run-with-a-codex-worker)
-- [Choose agents, models and commands](docs/cli.md#configuration)
+- [Choose who writes and who reviews](docs/cli.md#choose-the-agents)
+- [Choose models and commands](docs/cli.md#configuration)
 - [Keep the worker's sessions apart from your own](docs/cli.md#an-agents-own-directory)
 - [Read the board](docs/cli.md#board)
 - [Run on Windows](docs/cli.md#windows)

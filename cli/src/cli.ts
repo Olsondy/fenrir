@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import { entryCommand } from "./commands/batch.js";
 import { board, exportBoard } from "./commands/board.js";
 import { dispatch } from "./commands/dispatch.js";
@@ -17,6 +17,10 @@ import { status } from "./commands/status.js";
 import { mark, taskAdd, taskBatch, taskSet } from "./commands/task.js";
 import { ticketCreate } from "./commands/ticket.js";
 import { watch } from "./commands/watch.js";
+import { agentKindSchema } from "./config/schema.js";
+
+const agentOption = (flags: string, description: string) =>
+  new Option(flags, description).choices(agentKindSchema.options);
 
 const program = new Command()
   .name("fenrir")
@@ -35,6 +39,14 @@ program
   .option(
     "--separate-sessions",
     "Give the worker its own directory, so that its sessions stay out of yours",
+  )
+  .addOption(agentOption("--worker <agent>", "Agent that writes the code"))
+  .addOption(agentOption("--reviewer <agent>", "Agent that reviews it"))
+  .addOption(
+    agentOption(
+      "--planner <agent>",
+      "Plan partner; default: the reviewer's agent",
+    ),
   )
   .action(async (options) => {
     const result = await setup(options);

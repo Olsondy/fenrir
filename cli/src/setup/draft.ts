@@ -11,9 +11,17 @@ export interface DraftInput {
   packageManager?: "pnpm" | "npm" | "yarn" | "bun";
   /** Give the worker its own directory; agy has none. */
   separateSessions?: boolean;
+  /** Chosen by the user; the defaults are draftWorker and draftReviewer. */
+  worker?: AgentKind;
+  reviewer?: AgentKind;
+  planner?: AgentKind;
 }
 
-function chooseKind(probes: AgentProbe[], worker: AgentKind): AgentKind {
+/** Another vendor than the worker's when there is one. */
+export function draftReviewer(
+  probes: AgentProbe[],
+  worker: AgentKind,
+): AgentKind {
   const order: AgentKind[] = ["agy", "claude", "codex"];
   const candidates = order
     .map((kind) => probes.find((probe) => probe.kind === kind))
@@ -88,31 +96,36 @@ export function draftWorker(probes: AgentProbe[]): AgentKind | undefined {
   );
 }
 
+/** The launch args setup writes for a role; only the worker gets full access. */
+export function roleArgs(
+  kind: AgentKind,
+  worker: boolean,
+  platform: NodeJS.Platform,
+): string[] {
+  // ADR 0018: nobody can approve a headless worker's requests.
+  if (worker) return [FULL_ACCESS_FLAG[kind]];
+  if (kind !== "codex") return [];
+  const result = ["--sandbox", "read-only"];
+  if (platform === "win32") result.push("-c", 'windows.sandbox="unelevated"');
+  return result;
+}
+
 /** Render a safe starter configuration from detected agent CLIs. */
 export function draftConfig(input: DraftInput): string {
   const installed = input.probes.filter((probe) => probe.version);
-  const worker = draftWorker(input.probes);
+  const worker = input.worker ?? draftWorker(input.probes);
   if (worker === undefined) {
     throw new Error(
       "No supported agent CLI found (claude, codex or agy). Install one and rerun fenrir setup.",
     );
   }
-  const planner = chooseKind(installed, worker);
-  const reviewer = chooseKind(installed, worker);
-  const args = (kind: AgentKind, role: "worker" | "readonly"): string[] => {
-    // ADR 0018: nobody can approve a headless worker's requests.
-    if (role === "worker") return [FULL_ACCESS_FLAG[kind]];
-    if (kind !== "codex") return [];
-    const result = ["--sandbox", "read-only"];
-    if (input.platform === "win32")
-      result.push("-c", 'windows.sandbox="unelevated"');
-    return result;
-  };
+  const reviewer = input.reviewer ?? draftReviewer(installed, worker);
+  const planner = input.planner ?? reviewer;
   const roles = {
     planner: {
       packet: "plan-partner",
       kind: planner,
-      launch_args: args(planner, "readonly"),
+      launch_args: roleArgs(planner, false, input.platform),
     },
     worker: {
       packet: "worker",
@@ -120,12 +133,12 @@ export function draftConfig(input: DraftInput): string {
       ...(input.separateSessions && worker !== "agy"
         ? { [HOME_FIELDS[worker]]: workerHome(worker) }
         : {}),
-      launch_args: args(worker, "worker"),
+      launch_args: roleArgs(worker, true, input.platform),
     },
     reviewer: {
       packet: "reviewer",
       kind: reviewer,
-      launch_args: args(reviewer, "readonly"),
+      launch_args: roleArgs(reviewer, false, input.platform),
     },
   };
   const verification: Record<string, string | string[]> = {};
