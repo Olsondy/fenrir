@@ -463,8 +463,13 @@ describe("draftConfig", () => {
     const text = draftConfig({ probes, platform });
     const config = configSchema.parse(parse(text));
     for (const [name, role] of Object.entries(config.roles))
-      if (name !== "worker" || role.kind !== "codex")
-        expect(role.launch_args.join(" ")).not.toMatch(BYPASS);
+      if (name === "worker")
+        expect(role.launch_args).toEqual([
+          role.kind === "codex"
+            ? "--dangerously-bypass-approvals-and-sandbox"
+            : "--dangerously-skip-permissions",
+        ]);
+      else expect(role.launch_args.join(" ")).not.toMatch(BYPASS);
     return Object.fromEntries(
       Object.entries(config.roles).map(([name, role]) => [name, role.kind]),
     );
@@ -491,7 +496,7 @@ describe("draftConfig", () => {
     });
   });
 
-  it("lets only the Codex worker run without a sandbox, and says so", () => {
+  it("gives only the worker full access, and says so", () => {
     const linux = configSchema.parse(
       parse(draftConfig({ probes: [probe("codex")], platform: "linux" })),
     );
@@ -503,7 +508,7 @@ describe("draftConfig", () => {
       "read-only",
     ]);
     const text = draftConfig({ probes: [probe("codex")], platform: "win32" });
-    expect(text).toContain("runs without a sandbox");
+    expect(text).toContain("The worker has full access");
     const win = configSchema.parse(parse(text));
     expect(win.roles.worker?.launch_args).toEqual([
       "--dangerously-bypass-approvals-and-sandbox",

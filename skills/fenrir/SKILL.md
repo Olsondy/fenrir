@@ -86,7 +86,7 @@ Pick a run id (`<slug>`, letters, digits, `-`, `_`) and a feature branch (`feat/
 
 `.fenrir/` holds the project's fenrir configuration (`config.yaml`, optional `roles/`) and its run state (`runs/`). Do not add any of it to Git ignore rules or commit it on the user's behalf; whether it is committed is the user's choice. Never delete it.
 
-An agent of kind `agy` cannot read files outside its worktree, so nothing under `.fenrir/runs/`, and cannot run shell commands. Put the material it needs from there into its prompt as text: the plan, a prototype's source, earlier findings. A path is not enough. Do not ask it to look at screenshots; compare them yourself and give it the result.
+An agent of kind `agy` whose `launch_args` lack `--dangerously-skip-permissions` cannot read files outside its worktree, so nothing under `.fenrir/runs/`, and cannot run shell commands. Put the material it needs from there into its prompt as text: the plan, a prototype's source, earlier findings. A path is not enough. Do not ask it to look at screenshots; compare them yourself and give it the result.
 
 Write the host-authored files yourself. Copy an agent's output from the `final_message_file` in its `watch` event with a shell copy, then read the copy; do not read it and write it out again. Never edit an agent's output in place; add your notes below it.
 

@@ -60,11 +60,12 @@ created, `setup` copies the skill and warns that upgrades need another
   - **Roles.** The worker is the first of codex, claude and agy that is
     installed. The planner and reviewer prefer a different vendor.
   - **Instructions.** Every role uses a built-in packet.
-  - **Launch args.** They are written out explicitly. A Codex worker gets
-    `--dangerously-bypass-approvals-and-sandbox`: it runs tests without any
-    setup, and [has full access](#before-the-first-run-with-a-codex-worker).
-    Codex as planner or reviewer gets `--sandbox read-only`, on Windows with
-    `windows.sandbox="unelevated"`. Claude and agy roles get none.
+  - **Launch args.** They are written out explicitly. The worker gets
+    [full access](#choose-the-workers-access), so it runs tests without any
+    setup: `--dangerously-bypass-approvals-and-sandbox` for Codex,
+    `--dangerously-skip-permissions` for Claude and agy. Codex as planner or
+    reviewer gets `--sandbox read-only`, on Windows with
+    `windows.sandbox="unelevated"`. Claude and agy get none in these roles.
   - **Verification.** Commands come from the `lint`, `type-check`, `test` and
     `build` scripts in `package.json`, run with the lockfile's package manager.
 
@@ -89,18 +90,34 @@ further setup. Three defaults to know:
 |---|---|---|
 | **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`codex_home`](#an-agents-own-directory) of the role |
 | **Provider and model** | The ones in `~/.codex/config.toml`, also when that is a relay you did not mean for the worker. | `model` and [`launch_args`](#another-provider-for-one-role) of the role, or the `config.toml` in its [own directory](#an-agents-own-directory) |
-| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Run the worker in a sandbox](#run-the-worker-in-a-sandbox) |
+| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Choose the worker's access](#choose-the-workers-access) |
 
 `setup` does not change an existing configuration, so a project keeps the values
 it was drafted with. When `fenrir doctor` warns about the sandbox of a worker in
 an older project, replace its sandbox arguments in `.fenrir/config.yaml` with
 `--dangerously-bypass-approvals-and-sandbox`, or set up the sandbox.
 
-### Run the worker in a sandbox
+### Choose the worker's access
 
-Codex's sandbox refuses writes outside the worktree and the temporary
-directories. In the worker's `launch_args`, replace
-`--dangerously-bypass-approvals-and-sandbox`:
+A headless worker has nobody to approve its requests. `setup` therefore drafts it
+with full access, whatever its agent
+([ADR 0018](decisions/0018-worker-access-by-role.md)):
+
+| Worker | Full access in `launch_args` | With `launch_args: []` |
+|---|---|---|
+| **Codex** | `--dangerously-bypass-approvals-and-sandbox` | Its own configuration decides |
+| **Claude** | `--dangerously-skip-permissions` | It cannot write files or run tests, unless your Claude Code settings allow it |
+| **agy** | `--dangerously-skip-permissions` | It cannot run tests or read files outside its worktree |
+
+When you give the worker role to another agent, change `launch_args` with `kind`.
+
+To limit a Claude worker, replace the flag with the permissions it needs, for
+example `--permission-mode acceptEdits` and
+`--allowedTools "Bash(pnpm test:*)"`. An agy worker without the flag leaves the
+tests to the host.
+
+**Codex can run in a sandbox.** It refuses writes outside the worktree and the temporary
+directories. Replace the flag:
 
 ```yaml
 worker:
@@ -159,6 +176,8 @@ Checks include:
   - the role uses `elevated` and Codex has not set that sandbox up for this
     user (no `.sandbox/setup_marker.json` in the role's `codex_home`, else in
     `CODEX_HOME`, by default `~/.codex`).
+- `access.<role>`, for a claude or agy worker: `warn` when its `launch_args` give
+  it no permissions. It does not see permissions in the vendor's own settings.
 - `role.<role>.codex_home` or `role.<role>.claude_config_dir`, for a role with a
   [directory of its own](#an-agents-own-directory): `fail` when the directory is missing or
   the path is not absolute on this system, `warn` when the CLI is not logged in
@@ -304,11 +323,12 @@ rules.
 Read-only git for headless reviewers, per vendor:
 
 - **codex:** `--sandbox read-only` in the role's `launch_args` lets it run git.
-- **agy:** headless mode denies shell commands, and no setting tried has granted
-  them, so use `--attach-diff`. It also denies reading files outside the worktree,
-  such as those under `.fenrir/runs/`: put what the agent needs from there into the
-  prompt as text. A denied call ends the attempt without a result, so dispatch adds
-  both limits to every prompt for agy, also on resume.
+- **agy:** without `--dangerously-skip-permissions`, headless mode denies shell
+  commands, so use `--attach-diff`. It also denies reading files outside the
+  worktree, such as those under `.fenrir/runs/`: put what the agent needs from
+  there into the prompt as text. A denied call ends the attempt without a result,
+  so dispatch adds both limits to every prompt of an agy role without that flag,
+  also on resume.
 - **claude:** grant tools in its `launch_args` as its documentation describes,
   or use `--attach-diff`.
 

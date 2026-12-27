@@ -1,6 +1,6 @@
 # ADR 0016: A drafted Codex worker runs without a sandbox
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0018](0018-worker-access-by-role.md) (the default covers every worker)
 - Date: 2026-12-27
 - Amends: [ADR 0001](0001-headless-multi-vendor-lite-mode.md) (the worker's sandbox, no default that bypasses one), [ADR 0006](0006-project-config-in-fenrir-dir.md) (what `fenrir setup` drafts)
 

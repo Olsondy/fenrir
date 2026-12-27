@@ -21,7 +21,7 @@ fenrir 是一个技能，不是又一个客户端。你留在已经在用的 Age
 - **不用装新应用**：没有桌面客户端、托管服务或数据库，只有技能和一个小巧的命令行工具，都在你的电脑上运行。
 - **用你自己的 Agent**：直接使用你已经登录的 Claude Code、Codex 和 Antigravity CLI。
 - **跨厂商审查**：谁做计划、谁写代码、谁审查，由你决定。任何 Agent 都不审批自己的产出，没有你的同意也不会合并。
-- **权限由你选择**：Codex worker 默认拥有完整权限，无需额外设置；也可以[让它在沙箱里运行](docs/cli.md#run-the-worker-in-a-sandbox)，拦住对其他文件的改动。
+- **权限由你选择**：worker 默认拥有完整权限，无需额外设置；也可以[限制它的权限](docs/cli.md#choose-the-workers-access)，例如用 Codex 的沙箱，保护你的其他文件。
 - **流程随改动大小而定**：`lite` 只用一个 worker，流程简短；`full` 增加独立计划、你的确认，以及可并行的子工单。
 - **都是普通文件**：规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。
 

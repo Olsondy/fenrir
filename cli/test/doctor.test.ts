@@ -567,6 +567,22 @@ describe("doctor with non-billing fake executables", () => {
     ).toMatchObject({ status: "warn" });
   });
 
+  it("warns about a worker without permissions, not about other roles", async () => {
+    const role = { kind: "claude", launch_args: [] };
+    await configure({
+      roles: {
+        builder: { ...role, packet: "worker" },
+        reviewer: { ...role, packet: "reviewer" },
+      },
+      plan_partner: "reviewer",
+      review: { role: "reviewer", max_cycles: 1 },
+    });
+    const access = (await doctorDirect()).checks.filter((entry) =>
+      entry.name.startsWith("access."),
+    );
+    expect(access).toMatchObject([{ name: "access.builder", status: "warn" }]);
+  });
+
   it("checks the sandbox of codex roles on Windows only", async () => {
     const sandbox = (await doctorDirect()).checks.filter((entry) =>
       entry.name.startsWith("sandbox."),

@@ -1,4 +1,5 @@
 import { stringify } from "yaml";
+import { FULL_ACCESS_FLAG } from "../adapters/access.js";
 import type { AgentProbe } from "../adapters/probe.js";
 import type { AgentKind } from "../config/index.js";
 
@@ -91,10 +92,9 @@ export function draftConfig(input: DraftInput): string {
   const planner = chooseKind(installed, worker);
   const reviewer = chooseKind(installed, worker);
   const args = (kind: AgentKind, role: "worker" | "readonly"): string[] => {
+    // ADR 0018: nobody can approve a headless worker's requests.
+    if (role === "worker") return [FULL_ACCESS_FLAG[kind]];
     if (kind !== "codex") return [];
-    // ADR 0016: the worker needs no sandbox setup before it can run tests.
-    if (role === "worker")
-      return ["--dangerously-bypass-approvals-and-sandbox"];
     const result = ["--sandbox", "read-only"];
     if (input.platform === "win32")
       result.push("-c", 'windows.sandbox="unelevated"');
@@ -154,12 +154,9 @@ export function draftConfig(input: DraftInput): string {
     "# .fenrir/config.yaml drafted by fenrir setup.",
     "# Built-in packets update with fenrir; copy one into .fenrir/roles/ to customize it.",
     "# Launch args are explicit; fenrir passes them on unchanged.",
+    "# The worker has full access: it can change any file you can, and use the network.",
+    "# To limit it, see docs/cli.md#choose-the-workers-access.",
   ];
-  if (worker === "codex")
-    comments.push(
-      "# The Codex worker runs without a sandbox: it can change any file you can, and use the network.",
-      "# To limit it, use --sandbox workspace-write instead; on Windows see docs/cli.md#windows.",
-    );
   if (!scripts)
     comments.push(
       "# Add verification commands under package.json scripts to populate verification.",
