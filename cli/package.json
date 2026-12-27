@@ -1,7 +1,7 @@
 {
   "name": "@olsondy/fenrir",
   "version": "0.1.0",
-  "description": "A vendor-neutral workflow CLI for coding agents",
+  "description": "A lightweight skill that lets your coding agents plan, build and review each other's work. After installing, run `fenrir setup` in your project.",
   "license": "MIT",
   "homepage": "https://github.com/Olsondy/fenrir#readme",
   "bugs": "https://github.com/Olsondy/fenrir/issues",

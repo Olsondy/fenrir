@@ -29,6 +29,12 @@ describe("fenrir CLI", () => {
     expect(result.stderr).toBe("");
   });
 
+  it("prints the package version", async () => {
+    const result = await cli(["--version"], process.cwd());
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
   it("lists --out in the board help", async () => {
     const result = await cli(["board", "--help"], process.cwd());
     expect(result.code).toBe(0);

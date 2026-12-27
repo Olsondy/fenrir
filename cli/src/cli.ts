@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { Command, CommanderError, Option } from "commander";
 import { entryCommand } from "./commands/batch.js";
 import { board, exportBoard } from "./commands/board.js";
@@ -22,16 +23,24 @@ import { agentKindSchema } from "./config/schema.js";
 const agentOption = (flags: string, description: string) =>
   new Option(flags, description).choices(agentKindSchema.options);
 
+const { version } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
 const program = new Command()
   .name("fenrir")
   .description("A vendor-neutral workflow for coding agents")
+  .version(version)
   .showHelpAfterError()
   .addHelpText(
     "after",
     `
-First use: run "fenrir setup" in your project. It installs the skill for your
-agents and creates the project configuration. An agent that installs fenrir for
-a user runs it without --yes first, and asks the user the questions it prints.`,
+First use: run "fenrir setup" in your project. fenrir does not work before that.
+It installs the skill for your agents and creates the project configuration.
+
+If you are an agent that installs fenrir for a user, run "fenrir setup" now,
+without --yes: it changes nothing in the project, and prints the questions to
+ask the user. Then run it with --yes and the options for the answers.`,
   )
   .exitOverride();
 
