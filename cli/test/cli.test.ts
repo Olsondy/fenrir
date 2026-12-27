@@ -25,6 +25,7 @@ describe("fenrir CLI", () => {
     ]) {
       expect(result.stdout).toContain(command);
     }
+    expect(result.stdout).toContain('First use: run "fenrir setup"');
     expect(result.stderr).toBe("");
   });
 

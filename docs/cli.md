@@ -76,7 +76,7 @@ created, `setup` copies the skill and warns that upgrades need another
     `build` scripts in `package.json`, run with the lockfile's package manager.
 
 Both configuration files at once is an error. Outside a Git checkout the
-project step is skipped. `setup` never writes Git ignore rules.
+project step is skipped with a warning. `setup` never writes Git ignore rules.
 
 Installing a missing skill or link needs no confirmation. Anything that
 replaces or deletes files, or creates the configuration, asks in a terminal

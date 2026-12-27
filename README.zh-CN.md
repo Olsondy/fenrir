@@ -42,34 +42,40 @@ flowchart LR
 
 需要 Git、[Node.js](https://nodejs.org) 22+，以及至少一个已登录的 Agent CLI（`claude`、`codex` 或 `agy`）；跨厂商审查需要两个。GitHub 上的项目还需要 [GitHub CLI](https://cli.github.com)。
 
-**1. 安装 fenrir**
+**让你的 Agent 安装。** 在你的项目里打开 Agent，告诉它：
+
+```text
+帮我安装 fenrir：https://github.com/Olsondy/fenrir
+```
+
+它会问你由谁写代码、由谁审查，然后配置好项目。
+
+**或者自己安装：**
 
 ```bash
 npm install -g @olsondy/fenrir
-```
-
-**2. 配置你的项目**
-
-```bash
 cd /path/to/your/project
-fenrir setup    # 安装技能，并起草 .fenrir/config.yaml
+fenrir setup    # 安装技能，问你几个问题，然后写入 .fenrir/config.yaml
 ```
 
-也可以让你的 Agent 完成这两步：
-
-```text
-安装 npm 包 @olsondy/fenrir，在这个项目里运行 fenrir setup，把它列出的问题拿来问我。
-```
-
-**3. 把需求交给你的 Agent**
-
-例如在 Claude Code 中：
+**然后把需求交给你的 Agent。** 例如在 Claude Code 中：
 
 ```text
 用 fenrir 技能给订单页增加 CSV 导出。
 ```
 
-之后只需要和你的 Agent 对话。升级时，重新执行第 1、2 步。
+之后只需要和你的 Agent 对话。升级时，重新执行安装命令。
+
+### 给 Agent 的安装步骤
+
+如果用户让你安装 fenrir，请完成以下全部步骤。只装 npm 包还不能使用。
+
+1. 运行 `npm install -g @olsondy/fenrir`。
+2. 在用户的项目里运行 `fenrir setup`，不加 `--yes`。它会安装技能、列出要问用户的问题，此时还不写配置。如果当前不在 Git 项目里，先问用户要配置哪个项目。
+3. 用用户的语言和通俗的说法提出这些问题，不要替用户回答。告诉用户：worker 对其文件和网络有完整权限。
+4. 按用户的回答加上对应选项，运行 `fenrir setup --yes`。
+5. 运行 `fenrir doctor`。修复每一条 `fail`，或告诉用户需要做什么。
+6. 告诉用户配置了什么，以及怎么开始：在新会话里说“用 fenrir 技能……”，加上需求。
 
 ## 看板
 

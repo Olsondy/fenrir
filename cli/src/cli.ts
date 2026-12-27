@@ -26,6 +26,13 @@ const program = new Command()
   .name("fenrir")
   .description("A vendor-neutral workflow for coding agents")
   .showHelpAfterError()
+  .addHelpText(
+    "after",
+    `
+First use: run "fenrir setup" in your project. It installs the skill for your
+agents and creates the project configuration. An agent that installs fenrir for
+a user runs it without --yes first, and asks the user the questions it prints.`,
+  )
   .exitOverride();
 
 program

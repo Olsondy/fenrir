@@ -334,7 +334,9 @@ class Setup {
     try {
       root = (await projectPaths(cwd)).root;
     } catch {
-      this.io.out("ok project: not in a Git checkout; skipped.");
+      this.io.out(
+        "warn project: not in a Git checkout, so no project was set up. Run fenrir setup again in your project.",
+      );
       return;
     }
     let current: boolean;
@@ -644,6 +646,9 @@ class Setup {
       this.io.out(
         `ok sessions: the worker's sessions are stored in ${ownDirectory(worker)}, with your own. To keep them apart, run fenrir setup --separate-sessions.`,
       );
+    this.io.out(
+      'ok next: run fenrir doctor. Then open a new agent session in this project and ask: "Use the fenrir skill to <your requirement>".',
+    );
   }
 
   /**

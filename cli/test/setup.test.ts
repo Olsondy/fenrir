@@ -728,7 +728,9 @@ describe("setup: project", () => {
     const outside = join(home, "plain");
     await mkdir(outside);
     expect((await setup({ configOnly: true }, outside, io())).exitCode).toBe(0);
-    expect(lines).toEqual(["ok project: not in a Git checkout; skipped."]);
+    expect(lines).toEqual([
+      "warn project: not in a Git checkout, so no project was set up. Run fenrir setup again in your project.",
+    ]);
   });
 });
 

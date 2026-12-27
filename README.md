@@ -42,34 +42,40 @@ flowchart LR
 
 You need Git, [Node.js](https://nodejs.org) 22+ and at least one logged-in agent CLI (`claude`, `codex` or `agy`). Cross-vendor review needs two. Projects on GitHub also need the [GitHub CLI](https://cli.github.com).
 
-**1. Install fenrir**
+**Let your agent install it.** Open your agent in your project and tell it:
+
+```text
+Install fenrir for me: https://github.com/Olsondy/fenrir
+```
+
+It asks you who writes the code and who reviews it, then sets up the project.
+
+**Or install it yourself:**
 
 ```bash
 npm install -g @olsondy/fenrir
-```
-
-**2. Set up your project**
-
-```bash
 cd /path/to/your/project
-fenrir setup    # installs the skill and drafts .fenrir/config.yaml
+fenrir setup    # installs the skill, asks you a few questions and writes .fenrir/config.yaml
 ```
 
-Or let your agent do both steps:
-
-```text
-Install the npm package @olsondy/fenrir and run `fenrir setup` in this project. Ask me the questions it prints.
-```
-
-**3. Ask your agent**
-
-For example, in Claude Code:
+**Then give your agent a requirement.** For example, in Claude Code:
 
 ```text
 Use the fenrir skill to add CSV export to the orders page.
 ```
 
-From here on you talk to your agent. To upgrade, run steps 1 and 2 again.
+From here on you talk to your agent. To upgrade, run the install commands again.
+
+### Installation steps for agents
+
+If a user asks you to install fenrir, do all of these steps. The npm package alone does nothing yet.
+
+1. Run `npm install -g @olsondy/fenrir`.
+2. Run `fenrir setup` in the user's project, without `--yes`. It installs the skill, writes no configuration yet, and prints questions for the user. If you are not in a Git project, ask the user which project to set up.
+3. Ask the user these questions, in their language and in plain words. Do not answer for them. Tell them that the worker has full access to their files and the network.
+4. Run `fenrir setup --yes` with the options for their answers.
+5. Run `fenrir doctor`. Fix each `fail` line, or tell the user what they need to do.
+6. Tell the user what was set up, and how to start: in a new session, ask "Use the fenrir skill to …" with a requirement.
 
 ## Board
 
