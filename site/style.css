@@ -38,7 +38,7 @@ header a:not(.brand) { text-underline-offset: 5px; text-decoration-thickness: 1.
 .hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px 56px; align-items: end; padding: 32px 0 44px }
 .hero p { font-size: 20px; text-wrap: balance }
 .cmd { display: inline-flex; align-items: center; gap: 20px; padding: 13px 20px; margin-top: 20px; text-align: left; --fill: #fff }
-.cmd code { font: 600 16px/1.4 var(--mono) } .cmd > span { font-size: 16px; min-width: 3.2em; text-align: right }
+.cmd code { font: inherit; font-weight: 600; line-height: 1.4 } .cmd b { display: block; font: 600 15px/1.5 var(--mono) } .cmd > span { font-size: 16px; min-width: 5.6em; text-align: right }
 .cmd:hover { --fill: var(--run) } .cmd:active { --drop: 2px 2px; transform: translate(3px, 3px) }
 
 /* The map */
@@ -67,7 +67,8 @@ header a:not(.brand) { text-underline-offset: 5px; text-decoration-thickness: 1.
 section { padding-top: 96px }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px 56px } .facts a { text-underline-offset: 5px } .facts h3 { font-size: 25px; font-weight: 600; line-height: 1.25 } .facts p { margin-top: 6px; max-width: 32em }
 .start { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 56px; margin-top: 40px; padding-top: 56px }
-.start h3 { font-size: 23px; font-weight: 600; margin-bottom: 8px } .start code { display: block; font: 500 16px/1.7 var(--mono); overflow-wrap: anywhere }
+.start h3 { font-size: 23px; font-weight: 600; margin-bottom: 8px } .start a { text-underline-offset: 5px; overflow-wrap: anywhere }
+.own { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 56px; margin-top: 52px } .own h3 { font-size: 23px; font-weight: 600; line-height: 1.25 } .own div { grid-column: span 2 } .own code { display: block; font: 500 16px/1.7 var(--mono); overflow-wrap: anywhere }
 .start .rail { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; overflow: visible; fill: none; stroke: var(--ink); stroke-linecap: round; pointer-events: none }
 .cmds { margin-top: 28px } .cmds li { display: grid; grid-template-columns: 300px 1fr; gap: 4px 32px; align-items: baseline; padding: 12px 4px } .cmds code { font: 600 17px/1.5 var(--mono) } .cmds .ink { stroke-width: 1.6 }
 .shot { margin-top: 36px; padding: 14px } .shot img { width: 100%; height: auto }
@@ -78,6 +79,6 @@ footer { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 104px 0 48px }
   .now { grid-template-columns: 1fr auto; position: sticky; bottom: 14px; padding: 12px 16px 14px; min-height: 148px; align-content: start; margin-right: 5px }
   .now > div:first-child { display: flex; gap: 10px; align-items: baseline } .now .no { font-size: 22px } .now p { font-size: 17px; grid-column: 1 / -1 } .now .do { grid-column: 1 / -1 }
   .facts { grid-template-columns: 1fr } section { padding-top: 80px }
-  .start { grid-template-columns: 1fr; padding: 0 0 0 52px; gap: 36px } .cmds li { grid-template-columns: 1fr }
+  .start { grid-template-columns: 1fr; padding: 0 0 0 52px; gap: 36px } .own { grid-template-columns: 1fr } .own div { grid-column: auto } .cmds li { grid-template-columns: 1fr }
 }
-@media (max-width: 600px) { .cmd { gap: 10px; padding: 12px 14px } .cmd code { font-size: 13.5px } .shot div { overflow-x: auto } .shot img { width: 860px; max-width: none } }
+@media (max-width: 600px) { .cmd { flex-direction: column; align-items: start; gap: 8px } .cmd > span { text-align: left; color: var(--blue) } .shot div { overflow-x: auto } .shot img { width: 860px; max-width: none } }
