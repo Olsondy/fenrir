@@ -8,6 +8,8 @@ export interface SandboxDiagnosis {
   message: string;
 }
 
+const SETUP_COMMAND = "codex sandbox setup --elevated --current-user";
+
 const setting = (mode: string) => `-c 'windows.sandbox="${mode}"'`;
 
 /**
@@ -45,7 +47,7 @@ function sandboxMode(args: readonly string[]): string | undefined {
 /**
  * What a codex role can run on Windows, judged from its launch args.
  * Undefined when the role chose to run without a sandbox. `homeField` is the
- * setting that gives the role its own directory, which needs its own setup.
+ * setting that gives the role its own directory, where Codex may refuse the setup.
  */
 export function diagnoseCodexSandbox(
   args: readonly string[],
@@ -61,7 +63,7 @@ export function diagnoseCodexSandbox(
       ? { status: "ok", message: "Codex's elevated Windows sandbox is set up." }
       : {
           status: "warn",
-          message: `Codex's elevated Windows sandbox is not set up ${homeField ? "in this directory" : "for this user"}, so the role may be unable to run commands. ${homeField ? `Set CODEX_HOME to the path in ${homeField}, then start` : "Start"} codex once in a terminal with ${setting("elevated")} and accept its sandbox setup (administrator approval), or run the role without a sandbox. See docs/cli.md#codexs-sandbox-on-windows.`,
+          message: `Codex's elevated Windows sandbox is not set up ${homeField ? "in this directory" : "for this user"}, so the role may be unable to run commands. ${homeField ? `Remove ${homeField} to use the sandbox of your default Codex directory` : `Run "${SETUP_COMMAND}" once in an administrator terminal`}, or run the role without a sandbox. See docs/cli.md#codexs-sandbox-on-windows.`,
         };
   if (mode === "unelevated")
     return readOnly

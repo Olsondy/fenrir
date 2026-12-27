@@ -89,12 +89,35 @@ further setup. Three defaults to know:
 |---|---|---|
 | **Sessions** | They are stored in `~/.codex`, among your own conversations. | [`codex_home`](#an-agents-own-directory) of the role |
 | **Provider and model** | The ones in `~/.codex/config.toml`, also when that is a relay you did not mean for the worker. | `model` and [`launch_args`](#another-provider-for-one-role) of the role, or the `config.toml` in its [own directory](#an-agents-own-directory) |
-| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | `launch_args: [--sandbox, workspace-write]`; on Windows also [choose the sandbox](#codexs-sandbox-on-windows) |
+| **Access** | Full: the worker can change any file you can, and use the network. Its instructions keep it inside its worktree, no sandbox does ([ADR 0016](decisions/0016-codex-worker-full-access.md)). | [Run the worker in a sandbox](#run-the-worker-in-a-sandbox) |
 
 `setup` does not change an existing configuration, so a project keeps the values
 it was drafted with. When `fenrir doctor` warns about the sandbox of a worker in
 an older project, replace its sandbox arguments in `.fenrir/config.yaml` with
 `--dangerously-bypass-approvals-and-sandbox`, or set up the sandbox.
+
+### Run the worker in a sandbox
+
+Codex's sandbox refuses writes outside the worktree and the temporary
+directories. In the worker's `launch_args`, replace
+`--dangerously-bypass-approvals-and-sandbox`:
+
+```yaml
+worker:
+  packet: worker
+  kind: codex
+  launch_args: [--sandbox, workspace-write]
+```
+
+- **macOS** needs no setup.
+- **Windows** needs one more argument and one setup for each computer. See
+  [Codex's sandbox on Windows](#codexs-sandbox-on-windows).
+- **Network access** is off in the sandbox, unless your Codex configuration
+  allows it. To allow it for the role, add `-c` and
+  `sandbox_workspace_write.network_access=true`.
+
+You can change between the two at any time, also for an agent you resume: the
+arguments apply from the next dispatch.
 
 ## Doctor
 
@@ -1310,8 +1333,8 @@ roles:
    wire_api = "responses"
    ```
 
-4. On Windows, only for a role in Codex's `elevated` sandbox:
-   [set the sandbox up](#codexs-sandbox-on-windows) for this directory.
+4. On Windows, do not combine the directory with Codex's `elevated` sandbox: the
+   setup can be [refused for it](#codexs-sandbox-on-windows).
 5. Add the field to the role and run `fenrir doctor`. It warns when the directory
    is not logged in; with a provider that needs no login, ignore that.
 
@@ -1391,25 +1414,29 @@ worker:
 **`elevated`** runs commands as a separate Windows user. Test runners, builds
 and tests that start processes work.
 
-- It needs one setup with administrator approval. Start `codex` once in a
-  terminal and accept its sandbox setup; `fenrir doctor` warns until then. Each
-  [directory](#an-agents-own-directory) needs its own setup, also when a role
-  changes from full access to a sandbox later. In PowerShell:
+- It needs one setup. Run this in an administrator PowerShell; `fenrir doctor`
+  warns until then:
 
   ```powershell
-  $env:CODEX_HOME = "$HOME/.fenrir/codex-worker"   # leave out for ~/.codex
-  codex --sandbox workspace-write -c 'windows.sandbox="elevated"'
-  Remove-Item Env:CODEX_HOME
+  codex sandbox setup --elevated --current-user
   ```
 
+- Use it without [`codex_home`](#an-agents-own-directory). Codex has one pair of
+  sandbox accounts for each computer. The Codex desktop app reserves them for one
+  directory, normally `~/.codex`; the setup for any other fails with
+  `orchestrator_helper_exit_nonzero`
+  ([openai/codex#67910](https://github.com/openai/codex/issues/67910)). A role
+  that needs its own directory runs with full access.
 - Codex can need the setup again, for example when a proxy port in the
   environment changes and the role has no network access. `codex exec` cannot
   ask for the approval: every command then fails with
   `orchestrator_helper_exit_nonzero`, and `sandbox.<date>.log` in
-  `~/.codex/.sandbox` gives the reason after `sandbox setup required`. Start
-  `codex` in a terminal with the same environment and accept the setup.
+  `~/.codex/.sandbox` gives the reason after `sandbox setup required`. Run the
+  setup again, in an administrator terminal with the same environment.
 - Programs and settings that only your own account may read are not available.
-  A tool installed in your user profile can fail with `Access is denied`.
+  A tool installed in your user profile can fail with `Access is denied`. If a
+  Codex hook puts such a tool before the role's commands, for example a command
+  proxy, turn hooks off for the role: add `-c` and `features.hooks=false`.
 
 **`unelevated`** needs no setup, but blocks the named pipes through which Node
 reads the output of a process it starts. Anything that does so fails with
