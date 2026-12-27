@@ -1,6 +1,6 @@
 {
   "name": "@olsondy/fenrir",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A lightweight skill that lets your coding agents plan, build and review each other's work. After installing, run `fenrir setup` in your project.",
   "license": "MIT",
   "homepage": "https://github.com/Olsondy/fenrir#readme",
