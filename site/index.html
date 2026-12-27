@@ -37,7 +37,8 @@
   <h1><span class="l-en">Agents that review each other</span><span class="l-zh">让 Agent 互相审查</span></h1>
   <div>
     <p><span class="l-en">fenrir is a skill for the coding agent you already use. It brings in agents from other vendors to plan, build and review, and asks you for the decisions.</span><span class="l-zh">fenrir 是一个技能，装进你正在用的编程 Agent。它会叫来其他厂商的 Agent 做计划、写代码和审查，需要决定时再来问你。</span></p>
-    <button class="cmd pen" data-copy="npm install -g @olsondy/fenrir"><code>npm install -g @olsondy/fenrir</code><span><span class="todo"><span class="l-en">Copy</span><span class="l-zh">复制</span></span><span class="done"><span class="l-en">Copied</span><span class="l-zh">已复制</span></span></span></button>
+    <button class="cmd pen l-en" data-copy="Install fenrir for me: https://github.com/Olsondy/fenrir"><code>Install fenrir for me:<b>https://github.com/Olsondy/fenrir</b></code><span><span class="todo">Copy for your agent</span><span class="done">Copied</span></span></button>
+    <button class="cmd pen l-zh" data-copy="帮我安装 fenrir：https://github.com/Olsondy/fenrir"><code>帮我安装 fenrir：<b>https://github.com/Olsondy/fenrir</b></code><span><span class="todo">复制给 Agent</span><span class="done">已复制</span></span></button>
   </div>
 </div>
 
@@ -54,17 +55,18 @@
   <div><h3><span class="l-en">No new app</span><span class="l-zh">不用装新应用</span></h3><p><span class="l-en">No desktop client, hosted service or database. A skill and one small command line tool run on your machine.</span><span class="l-zh">没有桌面客户端、托管服务或数据库。只有技能和一个小巧的命令行工具，在你的电脑上运行。</span></p></div>
   <div><h3><span class="l-en">Your own agents</span><span class="l-zh">用你自己的 Agent</span></h3><p><span class="l-en">It uses the Claude Code, Codex and Antigravity CLIs you are already logged into. You choose who plans, builds and reviews.</span><span class="l-zh">直接用你已经登录的 Claude Code、Codex 和 Antigravity CLI。谁做计划、谁写代码、谁审查，由你决定。</span></p></div>
   <div><h3><span class="l-en">You agree to every merge</span><span class="l-zh">每次合并都要你同意</span></h3><p><span class="l-en">No agent approves its own work.</span><span class="l-zh">任何 Agent 都不审批自己的产出。</span></p></div>
-  <div><h3><span class="l-en">You choose the access</span><span class="l-zh">权限由你选择</span></h3><p><span class="l-en">A Codex worker has full access by default and needs no setup. <a href="https://github.com/Olsondy/fenrir/blob/main/docs/cli.md#run-the-worker-in-a-sandbox">Run it in a sandbox</a> to refuse changes to the rest of your files.</span><span class="l-zh">Codex worker 默认拥有完整权限，无需额外设置；也可以<a href="https://github.com/Olsondy/fenrir/blob/main/docs/cli.md#run-the-worker-in-a-sandbox">让它在沙箱里运行</a>，拦住对其他文件的改动。</span></p></div>
+  <div><h3><span class="l-en">You choose the access</span><span class="l-zh">权限由你选择</span></h3><p><span class="l-en">The worker has full access by default and needs no setup. <a href="https://github.com/Olsondy/fenrir/blob/main/docs/cli.md#choose-the-workers-access">Limit it</a>, for example with Codex's sandbox, to protect the rest of your files.</span><span class="l-zh">worker 默认拥有完整权限，无需额外设置；也可以<a href="https://github.com/Olsondy/fenrir/blob/main/docs/cli.md#choose-the-workers-access">限制它的权限</a>，例如用 Codex 的沙箱，保护你的其他文件。</span></p></div>
   <div><h3><span class="l-en">Plain files</span><span class="l-zh">都是普通文件</span></h3><p><span class="l-en">Rules are Markdown, configuration is one YAML file, and agents work in Git worktrees.</span><span class="l-zh">规则是 Markdown，配置是一个 YAML 文件，Agent 在 Git worktree 里工作。</span></p></div>
 </section>
 
 <section>
   <h2><span class="l-en">Getting started</span><span class="l-zh">快速开始</span></h2>
   <ol class="start" id="start">
-    <li><h3><span class="l-en">Install</span><span class="l-zh">安装</span></h3><code>npm install -g @olsondy/fenrir</code></li>
-    <li><h3><span class="l-en">Set up your project</span><span class="l-zh">配置项目</span></h3><code>cd acme-shop</code><code>fenrir setup</code></li>
-    <li><h3><span class="l-en">Ask your agent</span><span class="l-zh">告诉你的 Agent</span></h3><p><span class="l-en">Use the fenrir skill to add CSV export to the orders page.</span><span class="l-zh">用 fenrir 技能给订单页增加 CSV 导出。</span></p></li>
+    <li><h3><span class="l-en">Let your agent install it</span><span class="l-zh">让你的 Agent 安装</span></h3><p><span class="l-en">Open your agent in your project and say: Install fenrir for me: <a href="https://github.com/Olsondy/fenrir">github.com/Olsondy/fenrir</a></span><span class="l-zh">在你的项目里打开 Agent，告诉它：帮我安装 fenrir：<a href="https://github.com/Olsondy/fenrir">github.com/Olsondy/fenrir</a></span></p></li>
+    <li><h3><span class="l-en">Answer its questions</span><span class="l-zh">回答它的问题</span></h3><p><span class="l-en">Who writes the code, and who reviews it? Then it sets up the project.</span><span class="l-zh">谁写代码，谁审查？然后它会配置好项目。</span></p></li>
+    <li><h3><span class="l-en">Give it a requirement</span><span class="l-zh">把需求交给它</span></h3><p><span class="l-en">Use the fenrir skill to add CSV export to the orders page.</span><span class="l-zh">用 fenrir 技能给订单页增加 CSV 导出。</span></p></li>
   </ol>
+  <div class="own"><h3><span class="l-en">Or install it yourself</span><span class="l-zh">或者自己安装</span></h3><div><code>npm install -g @olsondy/fenrir</code><code>cd acme-shop</code><code>fenrir setup</code></div></div>
 </section>
 
 <section>
